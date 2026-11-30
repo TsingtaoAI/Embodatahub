@@ -1,7 +1,7 @@
 <template>
     <!-- here we need to set the height explicitly to avoid a visual bug -->
     <base-dialog ref="dialogRef" content-height="366px">
-        <template #title> 定义元数字段</template>
+        <template #title> {{ $t('dialog.defineTagField') }}</template>
 
         <template #content>
             <create-metadata-type ref="tagType" />
@@ -10,7 +10,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="创建元数据"
+                :label="$t('tag.createTagType')"
                 class="bg-button-primary"
                 @click="createTagTypeAction"
             />
@@ -31,7 +31,7 @@ const createTagTypeAction = async (): Promise<void> => {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
     if (!(await tagType.value.createTagTypeAction())) {
         // eslint-disable-next-line no-console
-        console.log('Error creating Metadata');
+        console.log('Error creating Tag');
         return;
     }
 

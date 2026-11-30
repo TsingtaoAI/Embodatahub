@@ -12,18 +12,21 @@
                         color: white;
                     "
                 >
-                    <span style="opacity: 0.8">
-                        echo {{ echoCommand }} | xargs -n 1
+                    <span style="opacity: 0.9">
+                        {{ $t('cli.batchDownloadCommand') }}
                     </span>
-                    klein download
-                    <span style="opacity: 0.8"> --dest=. </span>
                 </div>
                 <q-btn
                     icon="sym_o_content_copy"
                     flat
                     style="padding: 3px; color: white; rotate: 180deg"
                     @click.stop="copyCommandAction"
-                />
+                >
+                    <q-tooltip style="max-width: 480px; word-break: break-all">
+                        echo {{ echoCommand }} | xargs -n 1 klein download
+                        --dest=. -m
+                    </q-tooltip>
+                </q-btn>
             </div>
         </div>
     </div>

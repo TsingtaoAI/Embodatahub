@@ -6,7 +6,7 @@
             key="menu"
             no-caps
             class="q-py-none q-px-sm q-mx-sm text-secondary"
-            label="菜单"
+            :label="$t('layout.menu')"
             icon="sym_o_menu"
         >
             <q-menu auto-close style="width: 280px">
@@ -29,7 +29,8 @@
                                         v-for="child in item.children"
                                         :key="child.title"
                                         clickable
-                                        :to="child.to"
+                                        :to="child.external ? undefined : child.to"
+                                        @click="child.external && openExternal(child.to)"
                                     >
                                         <q-item-section>
                                             <q-item-label>{{ child.title }}</q-item-label>
@@ -73,8 +74,9 @@
                             v-for="child in item.children"
                             :key="child.title"
                             clickable
-                            :to="child.to"
-                            :active="route.path === child.to"
+                            :to="child.external ? undefined : child.to"
+                            :active="!child.external && route.path === child.to"
+                            @click="child.external && openExternal(child.to)"
                         >
                             <q-item-section>
                                 <q-item-label>{{ child.title }}</q-item-label>
@@ -107,6 +109,8 @@ export interface MainMenuItem {
     to?: string;
     icon?: string;
     subpageNames?: string[];
+    /** 子应用外部链接：不在 SPA 内路由，点开新标签 */
+    external?: boolean;
 }
 
 export interface MainMenu {
@@ -127,6 +131,10 @@ const path = computed(() => {
     );
     return menuItem?.to ?? route.path;
 });
+
+function openExternal(url?: string): void {
+    if (url) window.open(url, '_blank', 'noopener');
+}
 </script>
 
 <style scoped>

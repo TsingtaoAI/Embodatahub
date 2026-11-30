@@ -25,6 +25,8 @@ import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import environment from 'src/environment';
 
+const { t } = useI18n();
+
 const $route = useRoute();
 const { locale } = useI18n();
 const loading = ref(true);
@@ -41,17 +43,19 @@ const rdsPage = computed(() => {
     const path = $route.path;
     if (path.endsWith('/vlm')) return 'vlm';
     if (path.endsWith('/import')) return 'import';
+    if (path.endsWith('/alignment')) return 'alignment';
     return 'quality';
 });
 
 const loadingText = computed(() => {
     if (loadError.value) {
-        if (rdsPage.value === 'quality') return '数据集质检服务未启动，请运行 scripts/start-all.sh';
-        return 'RDS 服务不可用，请检查服务状态';
+        if (rdsPage.value === 'quality') return t('robotDataStudio.qcNotStarted');
+        return t('robotDataStudio.unavailable');
     }
-    if (rdsPage.value === 'vlm') return '正在加载 VLM 设置...';
-    if (rdsPage.value === 'import') return '正在加载导入页面...';
-    return '正在加载数据集质检工作台...';
+    if (rdsPage.value === 'vlm') return t('robotDataStudio.loadingVlm');
+    if (rdsPage.value === 'import') return t('robotDataStudio.loadingImport');
+    if (rdsPage.value === 'alignment') return t('robotDataStudio.loadingAlignment');
+    return t('robotDataStudio.loadingQc');
 });
 
 /**

@@ -5,6 +5,7 @@ import {
     FileState,
     QueueState,
 } from '@rslstudio/shared';
+import { i18n } from 'src/boot/i18n';
 import { downloadFile } from 'src/services/queries/file';
 
 import type { FileWithTopicDto } from '@rslstudio/api-dto/types/file/file.dto';
@@ -35,19 +36,55 @@ export const icon = (type: DataType) => {
     }
 };
 
+// 模块级对象在加载时只求值一次，直接写字符串会冻死在初始语言上，
+// 所以每个值都做成 getter，渲染时再求值（见 boot/i18n.ts 的说明）。
 export const accessGroupRightsMap = {
-    [AccessGroupRights.READ]: 'Read',
-    [AccessGroupRights.CREATE]: 'Create',
-    [AccessGroupRights.WRITE]: 'Write',
-    [AccessGroupRights.DELETE]: 'Delete',
-    [AccessGroupRights._ADMIN]: 'Admin',
+    get [AccessGroupRights.READ]() {
+        return i18n.global.t('access.read');
+    },
+    get [AccessGroupRights.CREATE]() {
+        return i18n.global.t('access.create');
+    },
+    get [AccessGroupRights.WRITE]() {
+        return i18n.global.t('access.write');
+    },
+    get [AccessGroupRights.DELETE]() {
+        return i18n.global.t('access.delete');
+    },
+    get [AccessGroupRights._ADMIN]() {
+        return i18n.global.t('access.admin');
+    },
+};
+
+export const actionStateLabelMap: Record<ActionState, string> = {
+    get [ActionState.PENDING]() {
+        return i18n.global.t('action.state.pending');
+    },
+    get [ActionState.STARTING]() {
+        return i18n.global.t('action.state.starting');
+    },
+    get [ActionState.PROCESSING]() {
+        return i18n.global.t('action.state.processing');
+    },
+    get [ActionState.STOPPING]() {
+        return i18n.global.t('action.state.stopping');
+    },
+    get [ActionState.DONE]() {
+        return i18n.global.t('action.state.done');
+    },
+    get [ActionState.FAILED]() {
+        return i18n.global.t('action.state.failed');
+    },
+    get [ActionState.UNPROCESSABLE]() {
+        return i18n.global.t('action.state.unprocessable');
+    },
 };
 
 export function getAccessRightDescription(
     value: AccessGroupRights | undefined,
 ): string {
     if (value === undefined || value === AccessGroupRights._ADMIN) {
-        return 'Unknown';
+        return i18n.global.t('common.unknown');
     }
     return accessGroupRightsMap[value];
 }
@@ -293,30 +330,30 @@ export function getActionColor(state: ActionState) {
 
 export function getTooltip(state: FileState | undefined) {
     if (state === undefined) {
-        return 'Unknown';
+        return i18n.global.t('common.unknown');
     }
 
     switch (state) {
         case FileState.OK: {
-            return 'File is OK';
+            return i18n.global.t('file.state.ok');
         }
         case FileState.ERROR: {
-            return 'File has an error';
+            return i18n.global.t('file.state.error');
         }
         case FileState.UPLOADING: {
-            return 'File is uploading';
+            return i18n.global.t('file.state.uploading');
         }
         case FileState.CORRUPTED: {
-            return 'File is corrupted';
+            return i18n.global.t('file.state.corrupted');
         }
         case FileState.LOST: {
-            return 'File cannot be found in storage';
+            return i18n.global.t('file.state.lost');
         }
         case FileState.FOUND: {
-            return 'File was recovered';
+            return i18n.global.t('file.state.found');
         }
         case FileState.CONVERSION_ERROR: {
-            return 'File conversion failed';
+            return i18n.global.t('file.state.conversionError');
         }
     }
 }

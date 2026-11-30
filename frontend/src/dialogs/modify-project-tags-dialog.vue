@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 配置强制元数据</template>
+        <template #title> {{ $t('project.configureRequiredTags') }}</template>
 
         <template #content>
             <ConfigureMetadata v-if="project" v-model:selected="selected" />
@@ -14,13 +14,13 @@
                         flat
                         color="primary"
                         icon="sym_o_sell"
-                        label="创建元数据"
+                        :label="$t('tag.createTagType')"
                     />
                 </CreateTagTypeDialogOpener>
 
                 <q-btn
                     flat
-                    label="保存更改"
+                    :label="$t('common.saveChanges')"
                     class="bg-button-primary"
                     @click="saveAction"
                 />
@@ -29,6 +29,7 @@
     </base-dialog>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { TagTypeDto } from '@rslstudio/api-dto/types/tags/tags.dto';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
 import CreateTagTypeDialogOpener from 'components/button-wrapper/dialog-opener-create-tag-type.vue';
@@ -39,6 +40,8 @@ import BaseDialog from 'src/dialogs/base-dialog.vue';
 import { useProjectQuery } from 'src/hooks/query-hooks';
 import { updateTagTypes } from 'src/services/mutations/project';
 import { ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const { dialogRef, onDialogOK } = useDialogPluginComponent();
 
@@ -65,7 +68,7 @@ const { mutate } = useMutation({
     },
     async onSuccess() {
         Notify.create({
-            message: '强制元数据已更新',
+            message: t('notify.requiredTagsUpdated'),
             color: 'positive',
             position: 'bottom',
         });
@@ -77,7 +80,7 @@ const { mutate } = useMutation({
     },
     onError(error) {
         Notify.create({
-            message: `添加标签类型失败: ${error.message}`,
+            message: t('notify.addTagTypeFailed', { msg: error.message }),
             color: 'negative',
             position: 'bottom',
         });

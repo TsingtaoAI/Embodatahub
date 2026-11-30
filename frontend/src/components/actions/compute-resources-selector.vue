@@ -31,7 +31,7 @@
                         <q-icon v-else :name="preset.icon" size="1.5rem" />
                     </div>
                     <div class="text-subtitle1 text-weight-bold">
-                        {{ preset.name }}
+                        {{ presetLabelMap[preset.name] ?? preset.name }}
                     </div>
                     <div
                         class="text-caption text-center"
@@ -69,7 +69,7 @@
                                 : 'text-link-primary'
                         "
                     />
-                    <div class="text-subtitle1 text-weight-bold">Custom</div>
+                    <div class="text-subtitle1 text-weight-bold">{{ $t('compute.custom') }}</div>
                     <div
                         class="text-caption text-center"
                         :class="
@@ -78,7 +78,7 @@
                                 : 'text-grey-7'
                         "
                     >
-                        Define manually
+                        {{ $t('compute.manualConfig') }}
                     </div>
                 </q-card-section>
             </q-card>
@@ -91,7 +91,7 @@
         >
             <div class="col-6">
                 <label>
-                    Memory (GB) <span class="text-negative">*</span>
+                    {{ $t('action.memoryGb') }} <span class="text-negative">*</span>
                 </label>
                 <q-input
                     :model-value="cpuMemory"
@@ -102,13 +102,13 @@
                     :rules="[
                         (val) =>
                             (val !== null && val !== '') ||
-                            'Memory is required',
+                            $t('validation.memoryRequired'),
                     ]"
                     @update:model-value="updateCpuMemory"
                 />
             </div>
             <div class="col-6">
-                <label> CPU Cores <span class="text-negative">*</span> </label>
+                <label> {{ $t('action.cpuCores') }} <span class="text-negative">*</span> </label>
                 <q-input
                     :model-value="cpuCores"
                     type="number"
@@ -118,14 +118,14 @@
                     :rules="[
                         (val) =>
                             (val !== null && val !== '') ||
-                            'CPU Cores is required',
+                            $t('validation.cpuCoresRequired'),
                     ]"
                     @update:model-value="updateCpuCores"
                 />
             </div>
             <div class="col-6">
                 <label>
-                    Max Runtime (h) <span class="text-negative">*</span>
+                    {{ $t('action.maxRuntimeHours') }} <span class="text-negative">*</span>
                 </label>
                 <q-input
                     :model-value="maxRuntime"
@@ -136,7 +136,7 @@
                     :rules="[
                         (val) =>
                             (val !== null && val !== '') ||
-                            'Runtime is required',
+                            $t('validation.maxRuntimeRequired'),
                     ]"
                     @update:model-value="updateMaxRuntime"
                 />
@@ -145,14 +145,14 @@
             <div class="col-12 flex items-center q-mt-sm">
                 <q-toggle
                     :model-value="isGpuEnabled"
-                    label="Enable GPU Acceleration"
+                    :label="$t('action.enableGpu')"
                     @update:model-value="toggleGpu"
                 />
             </div>
 
             <div v-if="isGpuEnabled" class="col-6">
                 <label>
-                    GPU Memory (GB) <span class="text-negative">*</span>
+                    {{ $t('action.gpuMemoryGb') }} <span class="text-negative">*</span>
                 </label>
                 <q-input
                     :model-value="gpuMemory > 0 ? gpuMemory : 6"
@@ -160,7 +160,7 @@
                     outlined
                     dense
                     lazy-rules
-                    :rules="[(val) => val > 0 || 'GPU Memory must be positive']"
+                    :rules="[(val) => val > 0 || $t('validation.gpuMemoryPositive')]"
                     @update:model-value="updateGpuMemory"
                 />
             </div>
@@ -169,6 +169,7 @@
 </template>
 
 <script setup lang="ts">
+import { i18n } from 'src/boot/i18n';
 import { computed, ref, watch } from 'vue';
 
 const props = defineProps<{
@@ -258,6 +259,21 @@ const PRESETS: Preset[] = [
         gpuMemory: 6,
     },
 ];
+
+const presetLabelMap: Record<string, string> = {
+    get Small() {
+        return i18n.global.t('compute.small');
+    },
+    get Medium() {
+        return i18n.global.t('compute.medium');
+    },
+    get Large() {
+        return i18n.global.t('compute.large');
+    },
+    get GPU() {
+        return 'GPU';
+    },
+};
 
 const selectedPreset = ref<string | null>(null);
 

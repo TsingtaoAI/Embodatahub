@@ -1,5 +1,5 @@
 <template>
-    <title-section title="项目" />
+    <title-section :title="$t('common.project')" />
 
     <div class="q-my-lg">
         <project-list-filter-options v-model="myProjects" />

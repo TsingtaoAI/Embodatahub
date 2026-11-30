@@ -4,7 +4,7 @@
             class="q-pa-sm text-center"
             style="width: 80%; min-height: 100px; max-width: 500px"
         >
-            <h5>将任务 {{ mission?.name }} 移动到其他项目</h5>
+            <h5>{{ $t('dialog.moveMissionToProject', { name: mission?.name }) }}</h5>
 
             <div class="column q-gutter-y-md q-ma-md">
                 <ScopeSelector
@@ -15,13 +15,13 @@
 
                 <div class="row justify-end q-gutter-x-sm">
                     <q-btn
-                        label="取消"
+                        :label="$t('common.cancel')"
                         flat
                         class="button-border"
                         @click="onDialogOK"
                     />
                     <q-btn
-                        label="确定"
+                        :label="$t('common.ok')"
                         color="primary"
                         unelevated
                         :disable="
@@ -37,6 +37,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { MissionWithFilesDto } from '@rslstudio/api-dto/types/mission/mission.dto';
 import { useQueryClient } from '@tanstack/vue-query';
 import ScopeSelector from 'components/common/scope-selector.vue';
@@ -44,6 +45,8 @@ import { Notify, useDialogPluginComponent } from 'quasar';
 import { useScopeSelection } from 'src/composables/use-scope-selection';
 import { moveMission } from 'src/services/mutations/mission';
 import { ref } from 'vue';
+
+const { t } = useI18n();
 
 const { dialogRef, onDialogOK, onDialogHide } = useDialogPluginComponent();
 
@@ -86,7 +89,7 @@ async function onOk(): Promise<void> {
         await moveMission(properties.mission.uuid, selectedProjectUuid.value);
 
         creating({
-            message: `任务 ${properties.mission.name} 已移动到项目 ${targetProjectName}`,
+            message: t('notify.missionMovedToProject', { mission: properties.mission.name, project: targetProjectName }),
             color: 'positive',
             spinner: false,
             timeout: 4000,
@@ -112,7 +115,7 @@ async function onOk(): Promise<void> {
         onDialogOK(selectedProjectUuid.value);
     } catch (error: unknown) {
         creating({
-            message: `移动任务 ${properties.mission.name} 到项目 ${targetProjectName} 失败`,
+            message: t('notify.moveMissionFailed', { mission: properties.mission.name, project: targetProjectName }),
             color: 'negative',
             spinner: false,
             timeout: 4000,

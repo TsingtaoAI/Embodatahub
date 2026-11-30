@@ -187,6 +187,7 @@ export class FileIngestionService {
         const isTum = data.filename.endsWith('.tum');
         const isYaml =
             data.filename.endsWith('.yaml') || data.filename.endsWith('.yml');
+        const isHdf5 = data.filename.endsWith('.hdf5');
 
         let type = FileType.MCAP;
         if (isBag) type = FileType.BAG;
@@ -195,6 +196,7 @@ export class FileIngestionService {
         if (isSvo2) type = FileType.SVO2;
         if (isTum) type = FileType.TUM;
         if (isYaml) type = FileType.YAML;
+        if (isHdf5) type = FileType.HDF5;
 
         const entity = this.fileRepo.create({
             date: new Date(),

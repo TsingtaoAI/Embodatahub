@@ -6,15 +6,15 @@
                     layout="row"
                     mode="filter"
                     :show-labels="false"
-                    project-placeholder="All Projects"
-                    mission-placeholder="All Missions"
+                    :project-placeholder="$t('action.allProjects')"
+                    :mission-placeholder="$t('action.allMissions')"
                     select-width="220px"
                     bg-color="transparent"
                 />
 
                 <AppSearchBar
                     v-model="searchName"
-                    placeholder="Filter by Action Name"
+                    :placeholder="$t('action.filterByName')"
                     style="min-width: 200px"
                 />
             </div>

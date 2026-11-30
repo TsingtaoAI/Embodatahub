@@ -505,7 +505,7 @@ export class ProjectService {
                 if (missionCount > 0) {
                     throw new ConflictException(
                         // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-                        `项目包含 ${missionCount} 个任务，请先删除它们。`,
+                        `项目包含 ${missionCount} 个采集任务，请先删除它们。`,
                     );
                 }
 

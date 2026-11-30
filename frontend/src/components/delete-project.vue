@@ -1,18 +1,19 @@
 <template>
     <q-card-section class="q-pa-md">
         <p>
-            请输入项目名称确认删除：:
+            {{ $t('project.confirmDeletePrompt') }}
             <b>{{ project.name }}</b>
         </p>
         <q-input
             v-model="projectNameCheck"
             outlined
-            placeholder="输入项目名称确认"
+            :placeholder="$t('project.confirmDeletePlaceholder')"
             autofocus
         />
     </q-card-section>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { useQueryClient } from '@tanstack/vue-query';
 import { Notify, QInput } from 'quasar';
 import { useHandler } from 'src/hooks/query-hooks';
@@ -20,6 +21,8 @@ import { deleteProject } from 'src/services/mutations/project';
 import { ref } from 'vue';
 
 import type { ProjectWithCreator } from '@rslstudio/api-dto/types/project/project-with-creator.dto';
+
+const { t } = useI18n();
 
 const projectNameCheck = ref('');
 const client = useQueryClient();
@@ -40,7 +43,7 @@ async function deleteProjectAction(): Promise<void> {
                             query.queryKey[1] === project.uuid),
                 });
                 Notify.create({
-                    message: '项目已删除',
+                    message: t('project.deleted'),
                     color: 'positive',
                     timeout: 2000,
                     position: 'bottom',
@@ -57,10 +60,10 @@ async function deleteProjectAction(): Promise<void> {
                               error as {
                                   response?: { data?: { message?: string } };
                               }
-                          ).response?.data?.message ?? '未知错误');
+                          ).response?.data?.message ?? t('common.unknownError'));
 
                 Notify.create({
-                    message: `删除项目失败: ${errorMessage}`,
+                    message: t('project.deleteFailed', { message: errorMessage }),
                     color: 'negative',
                     position: 'bottom',
                 });

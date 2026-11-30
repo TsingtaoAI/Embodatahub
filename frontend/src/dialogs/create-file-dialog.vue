@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 创建文件</template>
+        <template #title> {{ $t('dialog.createFile') }}</template>
 
         <template #content>
             <create-file
@@ -16,7 +16,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="创建文件"
+                :label="$t('dialog.createFile')"
                 class="bg-button-primary"
                 :disable="!ready"
                 @click="createFileAction"

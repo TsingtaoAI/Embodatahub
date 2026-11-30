@@ -9,7 +9,7 @@
             "
             class="q-pa-sm"
         >
-            RSL Studio CLI:
+            Embodatahub CLI:
         </p>
         <div class="button-border">
             <div class="q-ml-sm row items-center no-wrap">

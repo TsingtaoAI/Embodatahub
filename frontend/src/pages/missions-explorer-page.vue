@@ -29,7 +29,7 @@
                             style="height: 100%"
                             color="primary"
                             icon="sym_o_sell"
-                            label="强制元数据"
+                            :label="$t('project.forceMetadata')"
                             :disable="!projectUuid"
                         />
                     </ConfigureTagsDialogOpener>
@@ -41,7 +41,7 @@
                         style="height: 100%"
                         color="primary"
                     >
-                        <q-tooltip> 更多操作</q-tooltip>
+                        <q-tooltip> {{ $t('common.more') }}</q-tooltip>
 
                         <q-menu
                             v-if="projectUuid !== undefined"
@@ -59,7 +59,7 @@
                                         </q-item-section>
                                         <q-item-section>
                                             <q-item-section>
-                                                管理权限
+                                                {{ $t('project.managePermissions') }}
                                             </q-item-section>
                                         </q-item-section>
                                     </q-item>
@@ -74,7 +74,7 @@
                                         </q-item-section>
                                         <q-item-section>
                                             <q-item-section>
-                                                编辑项目
+                                                {{ $t('project.editProject') }}
                                             </q-item-section>
                                         </q-item-section>
                                     </q-item>
@@ -87,7 +87,7 @@
                                     <q-item-section avatar>
                                         <q-icon name="sym_o_fingerprint" />
                                     </q-item-section>
-                                    <q-item-section> 复制 UUID</q-item-section>
+                                    <q-item-section> {{ $t('common.copyUuid') }}</q-item-section>
                                 </q-item>
                                 <DeleteProjectDialogOpener
                                     :project-uuid="projectUuid ?? ''"
@@ -106,7 +106,7 @@
                                         </q-item-section>
                                         <q-item-section>
                                             <q-item-section>
-                                                删除项目
+                                                {{ $t('project.deleteProject') }}
                                             </q-item-section>
                                         </q-item-section>
                                     </q-item>
@@ -128,13 +128,13 @@
                 class="q-my-lg flex justify-between items-center"
             >
                 <h2 class="text-h4 q-mb-xs">
-                    All Missions of {{ project?.name }}
+                    {{ $t('mission.allMissionsOf', { project: project?.name }) }}
                 </h2>
 
                 <button-group>
                     <app-search-bar
                         v-model="search"
-                        placeholder="按任务名称搜索"
+                        :placeholder="$t('mission.searchByName')"
                     />
 
                     <app-refresh-button @click="refresh" />
@@ -148,7 +148,7 @@
                         />
                     </UploadMissionFolder>
                     <create-mission-dialog-opener :project-uuid="projectUuid">
-                        <app-create-button label="创建任务" />
+                        <app-create-button :label="$t('mission.createButton')" />
                     </create-mission-dialog-opener>
                 </button-group>
             </div>
@@ -157,8 +157,8 @@
                     <template #start>
                         <div style="margin: 0; font-size: 14pt; color: white">
                             {{ selectedMissions.length }}
-                            个任务
-                            已选中
+                            {{ $t('missionsExplorer.missionsSuffix') }}
+                            {{ $t('missionsExplorer.selectedSuffix') }}
                         </div>
                     </template>
                     <template #end>
@@ -174,7 +174,7 @@
                             color="white"
                             @click="openMultiActions"
                         >
-                            操作
+                            {{ $t('common.actions') }}
                         </q-btn>
 
                         <q-btn
@@ -190,9 +190,9 @@
                             "
                             @click="deleteMission"
                         >
-                            删除
+                            {{ $t('common.delete') }}
                             <q-tooltip v-if="selectedMissions.length !== 1">
-                                一次只能删除一个任务
+                                {{ $t('missionsExplorer.onlyOneAtATime') }}
                             </q-tooltip>
 
                             <q-tooltip
@@ -201,7 +201,7 @@
                                     (selectedMissions[0]?.filesCount ?? 0) > 0
                                 "
                             >
-                                不能删除包含文件的任务
+                                {{ $t('missionsExplorer.cannotDeleteNonEmpty') }}
                             </q-tooltip>
                         </q-btn>
                         <q-btn
@@ -243,6 +243,7 @@
     </div>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { FlatMissionDto } from '@rslstudio/api-dto/types/mission/mission.dto';
 import { useQueryClient } from '@tanstack/vue-query';
 import ActionConfiguration from 'components/actions/action-configuration.vue';
@@ -272,6 +273,8 @@ import { useRouter } from 'vue-router';
 import ROUTES from 'src/router/routes';
 import { computed, ref, Ref } from 'vue';
 
+const { t } = useI18n();
+
 const queryClient = useQueryClient();
 const handler = useHandler();
 const $q = useQuasar();
@@ -299,13 +302,13 @@ const deleteMission = (): void => {
     if (mission === undefined) {
         $q.notify({
             type: 'negative',
-            message: '请选择要删除的任务',
+            message: t('mission.selectToDelete'),
         });
         return;
     }
 
     $q.dialog({
-        title: '删除任务',
+        title: t('mission.deleteMission'),
         component: DeleteMissionDialog,
         componentProps: {
             missionUuid: mission.uuid,

@@ -14,10 +14,10 @@
             <h3 class="text-h4 q-ma-none">
                 {{
                     mode === ActionDrawerMode.ACTION_RESTORE
-                        ? 'Restore Action Template Version'
+                        ? $t('action.restoreVersionTitle')
                         : isEditing
-                          ? 'Edit Action Template'
-                          : 'Create Action Template'
+                          ? $t('action.editTemplate')
+                          : $t('action.newTemplate')
                 }}
             </h3>
             <q-btn
@@ -34,8 +34,7 @@
 
         <div class="q-pa-lg">
             <span class="help-text">
-                Define the technical specifications for an action. These
-                settings serve as the blueprint for future executions.
+                {{ $t('action.defineActionHint') }}
             </span>
 
             <q-form
@@ -43,30 +42,30 @@
                 class="flex column q-mt-md"
                 @submit.prevent="saveTemplate"
             >
-                <span class="text-h5">Template Details</span>
+                <span class="text-h5">{{ $t('action.templateDetails') }}</span>
 
                 <div class="flex column q-gutter-y-md q-mt-sm">
                     <div>
                         <label class="text-weight-bold">
-                            Action Name <span class="text-negative">*</span>
+                            {{ $t('action.nameLabel') }} <span class="text-negative">*</span>
                         </label>
                         <q-input
                             v-model="localTemplate.name"
                             outlined
                             dense
-                            placeholder="e.g. Lidar Validation"
+                            :placeholder="$t('action.exampleLidarCheck')"
                             :readonly="isEditing"
                             :hint="
                                 isEditing
-                                    ? 'Name cannot be changed when creating a new version'
+                                    ? $t('validation.nameImmutableOnNewVersion')
                                     : ''
                             "
                             lazy-rules
                             :rules="[
-                                (val) => !!val || 'Name is required',
+                                (val) => !!val || $t('validation.nameRequired'),
                                 () =>
                                     isNameAvailable ||
-                                    'This name is already taken',
+                                    $t('validation.nameTaken'),
                             ]"
                             :error="
                                 !isNameAvailable &&
@@ -74,7 +73,7 @@
                                 !!localTemplate.name &&
                                 !isEditing
                             "
-                            error-message="This action name is already in use."
+                            :error-message="$t('validation.actionNameTaken')"
                             @update:model-value="onNameChange"
                         >
                             <template
@@ -90,7 +89,7 @@
                                         anchor="top middle"
                                         self="bottom middle"
                                     >
-                                        Validating action name availability...
+                                        {{ $t('action.checkingName') }}
                                     </q-tooltip>
                                 </q-spinner>
 
@@ -107,7 +106,7 @@
 
                     <div>
                         <label class="text-weight-bold">
-                            Description <span class="text-negative">*</span>
+                            {{ $t('common.description') }} <span class="text-negative">*</span>
                         </label>
                         <q-input
                             v-model="localTemplate.description"
@@ -115,17 +114,17 @@
                             dense
                             type="textarea"
                             rows="3"
-                            placeholder="Describe what this action does..."
+                            :placeholder="$t('action.descriptionPlaceholder')"
                             lazy-rules
                             :rules="[
-                                (val) => !!val || 'Description is required',
+                                (val) => !!val || $t('validation.descriptionRequired'),
                             ]"
                         />
                     </div>
 
                     <div>
                         <label class="text-weight-bold">
-                            Docker Image <span class="text-negative">*</span>
+                            {{ $t('action.dockerImage') }} <span class="text-negative">*</span>
                         </label>
                         <q-input
                             v-model="localTemplate.imageName"
@@ -134,34 +133,34 @@
                             placeholder="registry.example.com/namespace/image:tag"
                             lazy-rules
                             :rules="[
-                                (val) => !!val || 'Docker image is required',
+                                (val) => !!val || $t('validation.dockerImageRequired'),
                                 (val) =>
                                     isValidDockerImageName(val) ||
-                                    'Invalid image name. Only alphanumeric, dots, hyphens, and underscores are allowed.',
+                                    $t('validation.imageNameInvalid'),
                             ]"
                         />
                     </div>
                     <div>
-                        <label class="text-weight-bold">Default Command</label>
+                        <label class="text-weight-bold">{{ $t('action.defaultCommand') }}</label>
                         <q-input
                             v-model="localTemplate.command"
                             outlined
                             dense
-                            placeholder="Command to execute"
+                            :placeholder="$t('action.commandToRun')"
                         />
                     </div>
                     <div>
-                        <label class="text-weight-bold">Entrypoint</label>
+                        <label class="text-weight-bold">{{ $t('action.entrypoint') }}</label>
                         <q-input
                             v-model="localTemplate.entrypoint"
                             outlined
                             dense
-                            placeholder="Overwrite Entrypoint"
+                            :placeholder="$t('action.overrideEntrypoint')"
                         />
                     </div>
                     <div>
                         <label class="text-weight-bold">
-                            File Access Rights
+                            {{ $t('action.fileAccessRights') }}
                         </label>
                         <q-select
                             v-model="selectedAccessRights"
@@ -174,7 +173,7 @@
                     </div>
                 </div>
 
-                <span class="text-h5 q-mt-lg">Compute Resources</span>
+                <span class="text-h5 q-mt-lg">{{ $t('action.computeResources') }}</span>
                 <ComputeResourcesSelector
                     :cpu-cores="localTemplate.cpuCores ?? 1"
                     :cpu-memory="localTemplate.cpuMemory ?? 2"
@@ -191,7 +190,7 @@
                 <div class="row justify-end q-gutter-x-sm">
                     <q-btn
                         flat
-                        label="Cancel"
+                        :label="$t('common.cancel')"
                         color="grey-7"
                         @click="closeDrawer"
                     />
@@ -200,10 +199,10 @@
                         class="bg-button-secondary text-on-color"
                         :label="
                             mode === ActionDrawerMode.ACTION_RESTORE
-                                ? 'Restore Version'
+                                ? $t('action.restoreThisVersion')
                                 : isEditing
-                                  ? 'Save New Version'
-                                  : 'Create Template'
+                                  ? $t('action.saveAsNewVersion')
+                                  : $t('action.newTemplateShort')
                         "
                         type="submit"
                         :loading="isSaving"
@@ -216,6 +215,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionTemplateDto } from '@rslstudio/api-dto/types/actions/action-template.dto';
 import type { CreateTemplateDto } from '@rslstudio/api-dto/types/actions/create-template.dto';
 import type { UpdateTemplateDto } from '@rslstudio/api-dto/types/actions/update-template.dto';
@@ -231,6 +231,8 @@ import {
 import { ActionDrawerMode } from 'src/router/enums';
 import { accessGroupRightsMap } from 'src/services/generic';
 import { computed, nextTick, ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const props = defineProps<{
     open: boolean;
@@ -405,8 +407,7 @@ async function saveTemplate(): Promise<void> {
             !basePayload.dockerImage.startsWith(`${dockerhubNamespace}`)
         ) {
             throw new Error(
-                // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-                `Image name must start with "${dockerhubNamespace}/"`,
+                t('action.imageNamespaceRequired', { ns: dockerhubNamespace }),
             );
         }
 
@@ -418,13 +419,13 @@ async function saveTemplate(): Promise<void> {
             };
             await updateTemplate(updatePayload);
             Notify.create({
-                message: `New version created`,
+                message: t('action.versionCreated'),
                 color: 'positive',
             });
         } else {
             await createTemplate(basePayload as CreateTemplateDto);
             Notify.create({
-                message: 'Action Template Created',
+                message: t('action.templateCreatedToast'),
                 color: 'positive',
             });
         }
@@ -435,7 +436,7 @@ async function saveTemplate(): Promise<void> {
     } catch (error: any) {
         Notify.create({
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
-            message: error.message ?? 'Error saving template',
+            message: error.message ?? t('action.saveTemplateFailed'),
             color: 'negative',
         });
     } finally {

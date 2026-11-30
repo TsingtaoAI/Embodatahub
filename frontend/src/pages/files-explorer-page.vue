@@ -41,9 +41,9 @@
                             style="height: 100%"
                             color="primary"
                             icon="sym_o_sell"
-                            label="编辑元数据"
+                            :label="$t('filesExplorer.editTags')"
                         >
-                            <q-tooltip> 管理元数据</q-tooltip>
+                            <q-tooltip> {{ $t('filesExplorer.manageTags') }}</q-tooltip>
                         </q-btn>
                     </MissionMetadataOpener>
 
@@ -53,7 +53,7 @@
                         flat
                         style="height: 100%"
                     >
-                        <q-tooltip> 更多操作</q-tooltip>
+                        <q-tooltip> {{ $t('common.more') }}</q-tooltip>
 
                         <q-menu v-if="mission" auto-close style="width: 320px">
                             <q-list>
@@ -71,7 +71,7 @@
                                             <q-icon name="sym_o_move_down" />
                                         </q-item-section>
                                         <q-item-section>
-                                            移动任务
+                                            {{ $t('filesExplorer.moveMission') }}
                                         </q-item-section>
                                     </q-item>
                                 </MoveMissionDialogOpener>
@@ -82,11 +82,11 @@
                                     </q-item-section>
                                     <q-item-section>
                                         <q-item-section>
-                                            管理权限
+                                            {{ $t('project.managePermissions') }}
                                         </q-item-section>
                                     </q-item-section>
                                     <q-tooltip>
-                                        任务级别的权限管理暂不支持
+                                        {{ $t('filesExplorer.missionPermissionsUnsupported') }}
                                     </q-tooltip>
                                 </q-item>
 
@@ -100,7 +100,7 @@
                                         </q-item-section>
                                         <q-item-section>
                                             <q-item-section>
-                                                编辑任务
+                                                {{ $t('mission.editMission') }}
                                             </q-item-section>
                                         </q-item-section>
                                     </q-item>
@@ -114,7 +114,7 @@
                                     <q-item-section avatar>
                                         <q-icon name="sym_o_fingerprint" />
                                     </q-item-section>
-                                    <q-item-section> 复制 UUID</q-item-section>
+                                    <q-item-section> {{ $t('common.copyUuid') }}</q-item-section>
                                 </q-item>
 
                                 <delete-mission-dialog-opener
@@ -131,7 +131,7 @@
                                         </q-item-section>
                                         <q-item-section>
                                             <q-item-section>
-                                                删除任务
+                                                {{ $t('mission.deleteMission') }}
                                             </q-item-section>
                                         </q-item-section>
                                     </q-item>
@@ -150,10 +150,10 @@
                     dense
                     class="text-grey"
                 >
-                    <q-tab name="files" label="文件" style="color: #222" />
+                    <q-tab name="files" :label="$t('file.files')" style="color: #222" />
                     <q-tab
                         name="actions"
-                        label="执行记录"
+                        :label="$t('breadcrumb.executions')"
                         style="color: #222"
                     />
                 </q-tabs>
@@ -177,6 +177,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { TagDto } from '@rslstudio/api-dto/types/tags/tags.dto';
 import { DataType } from '@rslstudio/shared';
 import DeleteMissionDialogOpener from 'components/button-wrapper/delete-mission-dialog-opener.vue';
@@ -195,6 +196,8 @@ import {
 import { useMissionUUID } from 'src/hooks/router-hooks';
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const $router = useRouter();
 const $route = useRoute();
@@ -231,7 +234,7 @@ const {
                 ?.data?.message ?? 'Unknown error';
 
         Notify.create({
-            message: `获取任务失败：${errorMessage}`,
+            message: t('filesExplorer.fetchMissionsFailed', { message: errorMessage }),
             color: 'negative',
             timeout: 2000,
             position: 'bottom',

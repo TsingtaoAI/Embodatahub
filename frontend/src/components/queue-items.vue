@@ -1,7 +1,7 @@
 <template>
     <div class="row items-center">
         <div class="col-5 q-py-md q-pr-md">
-            <q-input v-model="startDate" filled hint="文件处理起始时间： ">
+            <q-input v-model="startDate" filled :hint="$t('queue.fileProcessingStartHint')">
                 <template #prepend>
                     <q-icon name="sym_o_event" class="cursor-pointer">
                         <q-popup-proxy
@@ -13,7 +13,7 @@
                                 <div class="row items-center justify-end">
                                     <q-btn
                                         v-close-popup
-                                        label="关闭"
+                                        :label="$t('common.close')"
                                         color="primary"
                                         flat
                                     />
@@ -38,7 +38,7 @@
                                 <div class="row items-center justify-end">
                                     <q-btn
                                         v-close-popup
-                                        label="关闭"
+                                        :label="$t('common.close')"
                                         color="primary"
                                         flat
                                     />
@@ -55,7 +55,7 @@
                 multiple
                 clearable
                 :options="FileStateOptions"
-                label="状态筛选"
+                :label="$t('queue.statusFilter')"
             >
                 <template #selected-item="scope">
                     <q-chip
@@ -75,7 +75,7 @@
                 <template #no-option>
                     <q-item>
                         <q-item-section class="text-grey">
-                            无匹配选项
+                            {{ $t('queue.noMatchingOptions') }}
                         </q-item-section>
                     </q-item>
                 </template>
@@ -148,7 +148,7 @@
                                 "
                                 @click="() => downloadFile(props.row)"
                             >
-                                <q-item-section>下载文件</q-item-section>
+                                <q-item-section>{{ $t('queue.downloadFile') }}</q-item-section>
                             </q-item>
                             <q-item
                                 v-ripple
@@ -156,7 +156,7 @@
                                 :disable="!canDelete(props.row)"
                                 @click="() => openDeleteFileDialog(props.row)"
                             >
-                                <q-item-section>删除文件</q-item-section>
+                                <q-item-section>{{ $t('file.deleteFile') }}</q-item-section>
                             </q-item>
                             <q-item
                                 v-ripple
@@ -174,7 +174,7 @@
                                 "
                             >
                                 <q-item-section>
-                                    取消处理任务
+                                    {{ $t('queue.cancelProcessing') }}
                                 </q-item-section>
                             </q-item>
                         </q-list>
@@ -186,6 +186,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { FileQueueEntryDto } from '@rslstudio/api-dto/types/file/file-queue-entry.dto';
 import { FileLocation, QueueState } from '@rslstudio/shared';
 import { useQueryClient } from '@tanstack/vue-query';
@@ -211,6 +212,8 @@ import {
     useDeleteQueueItem,
     useQueue,
 } from 'src/composables/use-file-queue';
+
+const { t } = useI18n();
 
 const $router = useRouter();
 const queryClient = useQueryClient();
@@ -366,47 +369,47 @@ async function downloadFile(row: FileQueueEntryDto): Promise<void> {
     );
 }
 
-const columns = [
+const columns = computed(() => [
     {
         name: 'Project',
         required: true,
-        label: '项目',
+        label: t('common.project'),
         align: 'left',
         field: (row: FileQueueEntryDto): string => row.mission.project.name,
     },
     {
         name: 'Mission',
         required: true,
-        label: '任务',
+        label: t('common.mission'),
         align: 'left',
         field: (row: FileQueueEntryDto): string => row.mission.name,
     },
-    { name: 'Status', label: '状态', align: 'left', field: 'state' },
+    { name: 'Status', label: t('common.status'), align: 'left', field: 'state' },
     {
         name: 'Location',
         required: true,
-        label: '文件来源',
+        label: t('queue.fileSource'),
         align: 'left',
         field: 'location',
     },
     {
         name: 'Filename',
         required: true,
-        label: '文件名',
+        label: t('file.fileName'),
         align: 'left',
         field: (row: FileQueueEntryDto): string => {
             if (
                 row.displayName === row.identifier &&
                 row.location === FileLocation.DRIVE
             )
-                return '暂无名称';
+                return t('queue.noName');
             return row.displayName;
         },
     },
     {
         name: 'change',
         required: true,
-	        label: '状态更新时间',
+	        label: t('queue.statusUpdatedAt'),
         align: 'left',
         field: (row: FileQueueEntryDto): string =>
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -415,20 +418,20 @@ const columns = [
     {
         name: 'Creator',
         required: true,
-	        label: '创建人',
+	        label: t('queue.createdBy'),
         align: 'left',
         field: (row: FileQueueEntryDto): string => row.creator.name,
     },
     {
         name: 'action',
         required: true,
-        label: '操作',
+        label: t('common.actions'),
         align: 'center',
         field: 'Edit',
         style: 'width: 100px',
     },
     // {name: 'id', required: true, label: 'Google Drive File ID', align: 'left', field: 'identifier'},
-];
+]);
 </script>
 
 <style scoped></style>

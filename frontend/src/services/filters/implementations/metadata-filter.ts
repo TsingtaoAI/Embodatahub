@@ -15,7 +15,7 @@ export class MetadataFilter extends BaseFilter<
     constructor() {
         super(
             KEYWORDS.METADATA,
-            'Metadata',
+            'Tags',
             'sym_o_label',
             MetadataFilterComponent,
         );
@@ -94,7 +94,7 @@ export class MetadataFilter extends BaseFilter<
                         label: tag.name,
                         value: tag.name + '=',
                         prefix: this.key,
-                        description: `Metadata: ${tag.datatype}`,
+                        description: `Tag: ${tag.datatype}`,
                         icon: 'sym_o_label',
                         appendSpace: false,
                         disabled: false,
@@ -114,7 +114,7 @@ export class MetadataFilter extends BaseFilter<
                         label: tag.name,
                         value: tag.name + '=',
                         prefix: this.key,
-                        description: `Metadata: ${tag.datatype}`,
+                        description: `Tag: ${tag.datatype}`,
                         icon: 'sym_o_label',
                         appendSpace: false,
                         disabled: false,

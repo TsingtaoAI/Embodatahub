@@ -60,7 +60,7 @@
                 <div v-if="isMissionEmpty" class="column items-center">
                     <q-icon name="sym_o_folder_open" size="3rem" />
                     <span class="q-mt-sm text-subtitle1">
-                        No files uploaded yet
+                        {{ $t('file.noFilesUploaded') }}
                     </span>
                     <div class="q-mt-md">
                         <CreateFileDialogOpener
@@ -72,7 +72,7 @@
                                 dense
                                 padding="6px"
                                 class="button-border text-black"
-                                label="上传文件"
+                                :label="$t('file.uploadFile')"
                                 icon="sym_o_upload"
                                 no-caps
                             />
@@ -83,14 +83,14 @@
                 <div v-else-if="hasActiveFilters" class="column items-center">
                     <q-icon name="sym_o_search_off" size="3rem" />
                     <span class="q-mt-sm text-subtitle1">
-                        没有找到匹配筛选条件的文件
+                        {{ $t('table.noMatchingFiles') }}
                     </span>
                     <q-btn
                         flat
                         dense
                         no-caps
                         padding="6px"
-                        label="重置筛选"
+                        :label="$t('table.resetFilters')"
                         class="button-border text-black q-mt-md"
                         icon="sym_o_clear"
                         @click="resetFilters"
@@ -98,7 +98,7 @@
                 </div>
 
                 <div v-else class="column items-center">
-                    <span class="text-subtitle1">No data available</span>
+                    <span class="text-subtitle1">{{ $t('common.noData') }}</span>
                 </div>
             </div>
         </template>
@@ -122,12 +122,12 @@
                                 clickable
                                 @click="(e) => onRowClick(e, props.row)"
                             >
-                                <q-item-section>View</q-item-section>
+                                <q-item-section>{{ $t('actionDetails.view') }}</q-item-section>
                             </q-item>
                             <q-item v-ripple clickable>
                                 <q-item-section>
                                     <edit-file-dialog-opener :file="props.row">
-                                        Edit
+                                        {{ $t('common.edit') }}
                                     </edit-file-dialog-opener>
                                 </q-item-section>
                             </q-item>
@@ -142,7 +142,7 @@
                                         )
                                 "
                             >
-                                <q-item-section>Download</q-item-section>
+                                <q-item-section>{{ $t('common.download') }}</q-item-section>
                             </q-item>
                             <q-item v-ripple clickable>
                                 <q-item-section>
@@ -150,7 +150,7 @@
                                         :files="[props.row]"
                                         :mission="props.row.mission"
                                     >
-                                        Move
+                                        {{ $t('common.move') }}
                                     </MoveFileDialogOpener>
                                 </q-item-section>
                             </q-item>
@@ -160,7 +160,7 @@
                                         v-if="props.row"
                                         :file="props.row"
                                     >
-                                        Delete File
+                                        {{ $t('file.deleteFile') }}
                                     </DeleteFileDialogOpener>
                                 </q-item-section>
                             </q-item>
@@ -182,12 +182,12 @@
                 color="grey-6"
                 icon="sym_o_keyboard_double_arrow_left"
             >
-                <q-tooltip> Previous Mission</q-tooltip>
+                <q-tooltip> {{ $t('mission.previousMission') }}</q-tooltip>
             </q-btn>
         </RouterLink>
 
         <span class="flex column justify-center text-grey-8">
-            navigate between missions
+            {{ $t('mission.switchBetweenMissions') }}
         </span>
 
         <RouterLink
@@ -204,7 +204,7 @@
                 color="grey-6"
                 icon="sym_o_keyboard_double_arrow_right"
             >
-                <q-tooltip> Next Mission</q-tooltip>
+                <q-tooltip> {{ $t('mission.nextMission') }}</q-tooltip>
             </q-btn>
         </RouterLink>
     </div>

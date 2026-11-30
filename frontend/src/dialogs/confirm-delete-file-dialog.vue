@@ -1,16 +1,16 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 删除文件 </template>
+        <template #title> {{ $t('file.deleteFile') }} </template>
         <template #content>
             <q-card-section class="q-pa-md">
                 <p>
-                    请输入文件名确认：
+                    {{ $t('dialog.enterFilenameConfirm') }}
                     <b>{{ filename }}</b>
                 </p>
                 <q-input
                     v-model="fileNameCheck"
                     outlined
-                    placeholder="确认文件名"
+                    :placeholder="$t('dialog.confirmFilenamePlaceholder')"
                     autofocus
                 />
             </q-card-section>
@@ -20,7 +20,7 @@
             <q-btn
                 flat
                 :disable="fileNameCheck !== filename"
-                label="删除文件"
+                :label="$t('file.deleteFile')"
                 class="bg-button-danger"
                 @click="onDialogOK"
             />

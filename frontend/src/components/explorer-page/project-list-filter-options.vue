@@ -11,13 +11,13 @@
         <button-group>
             <app-search-bar
                 v-model="search"
-                placeholder="按项目名称搜索"
+                :placeholder="$t('project.searchByName')"
             />
 
             <app-refresh-button @click="resetCache" />
 
             <dialog-opener-create-project>
-                <app-create-button label="创建项目" />
+                <app-create-button :label="$t('project.createProject')" />
             </dialog-opener-create-project>
         </button-group>
     </div>

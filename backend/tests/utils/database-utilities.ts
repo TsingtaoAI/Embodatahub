@@ -18,6 +18,26 @@ import { DataSource } from 'typeorm';
 
 const databasePort = process.env.DB_PORT;
 
+/**
+ * 破坏性测试助手只允许跑在测试库上。
+ *
+ * 背景: jest 配置用 dotenv 读的是仓库根 `.env`, 也就是**生产配置**; 而这里直接用
+ * `process.env.DB_DATABASE`。于是「本地跑一遍全量测试」= 把整套生产表 TRUNCATE 掉
+ * —— 2026-09-27 真发生过一次。
+ */
+const TEST_DB_NAME_PATTERN = /(test|e2e|scratch)/i;
+
+function assertTestDatabase(operation: string): void {
+    const name = process.env.DB_DATABASE ?? '';
+    if (!TEST_DB_NAME_PATTERN.test(name)) {
+        throw new Error(
+            `[database-utilities] 拒绝对数据库 "${name}" 执行 ${operation}: ` +
+                '它看起来不是测试库。破坏性测试助手只允许跑在一次性库上, ' +
+                '请把 DB_DATABASE 指向名字里含 test/e2e/scratch 的库(如 rslstudio_settings_e2e)。',
+        );
+    }
+}
+
 export const database = new DataSource({
     type: 'postgres',
     host: 'localhost',
@@ -31,6 +51,8 @@ export const database = new DataSource({
 });
 
 export const clearAllData = async () => {
+    assertTestDatabase('TRUNCATE 全表的 clearAllData()');
+
     let retries = 3;
     while (retries > 0) {
         try {
@@ -65,6 +87,8 @@ export const mockDatabaseUser = async (
     username = 'Test User',
     role: UserRole = UserRole.USER,
 ): Promise<string> => {
+    assertTestDatabase('创建测试用户的 mockDatabaseUser()');
+
     // read config from access_config.json
 
     const configPath = path.join(__dirname, '../../src/access_config.json');

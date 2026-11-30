@@ -1,7 +1,7 @@
 <template>
     <q-btn-dropdown
         v-model="ddr_open2"
-        label="添加可选元数据"
+        :label="$t('mission.addOptionalTag')"
         class="q-uploader--bordered full-width q-mb-lg"
         flat
         clearable
@@ -9,7 +9,7 @@
         :disabled="availableAdditionalTags.length === 0"
     >
         <q-tooltip v-if="availableAdditionalTags.length === 0">
-            所有可用元数据类型已全部添加。
+            {{ $t('mission.allTagTypesAdded') }}
         </q-tooltip>
         <q-list>
             <q-item
@@ -32,7 +32,7 @@
                             class="q-ml-sm"
                         >
                             <q-tooltip>
-                                元数据类型： {{ tagtype.datatype }}
+                                {{ $t('mission.tagTypeLabel', { type: tagtype.datatype }) }}
                             </q-tooltip>
                         </q-icon>
                     </q-item-label>
@@ -92,7 +92,7 @@
                         (val) =>
                             val === true ||
                             val === false ||
-                            '请选择一个值',
+                            $t('mission.selectValue'),
                     ]"
                     color="black"
                     dense
@@ -104,7 +104,7 @@
                         v-model="localTagValues[tagtype.uuid]"
                         :label="
                             localTagValues[tagtype.uuid] === undefined
-                                ? '点击开关设置值'
+                                ? $t('mission.toggleToSetValue')
                                 : localTagValues[tagtype.uuid]
                                   ? 'True'
                                   : 'False'
@@ -116,8 +116,8 @@
                         style=""
                         :type="DataType_InputType[tagtype.datatype] || 'text'"
                         :options="[
-                            { label: '是', value: true },
-                            { label: '否', value: false },
+                            { label: $t('common.yes'), value: true },
+                            { label: $t('common.no'), value: false },
                         ]"
                     />
                 </q-field>
@@ -133,7 +133,7 @@
                     @click="() => removeTagType(tagtype.uuid)"
                 >
                     <q-tooltip v-if="isRequired(tagtype)">
-                        无法删除强制元数据。
+                        {{ $t('mission.cannotDeleteForcedTag') }}
                     </q-tooltip>
                 </q-btn>
             </div>

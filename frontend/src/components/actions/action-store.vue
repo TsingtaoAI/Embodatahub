@@ -4,7 +4,7 @@
             <ButtonGroup>
                 <q-toggle
                     v-model="showArchived"
-                    label="Show Archived"
+                    :label="$t('action.showArchived')"
                     color="grey-7"
                     left-label
                     dense
@@ -16,14 +16,14 @@
                 <app-search-bar
                     ref="searchInput"
                     v-model="searchTerm"
-                    placeholder="Search Action Templates..."
+                    :placeholder="$t('action.searchTemplates')"
                 >
                     <template #append-start>
                         <div class="row items-center"></div>
                     </template>
                 </app-search-bar>
 
-                <app-create-button label="New Action" @click="handleCreate" />
+                <app-create-button :label="$t('action.newAction')" @click="handleCreate" />
             </ButtonGroup>
         </div>
 
@@ -72,13 +72,13 @@
                                     <q-badge
                                         v-if="props.row.archived"
                                         color="grey"
-                                        label="Archived"
+                                        :label="$t('action.archived')"
                                         class="q-ml-sm"
                                     />
                                 </div>
                                 <div class="text-caption text-grey-7">
                                     v{{ props.row.version }} •
-                                    {{ props.row.creator?.name ?? 'System' }}
+                                    {{ props.row.creator?.name ?? $t('action.system') }}
                                 </div>
                             </div>
 
@@ -89,7 +89,7 @@
                             >
                                 <span>
                                     <q-icon name="sym_o_memory" />
-                                    {{ props.row.cpuCores }} Core
+                                    {{ $t('action.coresSuffix', { n: props.row.cpuCores }) }}
                                 </span>
                                 <span
                                     v-if="props.row.gpuMemory > -1"
@@ -100,11 +100,11 @@
                                 </span>
                                 <span>
                                     <q-icon name="sym_o_play_circle" />
-                                    {{ props.row.executionCount }} Runs
+                                    {{ $t('action.runCount', { n: props.row.executionCount }) }}
                                 </span>
                                 <span>
                                     <q-icon name="sym_o_schedule" />
-                                    {{ props.row.maxRuntime }}h
+                                    {{ $t('action.hours', { n: props.row.maxRuntime }) }}
                                 </span>
                             </div>
 
@@ -119,7 +119,7 @@
                                         () => handleRevisions(props.row)
                                     "
                                 >
-                                    <q-tooltip>History</q-tooltip>
+                                    <q-tooltip>{{ $t('action.versionHistory') }}</q-tooltip>
                                 </q-btn>
                                 <q-btn
                                     flat
@@ -129,7 +129,7 @@
                                     color="grey-7"
                                     @click.stop="() => handleEdit(props.row)"
                                 >
-                                    <q-tooltip>Edit</q-tooltip>
+                                    <q-tooltip>{{ $t('common.edit') }}</q-tooltip>
                                 </q-btn>
                                 <q-btn
                                     v-if="!props.row.archived"
@@ -140,7 +140,7 @@
                                     color="primary"
                                     @click.stop="() => handleSelect(props.row)"
                                 >
-                                    <q-tooltip>Launch</q-tooltip>
+                                    <q-tooltip>{{ $t('action.launchShort') }}</q-tooltip>
                                 </q-btn>
                                 <q-btn
                                     v-if="!props.row.archived"
@@ -151,7 +151,7 @@
                                     color="negative"
                                     @click.stop="() => confirmDelete(props.row)"
                                 >
-                                    <q-tooltip>Delete</q-tooltip>
+                                    <q-tooltip>{{ $t('common.delete') }}</q-tooltip>
                                 </q-btn>
                             </div>
                         </div>
@@ -187,6 +187,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionTemplateDto } from '@rslstudio/api-dto/types/actions/action-template.dto';
 import ButtonGroup from 'components/buttons/button-group.vue';
 import AppCreateButton from 'components/common/app-create-button.vue';
@@ -216,14 +217,16 @@ const searchInput = ref<any>(null);
 
 import { QTableColumn } from 'quasar';
 
-const columns: QTableColumn[] = [
+const { t } = useI18n();
+
+const columns = computed<QTableColumn[]>(() => [
     {
         name: 'template',
-        label: 'Action Template',
+        label: t('action.template'),
         field: 'name',
         align: 'left',
     },
-];
+]);
 
 // --- Keyboard Shortcuts ---
 const handleKeydown = (event: KeyboardEvent): void => {
@@ -243,6 +246,7 @@ onUnmounted(() => {
 
 // --- URL Persistence ---
 import { watch } from 'vue';
+
 watch(showArchived, (value) => {
     const query = { ...route.query };
     if (value) {
@@ -269,10 +273,10 @@ const templates = computed(() => templatesResult.value?.data ?? []);
 
 const latestTemplates = computed(() => {
     const groups: Record<string, ActionTemplateDto> = {};
-    for (const t of templates.value) {
-        const existing = groups[t.name];
-        if (!existing || t.version > existing.version) {
-            groups[t.name] = t;
+    for (const tpl of templates.value) {
+        const existing = groups[tpl.name];
+        if (!existing || tpl.version > existing.version) {
+            groups[tpl.name] = tpl;
         }
     }
     return Object.values(groups);
@@ -281,8 +285,8 @@ const latestTemplates = computed(() => {
 const filteredTemplates = computed(() => {
     if (!searchTerm.value) return latestTemplates.value;
     const lower = searchTerm.value.toLowerCase();
-    return latestTemplates.value.filter((t) =>
-        t.name.toLowerCase().includes(lower),
+    return latestTemplates.value.filter((tpl) =>
+        tpl.name.toLowerCase().includes(lower),
     );
 });
 
@@ -325,9 +329,9 @@ const emptyState = computed(() => {
     if (searchTerm.value) {
         return {
             icon: 'sym_o_search_off',
-            title: 'No matches found',
-            description: `We couldn't find any actions matching "${searchTerm.value}".`,
-            actionLabel: 'Clear Search',
+            title: t('action.noMatch'),
+            description: t('action.noSearchMatch', { term: searchTerm.value }),
+            actionLabel: t('action.clearSearch'),
             action: clearSearch,
         };
     }
@@ -335,19 +339,19 @@ const emptyState = computed(() => {
     if (showArchived.value) {
         return {
             icon: 'sym_o_archive',
-            title: 'No archived actions',
-            description: 'You do not have any archived action templates.',
-            actionLabel: 'View Active Actions',
+            title: t('action.noArchived'),
+            description: t('action.noArchivedHint'),
+            actionLabel: t('action.viewUnarchived'),
             action: (): boolean => (showArchived.value = false),
         };
     }
 
     return {
         icon: 'sym_o_rocket_launch',
-        title: 'No actions defined',
+        title: t('action.noActions'),
         description:
-            'Create your first action template to start automating your workflow.',
-        actionLabel: 'Create New Action',
+            t('action.noActionsHint'),
+        actionLabel: t('action.newAction'),
         action: handleCreate,
     };
 });
@@ -358,15 +362,15 @@ const executeDelete = async (template: ActionTemplateDto): Promise<void> => {
     try {
         await removeTemplate(template.uuid);
         Notify.create({
-            message: 'Action template deleted or archived successfully',
+            message: t('action.templateDeletedOrArchived'),
             color: 'positive',
             icon: 'sym_o_delete',
         });
     } catch (error: unknown) {
         const message =
-            error instanceof Error ? error.message : 'Unknown error occurred';
+            error instanceof Error ? error.message : t('errors.unknown');
         Notify.create({
-            message: `Failed to delete action: ${message}`,
+            message: t('action.deleteFailed', { message }),
             color: 'negative',
             icon: 'sym_o_error',
         });

@@ -80,12 +80,16 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { DefaultRightDto } from '@rslstudio/api-dto/types/access-control/default-right.dto';
 import { AccessGroupRights, AccessGroupType } from '@rslstudio/shared';
 import AccessGroupAvatar from 'components/configure-access-rights/access-group-avatar.vue';
 import { QTableColumn } from 'quasar';
+import { computed } from 'vue';
 import { accessGroupRightsList } from 'src/enums/access-group-rights-list';
 import { getAccessRightDescription } from 'src/services/generic';
+
+const { t } = useI18n();
 
 const properties = defineProps<{
     accessRights: DefaultRightDto[];
@@ -101,22 +105,22 @@ const emit = defineEmits<{
     (event: 'remove', group: DefaultRightDto): void;
 }>();
 
-const columns: QTableColumn<{
+const columns = computed<QTableColumn<{
     name: string;
     rights: AccessGroupRights;
     actions: string;
-}>[] = [
+}>[]>(() => [
     {
         name: 'name',
         required: true,
-        label: '名称',
+        label: t('common.name'),
         align: 'left',
         field: 'name',
     },
     {
         name: 'rights',
         required: true,
-        label: '权限',
+        label: t('common.permission'),
         align: 'left',
         field: 'rights',
     },
@@ -127,7 +131,7 @@ const columns: QTableColumn<{
         align: 'center',
         field: 'actions',
     },
-];
+]);
 
 const formatMemberCount = (count: number): string =>
     // eslint-disable-next-line @typescript-eslint/restrict-template-expressions

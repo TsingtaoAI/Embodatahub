@@ -11,7 +11,7 @@
             <!-- Header -->
             <div class="row justify-between items-center q-pa-md border-bottom">
                 <div class="text-h6">
-                    {{ isEditing ? 'Edit Trigger' : 'Create Trigger' }}
+                    {{ isEditing ? $t('trigger.edit') : $t('trigger.new') }}
                 </div>
                 <q-btn
                     flat
@@ -32,32 +32,32 @@
                     <!-- General Info -->
                     <div>
                         <div class="text-weight-bold q-mb-xs">
-                            Name <span class="text-negative">*</span>
+                            {{ $t('common.name') }} <span class="text-negative">*</span>
                         </div>
                         <q-input
                             v-model="localTrigger.name"
                             outlined
                             dense
-                            placeholder="e.g. Nightly Build"
-                            :rules="[(val) => !!val || 'Name is required']"
+                            :placeholder="$t('action.exampleDailyBuild')"
+                            :rules="[(val) => !!val || $t('validation.nameRequired')]"
                         />
                     </div>
 
                     <div>
-                        <div class="text-weight-bold q-mb-xs">Description</div>
+                        <div class="text-weight-bold q-mb-xs">{{ $t('common.description') }}</div>
                         <q-input
                             v-model="localTrigger.description"
                             outlined
                             dense
                             type="textarea"
                             rows="2"
-                            placeholder="Describe when this trigger runs..."
+                            :placeholder="$t('trigger.descriptionPlaceholder')"
                         />
                     </div>
 
                     <div>
                         <div class="text-weight-bold q-mb-xs">
-                            Action Scope <span class="text-negative">*</span>
+                            {{ $t('action.scopeLabel') }} <span class="text-negative">*</span>
                         </div>
                         <ScopeSelector
                             v-model:project-uuid="localProjectUuid"
@@ -65,14 +65,14 @@
                             layout="column"
                             required
                             :custom-mission-rules="[
-                                (val: string) => !!val || 'Mission is required',
+                                (val: string) => !!val || $t('mission.selectMission'),
                             ]"
                         />
                     </div>
 
                     <div>
                         <div class="text-weight-bold q-mb-xs">
-                            Action Template <span class="text-negative">*</span>
+                            {{ $t('action.template') }} <span class="text-negative">*</span>
                         </div>
                         <q-select
                             v-model="localTrigger.templateUuid"
@@ -86,10 +86,10 @@
                             :placeholder="
                                 localTrigger.templateUuid
                                     ? undefined
-                                    : 'Select Action Template'
+                                    : $t('action.selectTemplate')
                             "
                             :rules="[
-                                (val) => !!val || 'Action Template is required',
+                                (val) => !!val || $t('action.selectTemplateRequired'),
                             ]"
                             :loading="isLoadingTemplates"
                             use-input
@@ -114,7 +114,7 @@
 
                     <div>
                         <div class="text-weight-bold q-mb-xs">
-                            Trigger Type <span class="text-negative">*</span>
+                            {{ $t('trigger.typeLabel') }} <span class="text-negative">*</span>
                         </div>
                         <q-select
                             v-model="localTrigger.type"
@@ -131,7 +131,7 @@
 
                     <!-- Dynamic Configuration -->
                     <div v-if="localTrigger.type">
-                        <div class="text-h6 q-mb-md">Configuration</div>
+                        <div class="text-h6 q-mb-md">{{ $t('trigger.configTab') }}</div>
 
                         <!-- Webhook Config -->
                         <div v-if="localTrigger.type === TriggerType.WEBHOOK">
@@ -162,13 +162,12 @@
                                             color="primary"
                                             @click="copyWebhookUrl"
                                         >
-                                            <q-tooltip>Copy URL</q-tooltip>
+                                            <q-tooltip>{{ $t('trigger.copyUrl') }}</q-tooltip>
                                         </q-btn>
                                     </div>
                                 </div>
                                 <div class="q-mt-sm text-caption text-grey-7">
-                                    Send a POST request to this URL to trigger
-                                    the action.
+                                    {{ $t('trigger.webhookHint') }}
                                 </div>
                             </template>
                             <div
@@ -183,8 +182,7 @@
                                         size="xs"
                                         class="q-mr-sm"
                                     />
-                                    The webhook URL will be available after the
-                                    trigger is created.
+                                    {{ $t('trigger.webhookAfterCreate') }}
                                 </div>
                             </div>
                         </div>
@@ -193,7 +191,7 @@
                         <div v-else-if="localTrigger.type === TriggerType.TIME">
                             <div>
                                 <div class="text-weight-bold q-mb-xs">
-                                    Cron Schedule
+                                    {{ $t('trigger.cronLabel') }}
                                     <span class="text-negative">*</span>
                                 </div>
                                 <q-input
@@ -206,10 +204,10 @@
                                     :rules="[
                                         (val) =>
                                             !!val ||
-                                            'Cron schedule is required',
+                                            $t('validation.cronRequired'),
                                         (val) =>
                                             isValidCron(val) ||
-                                            'Invalid cron expression',
+                                            $t('validation.cronInvalid'),
                                     ]"
                                     @update:model-value="onUpdateCron"
                                 >
@@ -236,8 +234,7 @@
                                     v-else
                                     class="text-caption text-grey-7 q-mt-xs"
                                 >
-                                    Min Hour Day Month DayOfWeek (e.g. 0 0 * *
-                                    *)
+                                    {{ $t('trigger.cronHint') }}
                                 </div>
                             </div>
                         </div>
@@ -246,7 +243,7 @@
                         <div v-else-if="localTrigger.type === TriggerType.FILE">
                             <div>
                                 <div class="text-weight-bold q-mb-xs">
-                                    File Patterns
+                                    {{ $t('trigger.filePatterns') }}
                                     <span class="text-negative">*</span>
                                 </div>
                                 <q-select
@@ -260,18 +257,17 @@
                                     input-debounce="0"
                                     outlined
                                     dense
-                                    placeholder="Type pattern and press Enter (e.g. *.bag)"
+                                    :placeholder="$t('trigger.patternPlaceholder')"
                                     :rules="[
                                         (val) =>
                                             (val && val.length > 0) ||
-                                            'At least one pattern is required',
+                                            $t('validation.atLeastOnePattern'),
                                     ]"
                                     @update:model-value="onUpdatePatterns"
                                     @new-value="createValue"
                                 />
                                 <div class="text-caption text-grey-7 q-mt-xs">
-                                    Supports * wildcard. Press Enter to add
-                                    pattern.
+                                    {{ $t('trigger.patternHint') }}
                                 </div>
                             </div>
                         </div>
@@ -283,14 +279,14 @@
             <div class="row justify-end q-pa-md q-gutter-x-sm border-top">
                 <q-btn
                     flat
-                    label="Cancel"
+                    :label="$t('common.cancel')"
                     color="grey-7"
                     @click="closeDrawer"
                 />
                 <q-btn
                     unelevated
                     color="primary"
-                    :label="isEditing ? 'Save Changes' : 'Create Trigger'"
+                    :label="isEditing ? $t('action.saveChanges') : $t('trigger.create')"
                     :loading="isSaving"
                     @click="saveTrigger"
                 />
@@ -300,6 +296,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionTemplateDto } from '@rslstudio/api-dto/types/actions/action-template.dto';
 import type { ActionTriggerDto } from '@rslstudio/api-dto/types/actions/action-trigger.dto';
 import type { CreateActionTriggerDto } from '@rslstudio/api-dto/types/actions/create-action-trigger.dto';
@@ -312,6 +309,8 @@ import ENV from 'src/environment';
 import { useHandler } from 'src/hooks/query-hooks';
 import { getMission } from 'src/services/queries/mission';
 import { computed, ref, toRaw, watch } from 'vue';
+
+const { t } = useI18n();
 
 const props = defineProps<{
     open: boolean;
@@ -342,11 +341,11 @@ const defaultState: Partial<CreateActionTriggerDto> = {
 const localTrigger = ref<Partial<CreateActionTriggerDto>>({ ...defaultState });
 const localProjectUuid = ref<string | undefined>(undefined);
 
-const triggerTypeOptions = [
+const triggerTypeOptions = computed(() => [
     { label: 'Webhook', value: TriggerType.WEBHOOK },
-    { label: '定时调度 (Cron)', value: TriggerType.TIME },
-    { label: '文件监视', value: TriggerType.FILE },
-];
+    { label: t('trigger.scheduleCron'), value: TriggerType.TIME },
+    { label: t('trigger.fileWatch'), value: TriggerType.FILE },
+]);
 
 // Computed
 const internalOpen = computed({
@@ -515,17 +514,17 @@ const saveTrigger = async () => {
                 props.triggerToEdit.uuid,
                 payload,
             );
-            $q.notify({ type: 'positive', message: 'Trigger updated' });
+            $q.notify({ type: 'positive', message: t('trigger.updatedToast') });
         } else {
             await ActionService.createTrigger(
                 localTrigger.value as CreateActionTriggerDto,
             );
-            $q.notify({ type: 'positive', message: 'Trigger created' });
+            $q.notify({ type: 'positive', message: t('trigger.createdToast') });
         }
         emit('saved');
         closeDrawer();
     } catch {
-        $q.notify({ type: 'negative', message: 'Failed to save trigger' });
+        $q.notify({ type: 'negative', message: t('trigger.saveFailed') });
     } finally {
         isSaving.value = false;
     }
@@ -535,7 +534,7 @@ const copyWebhookUrl = async () => {
     if (!localTrigger.value.uuid) return;
     const url = `${ENV.BACKEND_URL}/hooks/actions/${localTrigger.value.uuid}`;
     await navigator.clipboard.writeText(url);
-    $q.notify({ type: 'positive', message: 'Webhook URL copied to clipboard' });
+    $q.notify({ type: 'positive', message: t('trigger.webhookCopied') });
 };
 </script>
 

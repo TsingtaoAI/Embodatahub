@@ -4,12 +4,12 @@
             <div class="col-10">
                 <app-search-bar
                     v-model="search"
-                    placeholder="搜索用户/访问组"
+                    :placeholder="$t('accessGroup.searchUsersOrGroups')"
                 />
             </div>
         </div>
         <div class="row" style="margin-top: 15px">
-            <b>独立用户</b>
+            <b>{{ $t('accessGroup.individualUsers') }}</b>
         </div>
         <q-table
             v-if="foundUsers && foundUsers.count > 0"
@@ -42,7 +42,7 @@
         </q-table>
 
         <div class="row">
-            <b>访问权限组</b>
+            <b>{{ $t('accessGroup.accessGroups') }}</b>
         </div>
         <q-table
             v-if="foundAccessGroups && foundAccessGroups.length > 0"
@@ -78,6 +78,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { AccessGroupRights } from '@rslstudio/shared';
 import AppSearchBar from 'components/common/app-search-bar.vue';
 import { QTable } from 'quasar';
@@ -86,6 +87,8 @@ import { accessGroupRightsMap } from 'src/services/generic';
 import { computed, Ref, ref } from 'vue';
 
 import type { AccessGroupsDto } from '@rslstudio/api-dto/types/access-control/access-groups.dto';
+
+const { t } = useI18n();
 
 const properties = defineProps<{
     existingRights: Record<string, { label: string; value: AccessGroupRights }>;
@@ -125,22 +128,22 @@ function addUserToProject(userUuid: string, name: string) {
     });
 }
 
-const columns = [
+const columns = computed(() => [
     {
         name: 'name',
         required: true,
-        label: '名称',
+        label: t('common.name'),
         align: 'left',
     },
     {
         name: 'rights',
         required: true,
-        label: '权限',
+        label: t('common.permission'),
         align: 'left',
         field: 'rights',
         format: (value: string) => value,
     },
-];
+]);
 </script>
 
 <style scoped></style>

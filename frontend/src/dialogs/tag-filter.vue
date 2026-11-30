@@ -6,10 +6,10 @@
         >
             <div class="q-mt-md row">
                 <div class="col-4">
-                    <q-input v-model="tagtype" label="搜索元数据" />
+                    <q-input v-model="tagtype" :label="$t('tag.searchTags')" />
                 </div>
                 <div class="col-2">
-                    <q-btn label="搜索" color="primary" />
+                    <q-btn :label="$t('common.search')" color="primary" />
                 </div>
             </div>
             <div class="q-mt-md row">
@@ -37,10 +37,10 @@
             <div class="q-mt-md row">
                 <div class="col-10" />
                 <div class="col-1">
-                    <q-btn label="关闭" color="orange" @click="onDialogHide" />
+                    <q-btn :label="$t('common.close')" color="orange" @click="onDialogHide" />
                 </div>
                 <div class="col-1">
-                    <q-btn label="应用" color="primary" @click="applyAction" />
+                    <q-btn :label="$t('common.apply')" color="primary" @click="applyAction" />
                 </div>
             </div>
         </q-card>

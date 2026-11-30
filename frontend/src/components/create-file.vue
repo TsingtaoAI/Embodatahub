@@ -7,7 +7,7 @@
             :disabled="disableScope ?? false"
         />
 
-        <label>从本地上传文件</label>
+        <label>{{ $t('createFile.uploadLocal') }}</label>
         <div
             class="drop-zone"
             :class="{ 'drop-active': isDragging }"
@@ -23,16 +23,16 @@
                     unelevated
                     color="grey-3"
                     text-color="black"
-                    label="添加文件"
+                    :label="$t('createFile.addFile')"
                     icon-right="sym_o_add"
                     class="q-mb-sm"
                     @click="triggerFileInput"
                 />
-                <div class="text-grey-5">支持 .bag 或 .mcap 格式</div>
+                <div class="text-grey-5">{{ $t('createFile.supportedFormats') }}</div>
             </div>
             <div v-else class="column justify-center q-pa-md full-height">
                 <div class="text-h6 q-mb-sm">
-                    已选择 {{ files.length }} 个文件
+                    {{ $t('createFile.selectedFiles', { n: files.length }) }}
                 </div>
                 <div class="row q-gutter-sm">
                     <q-chip
@@ -58,14 +58,14 @@
 
         <br />
 
-        <label>从 Google Drive 导入文件</label>
+        <label>{{ $t('createFile.importFromDrive') }}</label>
 
         <q-input
             v-model="driveUrl"
             outlined
             dense
             clearable
-            placeholder="Google Drive 链接"
+            :placeholder="$t('createFile.driveLink')"
             style="min-width: 300px"
             :rules="driveUrlRules"
         />
@@ -73,6 +73,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { FlatMissionDto } from '@rslstudio/api-dto/types/mission/mission.dto';
 import type { ProjectDto } from '@rslstudio/api-dto/types/project/base-project.dto';
 import type { FileUploadDto } from '@rslstudio/api-dto/types/upload.dto';
@@ -85,6 +86,8 @@ import { useScopeSelection } from 'src/composables/use-scope-selection';
 import { createFileAction, driveUpload } from 'src/services/file-service';
 import { computed, Ref, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const emit = defineEmits(['update:ready']);
 
@@ -107,7 +110,7 @@ const driveUrl = ref('');
 const driveUrlRules = computed(() => [
     (value: string) =>
         isValidGoogleDriveUrl(value) ||
-        'Google Drive 链接无效（必须是文件/文件夹链接或 ID）',
+        t('createFile.driveLinkInvalid'),
 ]);
 
 const uploadingFiles = ref<Record<string, Record<string, string>>>({});
@@ -171,19 +174,19 @@ const createFile = async (): Promise<void> => {
         if (success) {
             quasar.notify({
                 message:
-                    'Google Drive 上传已开始。请在上传页面查看进度。',
+                    t('createFile.driveUploadStarted'),
                 color: 'positive',
                 timeout: 0,
                 actions: [
                     {
-                        label: '前往上传页面',
+                        label: t('createFile.goToUploadPage'),
                         color: 'white',
                         handler: () => {
                             void router.push('/upload');
                         },
                     },
                     {
-                        label: '关闭',
+                        label: t('common.close'),
                         color: 'white',
                         handler: () => {
                             /* dismiss */

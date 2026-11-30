@@ -31,7 +31,7 @@
                         <div class="col-5">
                             <q-select
                                 v-model="selectedTags"
-                                label="Select Metadata"
+                                label="Select Tags"
                                 outlined
                                 dense
                                 clearable

@@ -1,6 +1,7 @@
 import type { ActionLogsDto } from '@rslstudio/api-dto/types/actions/action-logs.dto';
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';
 import { ActionErrorHint, ActionState } from '@rslstudio/shared';
+import { i18n } from 'src/boot/i18n';
 import ROUTES from 'src/router/routes';
 import { computed, nextTick, type Ref } from 'vue';
 import type { Router } from 'vue-router';
@@ -24,8 +25,12 @@ export interface ErrorHint {
 const ERROR_HINTS: ErrorHint[] = [
     {
         id: 'docker-404',
-        text: 'The Docker image could not be found. Please check the image name.',
-        buttonLabel: 'Edit Action Settings',
+        get text() {
+            return i18n.global.t('action.hint.docker404');
+        },
+        get buttonLabel() {
+            return i18n.global.t('action.hint.editActionSettings');
+        },
         check: (act) =>
             act.errorHint === ActionErrorHint.DOCKER_IMAGE_NOT_FOUND ||
             // Fallback for actions processed before update
@@ -42,8 +47,12 @@ const ERROR_HINTS: ErrorHint[] = [
     },
     {
         id: 'cli-outdated',
-        text: 'This action likely failed due to an outdated CLI. Please rebuild it with a newer CLI version',
-        buttonLabel: 'View Logs',
+        get text() {
+            return i18n.global.t('action.hint.cliOutdated');
+        },
+        get buttonLabel() {
+            return i18n.global.t('action.hint.viewLogs');
+        },
         check: (act, logsData) => {
             if (act.errorHint === ActionErrorHint.CLI_OUTDATED) return true;
             // Fallback
@@ -82,8 +91,12 @@ const ERROR_HINTS: ErrorHint[] = [
     },
     {
         id: 'memory-limit-exceeded',
-        text: 'The action was killed because it exceeded the memory limit. This is often caused by downloading large files to the container memory. Please try using /tmp_disk for downloads.',
-        buttonLabel: 'View Documentation',
+        get text() {
+            return i18n.global.t('action.hint.memoryLimitExceeded');
+        },
+        get buttonLabel() {
+            return i18n.global.t('action.hint.viewDocs');
+        },
         check: (act) => act.errorHint === ActionErrorHint.MEMORY_LIMIT_EXCEEDED,
         onClick: () => {
             window.open(`${environment.DOCS_URL}/advanced/tmp_disk`, '_blank');
@@ -91,8 +104,12 @@ const ERROR_HINTS: ErrorHint[] = [
     },
     {
         id: 'system-interruption',
-        text: 'The action was interrupted by the scheduler. Please try again later or contact your administrator.',
-        buttonLabel: 'View Documentation',
+        get text() {
+            return i18n.global.t('action.hint.systemInterruption');
+        },
+        get buttonLabel() {
+            return i18n.global.t('action.hint.viewDocs');
+        },
         check: (act) => act.stateCause === 'Interrupted by new Runner Instance',
         onClick: () => {
             window.open(

@@ -2,9 +2,9 @@
     <q-dialog ref="dialogRef" @hide="onDialogHide">
         <q-card class="q-dialog-plugin" style="min-width: 500px">
             <q-card-section>
-                <div class="text-h6">文件名不合规</div>
+                <div class="text-h6">{{ $t('renameFiles.invalidNames') }}</div>
                 <div class="text-caption text-grey">
-                    以下文件名称不符合规范，请修改后再上传
+                    {{ $t('renameFiles.invalidNamesHint') }}
                     to proceed.
                 </div>
             </q-card-section>
@@ -18,7 +18,7 @@
                     <div class="row items-baseline">
                         <q-input
                             v-model="file.newNamePart"
-                            :label="`重命名文件 '${file.originalName}'`"
+                            :label="$t('renameFiles.renameLabel', { name: file.originalName })"
                             :error="
                                 !!file.error ||
                                 !isValidNamePart(file.newNamePart)
@@ -27,7 +27,7 @@
                                 file.error ||
                                 (isValidNamePart(file.newNamePart)
                                     ? ''
-                                    : '文件名包含非法字符')
+                                    : $t('renameFiles.illegalChars'))
                             "
                             dense
                             outlined
@@ -50,13 +50,13 @@
             <q-card-actions align="right">
                 <q-btn
                     color="primary"
-                    label="取消"
+                    :label="$t('common.cancel')"
                     flat
                     @click="onDialogCancel"
                 />
                 <q-btn
                     color="primary"
-                    label="请重新上传"
+                    :label="$t('renameFiles.pleaseReupload')"
                     :disable="!isValid"
                     @click="onOKClick"
                 />

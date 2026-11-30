@@ -38,7 +38,7 @@
                     class="q-pa-md flex flex-center column q-gutter-md"
                     style="min-height: 200px"
                 >
-                    <span class="text-subtitle1"> No Projects Found </span>
+                    <span class="text-subtitle1"> {{ $t('project.none') }} </span>
 
                     <dialog-opener-create-project>
                         <q-btn
@@ -46,7 +46,7 @@
                             dense
                             padding="6px"
                             class="button-border"
-                            label="创建项目"
+                            :label="$t('project.createProject')"
                             icon="sym_o_add"
                         />
                     </dialog-opener-create-project>
@@ -75,7 +75,7 @@
                                     @click="(e) => onRowClick(e, props.row)"
                                 >
                                     <q-item-section>
-                                        View Missions
+                                        {{ $t('project.viewMissions') }}
                                     </q-item-section>
                                 </q-item>
                                 <EditProjectDialogOpener
@@ -83,7 +83,7 @@
                                 >
                                     <q-item v-ripple clickable>
                                         <q-item-section>
-                                            Edit Project
+                                            {{ $t('project.editProject') }}
                                         </q-item-section>
                                     </q-item>
                                 </EditProjectDialogOpener>
@@ -92,7 +92,7 @@
                                 >
                                     <q-item v-ripple clickable>
                                         <q-item-section>
-                                            Enforce Metadata
+                                            {{ $t('project.forceMetadata') }}
                                         </q-item-section>
                                     </q-item>
                                 </ConfigureTagsDialogOpener>
@@ -105,7 +105,7 @@
                                 >
                                     <q-item v-ripple clickable>
                                         <q-item-section>
-                                            Manage Access
+                                            {{ $t('project.managePermissions') }}
                                         </q-item-section>
                                     </q-item>
                                 </change-project-rights-dialog-opener>
@@ -114,7 +114,7 @@
                                     :has-missions="props.row.missionCount > 0"
                                 >
                                     <q-item v-ripple clickable>
-                                        <q-item-section>Delete</q-item-section>
+                                        <q-item-section>{{ $t('common.delete') }}</q-item-section>
                                     </q-item>
                                 </DeleteProjectDialogOpener>
                             </q-list>

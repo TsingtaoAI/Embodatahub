@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title>将用户添加到访问组</template>
+        <template #title>{{ $t('dialog.addUserToAccessGroup') }}</template>
 
         <template #content>
             <AddUserToAccessGroup
@@ -12,7 +12,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="确认"
+                :label="$t('common.confirm')"
                 class="bg-button-primary"
                 @click="addUserToAccessGroupAction"
             />

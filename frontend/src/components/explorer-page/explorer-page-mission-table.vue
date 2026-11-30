@@ -45,7 +45,7 @@
                         size="15px"
                         round
                     />
-                    Complete
+                    {{ $t('mission.complete') }}
                 </div>
                 <div v-else class="flex items-center" style="color: red">
                     <q-icon
@@ -78,7 +78,7 @@
                     class="q-pa-md flex flex-center column q-gutter-md"
                     style="min-height: 200px"
                 >
-                    <span class="text-subtitle1"> No Mission Found </span>
+                    <span class="text-subtitle1"> {{ $t('mission.none') }} </span>
 
                     <create-mission-dialog-opener :project-uuid="projectUuid">
                         <q-btn
@@ -86,7 +86,7 @@
                             dense
                             padding="6px"
                             class="button-border"
-                            label="创建任务"
+                            :label="$t('mission.createButton')"
                             icon="sym_o_add"
                         />
                     </create-mission-dialog-opener>
@@ -113,30 +113,30 @@
                                 clickable
                                 @click="(e) => onRowClick(e, props.row)"
                             >
-                                <q-item-section>View Files</q-item-section>
+                                <q-item-section>{{ $t('file.viewFile') }}</q-item-section>
                             </q-item>
                             <EditMissionDialogOpener :mission="props.row">
                                 <q-item v-ripple clickable>
                                     <q-item-section>
-                                        Edit Mission
+                                        {{ $t('mission.editMission') }}
                                     </q-item-section>
                                 </q-item>
                             </EditMissionDialogOpener>
                             <MissionMetadataOpener :mission="props.row">
                                 <q-item v-ripple clickable>
                                     <q-item-section>
-                                        Edit Metadata
+                                        {{ $t('filesExplorer.editTags') }}
                                     </q-item-section>
                                 </q-item>
                             </MissionMetadataOpener>
                             <MoveMissionDialogOpener :mission="props.row">
                                 <q-item v-ripple clickable>
-                                    <q-item-section>Move</q-item-section>
+                                    <q-item-section>{{ $t('common.move') }}</q-item-section>
                                 </q-item>
                             </MoveMissionDialogOpener>
                             <DeleteMissionDialogOpener :mission="props.row">
                                 <q-item v-ripple clickable>
-                                    <q-item-section>Delete</q-item-section>
+                                    <q-item-section>{{ $t('common.delete') }}</q-item-section>
                                 </q-item>
                             </DeleteMissionDialogOpener>
                         </q-list>
@@ -148,6 +148,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { MissionWithFilesDto } from '@rslstudio/api-dto/types/mission/mission-with-files.dto';
 import type { TagDto } from '@rslstudio/api-dto/types/tags/tags.dto';
 import { keepPreviousData, useQuery } from '@tanstack/vue-query';
@@ -166,6 +167,8 @@ import EditMissionDialogOpener from 'components/button-wrapper/edit-mission-dial
 import MissionMetadataOpener from 'components/button-wrapper/mission-metadata-opener.vue';
 import MoveMissionDialogOpener from 'components/button-wrapper/move-mission-dialog-pener.vue';
 import { useProjectUUID } from 'src/hooks/router-hooks';
+
+const { t } = useI18n();
 
 const $emit = defineEmits(['update:selected']);
 
@@ -265,9 +268,9 @@ const missingTags = (row: MissionWithFilesDto): TagDto[] => {
 const missingTagsText = (row: MissionWithFilesDto): string => {
     const _missionTags = missingTags(row);
     if (_missionTags.length === 1) {
-        return `1 Metadata missing`;
+        return t('mission.missingTags', { n: 1 });
     }
-    return `${_missionTags.length.toString()} Metadata missing`;
+    return t('mission.missingTags', { n: _missionTags.length });
 };
 
 watch(

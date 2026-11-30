@@ -1,6 +1,6 @@
 <template>
     <div v-if="project">
-        <label for="projectName">项目名称 *</label>
+        <label for="projectName">{{ $t('project.nameLabel') }}</label>
         <q-input
             ref="projectNameInput"
             v-model="projectName"
@@ -8,43 +8,43 @@
             outlined
             autofocus
             style="padding-bottom: 30px"
-            placeholder="填写名称......"
+            :placeholder="$t('project.editNamePlaceholder')"
             :rules="[
-                (val) => !!val || '项目名称不能为空!',
-                (val) => val.length <= 20 || '项目名称不能超过20个字符!',
-                (val) => val.length >= 3 || '项目名称至少3个字符!',
-                (val) => /^[a-zA-Z0-9-_]*$/.test(val) || `仅允许字母、数字、横杠、下划线，非法字符：${val.match(/[^a-zA-Z0-9-_]/g)?.map(c => `'${c}'`).join(', ') || ''}`,
-                (val) => !invalidProjectNames.includes(val) || '该项目名称已存在!',
+                (val) => !!val || $t('project.ruleNameRequired'),
+                (val) => val.length <= 20 || $t('project.ruleNameTooLong'),
+                (val) => val.length >= 3 || $t('project.ruleNameTooShort'),
+                (val) => /^[\p{L}\p{N}_-]*$/u.test(val) || $t('project.ruleNameIllegalChars', { chars: val.match(/[^\p{L}\p{N}_-]/gu)?.map((c: string) => `'${c}'`).join(', ') || '' }),
+                (val) => !invalidProjectNames.includes(val) || $t('project.ruleNameExists'),
             ]"
             @update:model-value="onProjectNameUpdate"
         />
 
-        <label for="projectDescription">项目描述 *</label>
+        <label for="projectDescription">{{ $t('project.descriptionLabel') }}</label>
         <q-input
             v-model="projectDescription"
             autofocus
             name="projectDescription"
             type="textarea"
             outlined
-            placeholder="填写描述..."
-            :rules="[(val) => !!val || '项目描述不能为空']"
+            :placeholder="$t('project.descriptionPlaceholder')"
+            :rules="[(val) => !!val || $t('validation.projectDescriptionRequired')]"
             @update:model-value="onProjectNameUpdate"
         />
 
         <div class="flex column">
             <label for="autoConvert"
-                >自动转换为 mcap 文件 *</label
+                >{{ $t('project.autoConvertMcap') }}</label
             >
             <q-toggle
                 v-model="autoConvert"
                 name="autoConvert"
-                label="开启自动转mcap格式"
+                :label="$t('project.enableAutoConvertMcap')"
                 color="primary"
                 dense
                 style="margin: 10px 0"
             />
             <span class="text-grey-8">
-                自动转换功能存在已知限制，详情查看：
+                {{ $t('project.autoConvertLimitation') }}
                 https://github.com/leggedrobotics/kleinkram/issues/1250.
             </span>
         </div>
@@ -54,12 +54,15 @@
     </div>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ProjectWithRequiredTagsDto } from '@rslstudio/api-dto/types/project/project-with-required-tags.dto';
 import { useQueryClient } from '@tanstack/vue-query';
 import { Notify, QInput } from 'quasar';
 import { useProjectQuery } from 'src/hooks/query-hooks';
 import { updateProject } from 'src/services/mutations/project';
 import { computed, Ref, ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const { projectUuid } = defineProps<{
     projectUuid: string;
@@ -99,13 +102,13 @@ async function save_changes(): Promise<void> {
 
     // validate input
     if (!project.value?.uuid) {
-        throw new Error('项目UUID无效');
+        throw new Error(t('project.invalidUuid'));
     }
     if (!project.value.name) {
-        throw new Error('项目名称不能为空');
+        throw new Error(t('validation.projectNameRequired'));
     }
     if (!project.value.description) {
-        throw new Error('项目描述不能为空');
+        throw new Error(t('validation.projectDescriptionRequired'));
     }
 
     await updateProject(
@@ -119,18 +122,18 @@ async function save_changes(): Promise<void> {
             error instanceof Error
                 ? error.message
                 : ((error as { response?: { data?: { message?: string } } })
-                      .response?.data?.message ?? '未知错误');
+                      .response?.data?.message ?? t('common.unknownError'));
 
         if (errorMessage.includes('Project')) {
             Notify.create({
-                message: `项目更新失败: ${errorMessage}`,
+                message: t('project.updateFailed', { message: errorMessage }),
                 color: 'negative',
                 position: 'bottom',
                 timeout: 5000,
             });
         } else {
             Notify.create({
-                message: `项目更新失败: ${errorMessage}`,
+                message: t('project.updateFailed', { message: errorMessage }),
                 color: 'negative',
                 position: 'bottom',
                 timeout: 5000,
@@ -155,7 +158,7 @@ async function save_changes(): Promise<void> {
     );
 
     Notify.create({
-        message: '项目更新成功',
+        message: t('project.updated'),
         color: 'positive',
         position: 'bottom',
         timeout: 2000,

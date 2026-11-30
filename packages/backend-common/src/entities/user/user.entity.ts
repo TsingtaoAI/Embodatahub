@@ -34,8 +34,33 @@ export class UserEntity extends BaseEntity {
      * The email is unique and cannot be changed.
      *
      */
-    @Column({ unique: true, select: false, update: false })
+    @Column({ unique: true, select: false, update: false, nullable: true })
     email?: string;
+
+    /**
+     * The phone number of the user, in E.164 form (always `+86...` for mainland China).
+     *
+     * Nullable -- users who signed up with an email have no phone, and users who signed up
+     * with an SMS verification code may have no email (which is why `email` had to become
+     * nullable as well). Normalization lives in
+     * `backend/src/services/verification/phone.ts`, so `13812345678` and `+8613812345678`
+     * cannot turn into two accounts.
+     */
+    @Column({ unique: true, select: false, nullable: true })
+    phone?: string;
+
+    /**
+     * When the email address was proven to belong to this user.
+     *
+     * Set by email-code signup, and also by a successful email-code login (which proves
+     * mailbox control just as well). An email merely typed in alongside a phone signup
+     * stays null until then.
+     *
+     * 这只是**记录**, 不是登入门槛: 验证码本身就是控制权的证明 —— 码只发到那个邮箱,
+     * 拿不到码就进不去。所以邮箱验证码登录不校验这一列, 只在成功后顺手补上。
+     */
+    @Column({ type: 'timestamptz', nullable: true })
+    emailVerifiedAt?: Date | null;
 
     /**
      * The role of the user. The role determines what the user can do in the application.

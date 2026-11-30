@@ -11,7 +11,7 @@
             class="q-pa-lg flex row justify-between items-center"
             style="height: 84px"
         >
-            <h3 class="text-h4 q-ma-none">Version History</h3>
+            <h3 class="text-h4 q-ma-none">{{ $t('action.versionHistory') }}</h3>
             <q-btn
                 flat
                 dense
@@ -26,14 +26,14 @@
 
         <div class="q-pa-md">
             <div class="text-subtitle2 q-mb-md">
-                History for "{{ currentName }}"
+                {{ $t('action.versionHistoryOf', { name: currentName }) }}
             </div>
 
             <q-timeline color="primary">
                 <q-timeline-entry
                     v-for="ver in sortedVersions"
                     :key="ver.uuid"
-                    :title="`Version ${ver.version}`"
+                    :title="$t('action.versionLabel', { version: ver.version })"
                     :subtitle="formatDate(ver.createdAt)"
                     :icon="
                         ver.version === currentVersion && !ver.archived
@@ -48,21 +48,21 @@
                 >
                     <template #title>
                         <div class="row items-center q-gutter-x-sm">
-                            <span>Version {{ ver.version }}</span>
+                            <span>{{ $t('action.versionLabel', { version: ver.version }) }}</span>
                             <q-badge color="grey-3" text-color="grey-9">
                                 <q-icon
                                     name="sym_o_play_circle"
                                     class="q-mr-xs"
                                 />
-                                {{ ver.executionCount }} Executions
+                                {{ $t('action.runCount', { n: ver.executionCount }) }}
                             </q-badge>
                         </div>
                     </template>
 
                     <div class="text-caption text-grey-8 q-mb-xs">
                         <div>
-                            <strong>Author:</strong>
-                            {{ ver.creator?.name ?? 'System' }}
+                            <strong>{{ $t('action.authorPrefix') }}</strong>
+                            {{ ver.creator?.name ?? $t('action.system') }}
                         </div>
                         <div class="q-mt-xs text-grey-6">
                             {{ ver.description }}
@@ -78,7 +78,7 @@
                         class="text-caption text-weight-bold"
                         :class="ver.archived ? 'text-grey' : 'text-positive'"
                     >
-                        {{ ver.archived ? 'Archived' : 'Current Latest' }}
+                        {{ ver.archived ? $t('action.archived') : $t('action.currentVersion') }}
                     </div>
 
                     <div
@@ -89,7 +89,7 @@
                             outline
                             size="sm"
                             color="primary"
-                            label="Restore this version"
+                            :label="$t('action.restoreThisVersion')"
                             icon="sym_o_restore"
                             @click="() => $emit('restore', ver)"
                         />
@@ -101,8 +101,11 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionTemplatesDto } from '@rslstudio/api-dto/types/actions/action-templates.dto';
 import { computed, ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const props = defineProps<{
     open: boolean;
@@ -136,7 +139,7 @@ const currentVersion = computed(() => sortedVersions.value[0]?.version);
 const currentName = computed(() => sortedVersions.value[0]?.name);
 
 const formatDate = (dateString?: string | Date): string => {
-    if (!dateString) return 'Unknown Date';
+    if (!dateString) return t('action.unknownDate');
     return new Date(dateString).toLocaleDateString();
 };
 

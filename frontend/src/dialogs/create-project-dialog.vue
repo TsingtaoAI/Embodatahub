@@ -1,6 +1,6 @@
 <template>
     <BaseDialog ref="dialogRef">
-        <template #title> 新建项目</template>
+        <template #title> {{ $t('project.createDialogTitle') }}</template>
 
         <template #tabs>
             <q-tabs
@@ -12,18 +12,18 @@
             >
                 <q-tab
                     name="meta_data"
-                    label="项目详情*"
+                    :label="$t('project.detailsTab')"
                     style="color: #222"
                 />
                 <q-tab
                     name="tags"
-                    label="任务元数据"
+                    :label="$t('project.missionTagsTab')"
                     style="color: #222"
                     :disable="!formIsValid"
                 />
                 <q-tab
                     name="manage_access"
-                    label="管理权限"
+                    :label="$t('project.managePermissions')"
                     style="color: #222"
                     :disable="!formIsValid"
                 />
@@ -33,7 +33,7 @@
         <template #content>
             <q-tab-panels v-model="tab">
                 <q-tab-panel name="meta_data" style="min-height: 280px">
-                    <label for="projectName">项目名称 *</label>
+                    <label for="projectName">{{ $t('project.nameLabel') }}</label>
                     <q-input
                         ref="projectNameInput"
                         v-model="newProjectName"
@@ -41,27 +41,27 @@
                         outlined
                         autofocus
                         dense
-                        placeholder="名称..."
+                        :placeholder="$t('common.namePlaceholder')"
                         style="padding-bottom: 30px"
                         :error-message="errorMessagesProjectName"
                         :error="isInErrorStateProjectName"
                         :rules="[
-                            (val) => !!val || '此项必填',
+                            (val) => !!val || $t('validation.required'),
                             (val) =>
                                 val.length >= 3 ||
-                                '名称至少3个字符',
+                                $t('validation.nameMin3'),
                             (val) =>
                                 val.length <= 20 ||
-                                '名称最多20个字符',
+                                $t('validation.nameMax20'),
                             (val) =>
-                                /^[\w\-_]+$/g.test(val) ||
-                                '名称只能包含字母、数字、- 和 _',
+                                /^[\p{L}\p{N}_-]+$/u.test(val) ||
+                                $t('validation.nameCharset'),
                         ]"
                         @update:model-value="verifyInput"
                     />
 
                     <label for="projectDescription"
-                        >项目描述 *</label
+                        >{{ $t('project.descriptionLabel') }}</label
                     >
                     <q-input
                         v-model="newProjectDescription"
@@ -69,8 +69,8 @@
                         type="textarea"
                         outlined
                         dense
-                        placeholder="描述..."
-                        aria-placeholder="项目名称"
+                        :placeholder="$t('common.descriptionPlaceholder')"
+                        :aria-placeholder="$t('project.namePlaceholder')"
                         style="padding-bottom: 10px"
                         :error-message="errorMessagesProjectDescr"
                         :error="isInErrorStateProjectDescr"
@@ -94,7 +94,7 @@
         <template v-if="tab === 'manage_access'" #actions>
             <q-btn
                 flat
-                label="创建项目"
+                :label="$t('project.createProject')"
                 class="bg-button-primary"
                 :disable="!formIsValid"
                 @click="submitNewProject"
@@ -103,7 +103,7 @@
         <template v-else #actions>
             <q-btn
                 flat
-                label="下一步"
+                :label="$t('common.next')"
                 class="bg-button-primary"
                 :disable="!formIsValid"
                 @click="nextTab"
@@ -113,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import BaseDialog from 'src/dialogs/base-dialog.vue';
 
 import type { DefaultRightDto } from '@rslstudio/api-dto/types/access-control/default-right.dto';
@@ -125,6 +126,8 @@ import { QInput, useDialogPluginComponent, useQuasar } from 'quasar';
 import { useProjectDefaultAccess } from 'src/hooks/query-hooks';
 import { createProject } from 'src/services/mutations/project';
 import { computed, Ref, ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const formIsValid = ref(false);
 const isInErrorStateProjectName = ref(false);
@@ -174,7 +177,7 @@ const verifyInput = () => {
         invalidProjectNames.value.includes(newProjectName.value)
     ) {
         isInErrorStateProjectName.value = true;
-        errorMessagesProjectName.value = '项目名称不能为空';
+        errorMessagesProjectName.value = t('validation.projectNameRequired');
     } else {
         isInErrorStateProjectName.value = false;
         errorMessagesProjectName.value = '';
@@ -185,7 +188,7 @@ const verifyInput = () => {
         errorMessagesProjectDescr.value = '';
     } else {
         isInErrorStateProjectDescr.value = true;
-        errorMessagesProjectDescr.value = '项目描述不能为空';
+        errorMessagesProjectDescr.value = t('validation.projectDescriptionRequired');
     }
 };
 
@@ -217,7 +220,7 @@ const submitNewProject = async () => {
             await queryClient.invalidateQueries({ queryKey: ['permissions'] });
 
             $q.notify({
-                message: '项目创建成功',
+                message: t('notify.projectCreated'),
                 color: 'positive',
                 position: 'bottom',
                 timeout: 2000,

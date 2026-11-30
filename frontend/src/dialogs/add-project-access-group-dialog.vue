@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 将项目添加到访问组</template>
+        <template #title> {{ $t('dialog.addProjectToAccessGroup') }}</template>
 
         <template #content>
             <AddProjectToAccessGroupDialog
@@ -12,7 +12,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="确认"
+                :label="$t('common.confirm')"
                 class="bg-button-primary"
                 @click="addProjectToAccessGroupAction"
             />

@@ -3,19 +3,19 @@
         <table class="q-table__table">
             <tbody>
                 <tr>
-                    <td class="q-table__cell first-column">姓名：</td>
+                    <td class="q-table__cell first-column">{{ $t('profile.nameColon') }}</td>
                     <td class="q-table__cell">
                         <q-chip> {{ user.name }}</q-chip>
                     </td>
                 </tr>
                 <tr>
-                    <td class="q-table__cell first-column">邮箱：</td>
+                    <td class="q-table__cell first-column">{{ $t('accessGroup.emailWithColon') }}</td>
                     <td class="q-table__cell">
                         <q-chip> {{ user.email }}</q-chip>
                     </td>
                 </tr>
                 <tr>
-                    <td class="q-table__cell first-column">角色：</td>
+                    <td class="q-table__cell first-column">{{ $t('profile.roleColon') }}</td>
                     <td class="q-table__cell">
                         <q-chip>{{ user.role }}</q-chip>
                     </td>
@@ -28,21 +28,21 @@
                 </tr>
                 <tr>
                     <td class="q-table__cell first-column">
-                        归属组：
+                        {{ $t('profile.affiliationGroupColon') }}
                     </td>
                     <td class="q-table__cell">
-                        <q-chip>{{ affiliationGroup?.name || '无' }}</q-chip>
+                        <q-chip>{{ affiliationGroup?.name || $t('common.none') }}</q-chip>
                     </td>
                 </tr>
                 <tr>
-                    <td class="q-table__cell first-column">主组：</td>
+                    <td class="q-table__cell first-column">{{ $t('profile.primaryGroupColon') }}</td>
                     <td class="q-table__cell">
-                        <q-chip>{{ primaryGroup?.name || '无' }}</q-chip>
+                        <q-chip>{{ primaryGroup?.name || $t('common.none') }}</q-chip>
                     </td>
                 </tr>
 
                 <tr>
-                    <td class="q-table__cell first-column">自定义组：</td>
+                    <td class="q-table__cell first-column">{{ $t('profile.customGroupColon') }}</td>
                     <td class="q-table__cell">
                         <q-chip
                             v-for="group in user.memberships.filter(
@@ -65,7 +65,7 @@
                                 )
                             "
                         >
-                            <q-chip> 无 </q-chip>
+                            <q-chip> {{ $t('common.none') }} </q-chip>
                         </span>
                     </td>
                 </tr>

@@ -7,7 +7,7 @@
         hide-selected
         fill-input
         input-debounce="300"
-        placeholder="Search"
+        :placeholder="$t('common.search')"
         :options="options"
         class="q-pb-md"
         @input-value="updateCreateTemplateName"
@@ -65,7 +65,7 @@
                             />
                             <span>{{ props.opt.name }}</span>
                             <span>
-                                v{{ props.opt.version }} (new Template)
+                                v{{ props.opt.version }}{{ $t('actionSelector.newTemplateSuffix') }}
                             </span>
                         </template>
                         <template v-else>
@@ -100,7 +100,7 @@
                 <q-item-label lines="1">
                     {{ selectedTemplate.name }} v{{ selectedTemplate.version }}
                 </q-item-label>
-                <q-item-label caption> new Template</q-item-label>
+                <q-item-label caption> {{ $t('actionSelector.newTemplate') }}</q-item-label>
             </q-item-section>
 
             <q-item-section side>
@@ -123,7 +123,7 @@
                     {{ selectedTemplate.name }} v{{ selectedTemplate.version }}
                 </q-item-label>
                 <q-item-label caption>
-                    created: {{ selectedTemplate.createdAt }}
+                    {{ $t('actionSelector.createdAtLabel', { date: selectedTemplate.createdAt }) }}
                 </q-item-label>
             </q-item-section>
 
@@ -140,7 +140,7 @@
             </q-item-section>
 
             <q-item-section>
-                <q-item-label lines="1">An action needs a name</q-item-label>
+                <q-item-label lines="1">{{ $t('actionSelector.needsName') }}</q-item-label>
                 <q-item-label caption />
             </q-item-section>
 

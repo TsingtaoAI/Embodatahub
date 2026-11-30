@@ -1,7 +1,7 @@
 <template>
     <base-dialog ref="dialogRef">
         <template #title>
-            移动文件{{ files.length === 1 ? ' ' + files[0]?.filename : '' }}
+            {{ $t('dialog.moveFile') }}{{ files.length === 1 ? ' ' + files[0]?.filename : '' }}
         </template>
 
         <template #content>
@@ -16,13 +16,13 @@
         </template>
         <template #actions>
             <q-btn
-                label="取消"
+                :label="$t('common.cancel')"
                 flat
                 class="q-mr-sm button-border"
                 @click="onDialogCancel"
             />
             <q-btn
-                label="保存"
+                :label="$t('common.save')"
                 class="bg-button-primary"
                 :loading="isPending"
                 :disable="!targetMissionUuid || isPending"
@@ -33,6 +33,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
 import { Notify, useDialogPluginComponent } from 'quasar';
 import { ref } from 'vue';
@@ -45,6 +46,8 @@ import type { MissionWithFilesDto } from '@rslstudio/api-dto/types/mission/missi
 import ScopeSelector from 'components/common/scope-selector.vue';
 import BaseDialog from 'src/dialogs/base-dialog.vue';
 import { moveFiles } from 'src/services/mutations/file';
+
+const { t } = useI18n();
 
 const props = defineProps<{
     mission: MissionWithFilesDto;
@@ -74,7 +77,7 @@ const { mutate: moveFilesMutation, isPending } = useMutation({
     onSuccess: async () => {
         Notify.create({
             group: false,
-            message: '文件已移动',
+            message: t('notify.fileMoved'),
             color: 'positive',
             spinner: false,
             position: 'bottom',
@@ -98,7 +101,7 @@ const { mutate: moveFilesMutation, isPending } = useMutation({
 
         Notify.create({
             group: false,
-            message: `移动文件失败: ${message}`,
+            message: t('notify.moveFileFailed', { msg: message }),
             color: 'negative',
             spinner: false,
             position: 'bottom',

@@ -2,7 +2,7 @@
     <div class="projects-container dashboard-card">
         <!-- Static Row with Title and Arrows -->
         <q-card class="full-width q-pa-md header-row" flat>
-            <span style="font-size: larger">最近使用的项目</span>
+            <span style="font-size: larger">{{ $t('dashboard.recentProjects') }}</span>
             <div class="arrow-buttons">
                 <template v-if="projects.length > 0">
                     <q-btn
@@ -83,10 +83,10 @@
             <div class="empty-state-content">
                 <q-icon name="sym_o_box" size="lg" color="grey-6" />
                 <span class="text-h6 text-grey-7 q-mt-md">
-                    暂无最近项目
+                    {{ $t('dashboard.noRecentProjects') }}
                 </span>
                 <span class="text-body1 text-grey-6 q-mt-sm">
-                    您最近使用的项目将显示在此处。
+                    {{ $t('dashboard.recentProjectsHint') }}
                 </span>
             </div>
         </div>

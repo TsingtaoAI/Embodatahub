@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 编辑任务 </template>
+        <template #title> {{ $t('mission.editMission') }} </template>
 
         <template #content>
             <q-input
@@ -11,15 +11,15 @@
                 autofocus
                 style="padding-bottom: 30px"
                 :error="!isNameValid"
-                :error-message="'请输入有效的任务名称'"
-                placeholder="名称..."
+                :error-message="$t('validation.invalidMissionName')"
+                :placeholder="$t('common.namePlaceholder')"
             />
         </template>
 
         <template #actions>
             <q-btn
                 flat
-                label="保存任务"
+                :label="$t('mission.saveMission')"
                 class="bg-button-primary"
                 @click="saveMissionName"
             />
@@ -27,12 +27,15 @@
     </base-dialog>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { MissionWithFilesDto } from '@rslstudio/api-dto/types/mission/mission-with-files.dto';
 import { useQueryClient } from '@tanstack/vue-query';
 import { QInput, useDialogPluginComponent, useQuasar } from 'quasar';
 import BaseDialog from 'src/dialogs/base-dialog.vue';
 import { updateMissionName } from 'src/services/mutations/mission';
 import { ref } from 'vue';
+
+const { t } = useI18n();
 
 const { dialogRef } = useDialogPluginComponent();
 const $q = useQuasar();
@@ -49,7 +52,7 @@ const saveMissionName = async () => {
     await updateMissionName(properties.mission.uuid, missionName.value)
         .then(async () => {
             $q.notify({
-                message: '任务名称已更新',
+                message: t('notify.missionNameUpdated'),
                 color: 'positive',
             });
 

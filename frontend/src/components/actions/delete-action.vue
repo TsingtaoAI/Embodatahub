@@ -1,23 +1,26 @@
 <template>
     <q-card-section class="q-pa-md">
         <p>
-            Please confirm by entering the Action template name:
+            {{ $t('action.enterNameToConfirm') }}
             <b>{{ action.template.name }}</b>
         </p>
         <q-input
             v-model="actionNameCheck"
             outlined
-            placeholder="Confirm Action Name"
+            :placeholder="$t('action.confirmName')"
             autofocus
         />
     </q-card-section>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';
 import { Notify } from 'quasar';
 import { useDeleteAction } from 'src/composables/use-action-mutations';
 import { ref } from 'vue';
+
+const { t } = useI18n();
 
 const props = defineProps<{
     action: ActionDto;
@@ -36,16 +39,16 @@ async function deleteActionAction(): Promise<void> {
         await removeAction(props.action.uuid);
 
         Notify.create({
-            message: 'Action deleted',
+            message: t('action.deleted'),
             color: 'positive',
             timeout: 2000,
             position: 'bottom',
         });
     } catch (error: unknown) {
         const message =
-            error instanceof Error ? error.message : 'Unknown error occurred';
+            error instanceof Error ? error.message : t('errors.unknown');
         Notify.create({
-            message: `Error deleting Action: ${message}`,
+            message: t('action.deleteFailed', { message }),
             color: 'negative',
             position: 'bottom',
         });

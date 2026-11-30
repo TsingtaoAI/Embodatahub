@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 修改元数据</template>
+        <template #title> {{ $t('mission.modifyTags') }}</template>
         <template #content>
             <select-mission-tags
                 v-if="mission?.project?.uuid"
@@ -12,7 +12,7 @@
         <template #actions>
             <q-btn
                 class="bg-button-primary"
-                label="保存"
+                :label="$t('common.save')"
                 :disable="tagValues === undefined"
                 @click="modifyTags"
             />
@@ -20,6 +20,7 @@
     </base-dialog>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { MissionWithFilesDto } from '@rslstudio/api-dto/types/mission/mission-with-files.dto';
 import { DataType } from '@rslstudio/shared';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
@@ -28,6 +29,8 @@ import { Notify, useDialogPluginComponent } from 'quasar';
 import BaseDialog from 'src/dialogs/base-dialog.vue';
 import { updateMissionTags } from 'src/services/mutations/mission';
 import { ref, Ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const { dialogRef, onDialogOK } = useDialogPluginComponent();
 
@@ -66,7 +69,7 @@ const { mutate: _updateMissionTags } = useMutation({
     },
     onSuccess: async () => {
         Notify.create({
-            message: '标签已更新',
+            message: t('notify.tagsUpdated'),
             color: 'positive',
             position: 'bottom',
         });

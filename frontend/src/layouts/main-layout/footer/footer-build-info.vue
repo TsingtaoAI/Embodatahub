@@ -5,7 +5,7 @@
         color="red"
     >
         <q-tooltip>
-            API 版本 {{ rslstudioVersion }}
+            {{ $t('layout.apiVersion', { version: rslstudioVersion }) }}
         </q-tooltip>
     </q-icon>
     <a

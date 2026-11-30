@@ -1,7 +1,7 @@
 <template>
     <q-tabs>
         <q-route-tab v-if="!user" :to="ROUTES.LOGIN.path">
-            登录
+            {{ $t('auth.login') }}
         </q-route-tab>
 
         <div v-else class="flex row justify-end" style="height: 56px">
@@ -17,7 +17,7 @@
                 <q-menu>
                     <q-list dense>
                         <q-item clickable v-close-popup @click="switchLang('zh-CN')">
-                            <q-item-section>中文</q-item-section>
+                            <q-item-section>{{ $t('language.chinese') }}</q-item-section>
                         </q-item>
                         <q-item clickable v-close-popup @click="switchLang('en-US')">
                             <q-item-section>English</q-item-section>
@@ -48,8 +48,10 @@ import HeaderProfileMenu from './header-profile-menu.vue';
 const { data: user } = useUser();
 
 // Language switcher
-const { locale } = useI18n();
-const langLabel = computed(() => locale.value === 'zh-CN' ? '中文' : 'EN');
+const { locale, t } = useI18n();
+const langLabel = computed(() =>
+  locale.value === 'zh-CN' ? t('language.chinese') : 'EN',
+);
 function switchLang(lang: 'zh-CN' | 'en-US') {
   locale.value = lang;
   localStorage.setItem('rslstudio-language', lang);

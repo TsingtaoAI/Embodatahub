@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 删除项目</template>
+        <template #title> {{ $t('project.deleteProject') }}</template>
         <template #content>
             <DeleteProject
                 v-if="project"
@@ -14,7 +14,7 @@
             <q-btn
                 flat
                 :disable="deleteProject?.project_name_check !== project?.name"
-                label="删除项目"
+                :label="$t('project.deleteProject')"
                 class="bg-button-danger"
                 @click="deleteProjectAction"
             />

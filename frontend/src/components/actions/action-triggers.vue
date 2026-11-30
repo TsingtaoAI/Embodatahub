@@ -3,13 +3,13 @@
         <div class="flex justify-between items-center">
             <AppSearchBar
                 v-model="searchTerm"
-                placeholder="Search Action Triggers..."
+                :placeholder="$t('trigger.searchTriggers')"
                 style="min-width: 300px"
             />
             <div class="row q-gutter-x-sm">
                 <AppRefreshButton @click="loadTriggers" />
                 <AppCreateButton
-                    label="New Trigger"
+                    :label="$t('trigger.new')"
                     @click="openCreateDrawer"
                 />
             </div>
@@ -53,7 +53,11 @@
                         <q-badge
                             color="grey-3"
                             text-color="grey-9"
-                            :label="props.row.type"
+                            :label="
+                                triggerTypeLabelMap[
+                                    props.row.type as TriggerType
+                                ] ?? props.row.type
+                            "
                         />
                     </q-td>
                     <q-td key="template" :props="props">
@@ -84,11 +88,10 @@
                                         props.row.creatorUuid ===
                                         currentUser?.uuid
                                     "
-                                    >Edit</q-tooltip
+                                    >{{ $t('common.edit') }}</q-tooltip
                                 >
                                 <q-tooltip v-else
-                                    >Only the creator can edit this
-                                    trigger</q-tooltip
+                                    >{{ $t('trigger.onlyCreatorCanEdit') }}</q-tooltip
                                 >
                             </q-btn>
                             <q-btn
@@ -107,11 +110,10 @@
                                         props.row.creatorUuid ===
                                         currentUser?.uuid
                                     "
-                                    >Delete</q-tooltip
+                                    >{{ $t('common.delete') }}</q-tooltip
                                 >
                                 <q-tooltip v-else
-                                    >Only the creator can delete this
-                                    trigger</q-tooltip
+                                    >{{ $t('trigger.onlyCreatorCanDelete') }}</q-tooltip
                                 >
                             </q-btn>
                         </div>
@@ -127,12 +129,12 @@
                     size="4rem"
                     class="q-mb-md text-grey-4"
                 />
-                <span class="text-h6 text-grey-6">No triggers found</span>
+                <span class="text-h6 text-grey-6">{{ $t('trigger.none') }}</span>
                 <q-btn
                     v-if="!searchTerm"
                     unelevated
                     color="primary"
-                    label="Create Trigger"
+                    :label="$t('trigger.create')"
                     class="q-mt-md"
                     @click="openCreateDrawer"
                 />
@@ -149,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionTriggerDto } from '@rslstudio/api-dto/types/actions/action-trigger.dto';
 import type { CurrentAPIUserDto } from '@rslstudio/api-dto/types/user/current-api-user.dto';
 import { TriggerType } from '@rslstudio/shared';
@@ -157,10 +160,13 @@ import AppRefreshButton from 'components/common/app-refresh-button.vue';
 import AppSearchBar from 'components/common/app-search-bar.vue';
 import { QTableColumn, useQuasar } from 'quasar';
 import { ActionService } from 'src/api/services/action.service';
+import { i18n } from 'src/boot/i18n';
 import { useHandler } from 'src/hooks/query-hooks';
 import { getUser } from 'src/services/auth';
 import { computed, onMounted, ref } from 'vue';
 import TriggerDefinitionDrawer from './trigger-definition-drawer.vue';
+
+const { t } = useI18n();
 
 const $q = useQuasar();
 const handler = useHandler();
@@ -174,18 +180,28 @@ const selectedTrigger = ref<ActionTriggerDto | undefined>(undefined);
 const currentUser = ref<CurrentAPIUserDto | null>(null);
 
 // Columns
-const columns: QTableColumn[] = [
-    { name: 'name', label: '触发器名称', field: 'name', align: 'left' },
-    { name: 'type', label: '类型', field: 'type', align: 'left' },
+const columns = computed<QTableColumn[]>(() => [
+    { name: 'name', label: t('trigger.name'), field: 'name', align: 'left' },
+    { name: 'type', label: t('common.type'), field: 'type', align: 'left' },
     {
         name: 'template',
-        label: '目标执行模板',
+        label: t('trigger.targetTemplate'),
         field: (row: ActionTriggerDto) => row.templateName ?? row.templateUuid,
         align: 'left',
     },
-    { name: 'creator', label: '创建者', field: 'creatorName', align: 'left' },
+    { name: 'creator', label: t('common.creator'), field: 'creatorName', align: 'left' },
     { name: 'actions', label: '', field: 'actions', align: 'right' },
-];
+]);
+
+const triggerTypeLabelMap: Record<TriggerType, string> = {
+    [TriggerType.WEBHOOK]: 'Webhook',
+    get [TriggerType.TIME]() {
+        return i18n.global.t('trigger.schedule');
+    },
+    get [TriggerType.FILE]() {
+        return i18n.global.t('trigger.fileWatch');
+    },
+};
 
 // Computed
 const filteredTriggers = computed(() => {
@@ -204,7 +220,7 @@ const loadTriggers = async () => {
     } catch {
         $q.notify({
             type: 'negative',
-            message: 'Failed to load triggers',
+            message: t('trigger.loadFailed'),
         });
     } finally {
         isLoading.value = false;
@@ -245,8 +261,8 @@ const closeDrawer = () => {
 
 const confirmDelete = (trigger: ActionTriggerDto) => {
     $q.dialog({
-        title: 'Delete Trigger',
-        message: `Are you sure you want to delete trigger "${trigger.name}"?`,
+        title: t('trigger.deleteTitle'),
+        message: t('trigger.deleteConfirm', { name: trigger.name }),
         cancel: true,
         persistent: true,
     }).onOk(() => {
@@ -259,13 +275,13 @@ const deleteTriggerConfirmed = async (trigger: ActionTriggerDto) => {
         await ActionService.deleteTrigger(trigger.uuid);
         $q.notify({
             type: 'positive',
-            message: 'Trigger deleted successfully',
+            message: t('trigger.deletedToast'),
         });
         await loadTriggers();
     } catch {
         $q.notify({
             type: 'negative',
-            message: 'Failed to delete trigger',
+            message: t('trigger.deleteFailed'),
         });
     }
 };

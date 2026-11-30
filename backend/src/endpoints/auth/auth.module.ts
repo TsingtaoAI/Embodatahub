@@ -1,4 +1,5 @@
 import { AuthService } from '@/services/auth.service';
+import { VerificationService } from '@/services/verification/verification.service';
 import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -61,6 +62,7 @@ import { MissionGuardService } from './mission-guard.service';
         AuthService,
         AffiliationGroupService,
         LocalAuthService,
+        VerificationService,
 
         GoogleStrategy,
         GitHubStrategy,

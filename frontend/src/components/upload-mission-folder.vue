@@ -13,10 +13,13 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { useQuasar } from 'quasar';
 import NewMissionByFolderDialog from 'src/dialogs/create-mission-from-folder-dialog.vue';
 import { canCreateMission, usePermissionsQuery } from 'src/hooks/query-hooks';
 import { computed, inject } from 'vue';
+
+const { t } = useI18n();
 
 const { projectUuid } = defineProps<{ projectUuid?: string | undefined }>();
 
@@ -34,7 +37,7 @@ const canCreate = computed(() => {
 const createNewMission = () => {
     if (!canCreate.value) return;
     $q.dialog({
-        title: '创建新任务',
+        title: t('mission.createNew'),
         component: NewMissionByFolderDialog,
         componentProps: {
             projectUuid: projectUuid,

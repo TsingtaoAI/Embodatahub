@@ -1,7 +1,7 @@
 <template>
     <div>
         <div class="col-9">
-            <label>Metadata</label>
+            <label>Tags</label>
             <q-select
                 ref="selectReference"
                 v-model="selected"
@@ -43,7 +43,7 @@
                     class="text-placeholder absolute"
                     style="line-height: 40px"
                 >
-                    Select Metadata
+                    Select Tags
                 </span>
                 <template #selected-item />
             </q-select>

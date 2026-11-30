@@ -4,13 +4,13 @@
         flat
         color="primary"
         icon="sym_o_edit"
-        label="编辑文件"
+        :label="$t('file.editFile')"
         :disable="!isEnabled"
         @click="editFile"
     >
-        <q-tooltip v-if="isEnabled"> 编辑文件</q-tooltip>
+        <q-tooltip v-if="isEnabled"> {{ $t('file.editFile') }}</q-tooltip>
         <q-tooltip v-else>
-            您没有权限编辑此文件
+            {{ $t('file.noPermissionToEdit') }}
         </q-tooltip>
     </q-btn>
 </template>

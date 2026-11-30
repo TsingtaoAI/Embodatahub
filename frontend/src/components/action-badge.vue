@@ -11,14 +11,14 @@
             anchor="top middle"
             self="bottom middle"
         >
-            附件正在上传中
+            {{ $t('actionBadge.attachmentUploading') }}
         </q-tooltip>
-        {{ action.state }}
+        {{ actionStateLabelMap[action.state] ?? action.state }}
     </q-badge>
 </template>
 <script setup lang="ts">
 import { ArtifactState } from '@rslstudio/shared';
-import { getActionColor } from 'src/services/generic';
+import { actionStateLabelMap, getActionColor } from 'src/services/generic';
 import { computed } from 'vue';
 
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';

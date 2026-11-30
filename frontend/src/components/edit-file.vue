@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 编辑文件 </template>
+        <template #title> {{ $t('file.editFile') }} </template>
         <template #tabs>
             <q-tabs
                 v-model="tab"
@@ -11,12 +11,12 @@
             >
                 <q-tab
                     name="name"
-                    label="名称与归属"
+                    :label="$t('file.nameAndOwnership')"
                     style="color: #222"
                 />
                 <q-tab
                     name="categories"
-                    label="分类配置"
+                    :label="$t('file.categoryConfig')"
                     style="color: #222"
                 />
             </q-tabs>
@@ -24,7 +24,7 @@
         <template #content>
             <q-tab-panels v-model="tab">
                 <q-tab-panel name="name" style="min-height: 280px">
-                    <label for="filename" class="q-my-md">文件名</label>
+                    <label for="filename" class="q-my-md">{{ $t('file.fileName') }}</label>
                     <q-input
                         v-if="editableFile"
                         v-model="editableFile.filename"
@@ -54,13 +54,13 @@
         </template>
         <template #actions>
             <q-btn
-                label="取消"
+                :label="$t('common.cancel')"
                 flat
                 class="q-mr-sm button-border"
                 @click="onDialogCancel"
             />
             <q-btn
-                label="保存"
+                :label="$t('common.save')"
                 class="bg-button-primary"
                 :disable="
                     !dateTime ||
@@ -75,6 +75,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { CategoryDto } from '@rslstudio/api-dto/types/category.dto';
 import type { FileWithTopicDto } from '@rslstudio/api-dto/types/file/file.dto';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
@@ -90,6 +91,8 @@ import ConfigureCategories from 'components/configure-categories.vue';
 import { useScopeSelection } from 'src/composables/use-scope-selection';
 import BaseDialog from 'src/dialogs/base-dialog.vue';
 import { useFile } from 'src/hooks/query-hooks';
+
+const { t } = useI18n();
 
 const { fileUuid } = defineProps<{ fileUuid: string }>();
 
@@ -148,7 +151,7 @@ const { mutate: updateFileMutation } = useMutation({
     onSuccess: async () => {
         Notify.create({
             group: false,
-            message: '文件已更新',
+            message: t('file.updated'),
             color: 'positive',
             spinner: false,
             position: 'bottom',

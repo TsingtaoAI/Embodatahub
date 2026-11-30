@@ -46,7 +46,7 @@
                             <q-icon name="sym_o_info" />
                         </q-item-section>
                         <q-item-section>
-                            <q-item-label>关于</q-item-label>
+                            <q-item-label>{{ $t('breadcrumb.about') }}</q-item-label>
                         </q-item-section>
                     </q-item>
 
@@ -60,7 +60,7 @@
                             />
                         </q-item-section>
                         <q-item-section>
-                            <q-item-label>退出登录</q-item-label>
+                            <q-item-label>{{ $t('auth.logout') }}</q-item-label>
                         </q-item-section>
                     </q-item>
                 </q-list>

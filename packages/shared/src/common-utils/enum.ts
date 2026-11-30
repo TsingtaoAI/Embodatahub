@@ -104,6 +104,7 @@ export enum FileType {
     SVO2 = 'SVO2',
     TUM = 'TUM',
     DB3 = 'DB3',
+    HDF5 = 'HDF5',
     ALL = 'ALL',
 }
 
@@ -179,6 +180,7 @@ export enum FileSource {
     ACTION = 'Action',
     CLI = 'CLI',
     WEB_INTERFACE = 'Web Interface',
+    RDS = 'RDS',
 }
 
 export enum ImageSource {

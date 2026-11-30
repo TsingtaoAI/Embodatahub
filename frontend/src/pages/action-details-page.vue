@@ -1,5 +1,5 @@
 <template>
-    <title-section title="执行详情">
+    <title-section :title="$t('actionDetails.executionDetails')">
         <template #tabs>
             <q-tabs
                 v-model="tab"
@@ -10,37 +10,37 @@
             >
                 <q-tab
                     name="info"
-                    label="Execution Details"
+                    :label="$t('actionDetails.executionDetails')"
                     style="color: #222"
                 />
                 <q-tab
                     name="template"
-                    label="Action Template"
+                    :label="$t('action.template')"
                     style="color: #222"
                 />
                 <q-tab
                     name="resources"
-                    label="Resource Consumption"
+                    :label="$t('actionDetails.resourceUsage')"
                     style="color: #222"
                     :disable="!action?.resourceUsage"
                 >
                     <q-tooltip v-if="!action?.resourceUsage">
-                        <span>No resource data available</span>
+                        <span>{{ $t('actionDetails.noResourceData') }}</span>
                     </q-tooltip>
                 </q-tab>
                 <q-tab
                     name="logs"
-                    label="Logs"
+                    :label="$t('actionDetails.logs')"
                     style="color: #222"
                     :disable="!logs?.data || logs?.data.length === 0"
                 >
                     <q-tooltip v-if="!logs?.data || logs?.data.length === 0">
-                        <span>No logs available</span>
+                        <span>{{ $t('actionDetails.noLogs') }}</span>
                     </q-tooltip>
                 </q-tab>
                 <q-tab
                     name="auditLogs"
-                    label="Audit Logs"
+                    :label="$t('actionDetails.auditLog')"
                     style="color: #222"
                     :disable="
                         !action?.auditLogs || action?.auditLogs.length === 0
@@ -51,7 +51,7 @@
                             !action?.auditLogs || action?.auditLogs.length === 0
                         "
                     >
-                        <span>No audit logs available</span>
+                        <span>{{ $t('actionDetails.noAuditLog') }}</span>
                     </q-tooltip>
                 </q-tab>
             </q-tabs>
@@ -63,7 +63,7 @@
                     class="button-border"
                     flat
                     icon="sym_o_arrow_back"
-                    label="Back to Actions"
+                    :label="$t('actionDetails.backToActionList')"
                     @click="navigateBackToActions"
                 />
                 <q-btn
@@ -71,20 +71,20 @@
                     flat
                     color="primary"
                     icon="sym_o_link"
-                    label="Mission"
+                    :label="$t('common.mission')"
                     @click="openMission"
                 >
-                    <q-tooltip> Analyze Actions</q-tooltip>
+                    <q-tooltip>{{ $t('actionDetails.analyzeAction') }}</q-tooltip>
                 </q-btn>
                 <q-btn
                     class="button-border"
                     flat
                     color="primary"
                     icon="sym_o_play_arrow"
-                    label="Restart"
+                    :label="$t('actionDetails.restart')"
                     @click="restartAction"
                 >
-                    <q-tooltip>Restart Action</q-tooltip>
+                    <q-tooltip>{{ $t('actionDetails.restartAction') }}</q-tooltip>
                 </q-btn>
             </button-group>
         </template>
@@ -96,11 +96,11 @@
 
     <div v-else-if="!action" class="flex flex-center column q-pa-lg text-grey">
         <q-icon name="sym_o_error" size="4em" class="q-mb-md" />
-        <div class="text-h6">Action not found</div>
+        <div class="text-h6">{{ $t('actionDetails.actionNotFound') }}</div>
         <div class="q-mt-md">
             <q-btn
                 color="primary"
-                label="Reload"
+                :label="$t('actionDetails.reload')"
                 icon="sym_o_refresh"
                 unelevated
                 @click="handleRefetch"
@@ -123,7 +123,7 @@
                     v-for="hint in activeHints"
                     :key="hint.id"
                     :text="hint.text"
-                    :button-label="hint.buttonLabel || 'View'"
+                    :button-label="hint.buttonLabel || $t('actionDetails.view')"
                     color="orange-1"
                     text-color="orange-9"
                     @click="() => executeHint(hint)"
@@ -145,9 +145,7 @@
 
         <q-tab-panel name="logs">
             <p style="max-width: 650px; color: #525252; font-size: 0.8em">
-                We capture the stdout and stderr of the action execution. In the
-                following we list all the logs generated by the action container
-                during the execution of the action.
+                {{ $t('actionDetails.logsIntro') }}
             </p>
 
             <div
@@ -155,10 +153,7 @@
                 class="q-mb-md text-warning flex items-center"
             >
                 <q-icon name="sym_o_warning" size="sm" class="q-mr-sm" />
-                <span
-                    >Logs for this action may have expired (retention limit: 90
-                    days).</span
-                >
+                <span>{{ $t('actionDetails.logsExpired') }}</span>
             </div>
 
             <div class="row justify-between items-center q-mb-md">
@@ -167,7 +162,7 @@
                         v-model="logsSearch"
                         dense
                         outlined
-                        placeholder="Search logs..."
+                        :placeholder="$t('actionDetails.searchLogs')"
                         debounce="300"
                         style="width: 200px"
                     >
@@ -181,14 +176,14 @@
                         :options="['all', 'stdout', 'stderr']"
                         dense
                         outlined
-                        label="Level"
+                        :label="$t('actionDetails.level')"
                         style="width: 120px"
                         emit-value
                         map-options
                     />
 
                     <div v-if="logs?.count" class="text-caption q-ml-md">
-                        Showing {{ logs.data.length }} of {{ logs.count }} lines
+                        {{ $t('actionDetails.logLineCount', { shown: logs.data.length, total: logs.count }) }}
                     </div>
                 </div>
 
@@ -196,13 +191,13 @@
                     <q-btn
                         v-if="(logs?.count || 0) > (logs?.data.length || 0)"
                         flat
-                        label="Load More"
+                        :label="$t('actionDetails.loadMore')"
                         color="primary"
                         @click="loadMoreLogs"
                     />
                     <q-btn
                         flat
-                        label="Download Logs"
+                        :label="$t('actionDetails.downloadLogs')"
                         color="primary"
                         icon="sym_o_download"
                         @click="downloadLogs"
@@ -286,10 +281,7 @@
 
         <q-tab-panel name="auditLogs">
             <p style="max-width: 650px; color: #525252; font-size: 0.8em">
-                Audit log help to understand which elements are being accessed
-                by the action. This is useful for debugging and security
-                purposes. In the following we list all endpoints called by the
-                RSL Studio CLI during the execution of the action.
+                {{ $t('actionDetails.auditLogIntro') }}
             </p>
 
             <FileHistory
@@ -299,7 +291,7 @@
                 hide-action-attribution
             />
 
-            <h2 class="text-h5 q-mb-sm text-grey-9">Called Endpoints</h2>
+            <h2 class="text-h5 q-mb-sm text-grey-9">{{ $t('actionDetails.calledEndpoints') }}</h2>
             <q-card
                 class="q-pa-lg"
                 style="background-color: #f4f4f4"
@@ -332,6 +324,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import ActionDetailsExecutionTab from 'components/actions/action-details-execution-tab.vue';
 import ActionDetailsResourcesTab from 'components/actions/action-details-resources-tab.vue';
 import ActionDetailsTemplateTab from 'components/actions/action-details-template-tab.vue';
@@ -352,6 +345,8 @@ import { formatDate } from 'src/services/date-formating';
 import { computed, ref, watch } from 'vue';
 import 'vue-json-pretty/lib/styles.css';
 import { useRoute, useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const tab = ref('info');
 
@@ -436,7 +431,7 @@ const downloadLogs = async () => {
     } catch {
         $q.notify({
             type: 'negative',
-            message: 'Failed to download logs',
+            message: t('actionDetails.downloadLogsFailed'),
         });
     }
 };
@@ -481,7 +476,7 @@ const restartAction = async (): Promise<void> => {
 
         $q.notify({
             type: 'positive',
-            message: 'Action restarted successfully',
+            message: t('actionDetails.actionRestarted'),
         });
 
         const routeData = $router.resolve({
@@ -492,7 +487,7 @@ const restartAction = async (): Promise<void> => {
     } catch {
         $q.notify({
             type: 'negative',
-            message: 'Failed to restart action',
+            message: t('actionDetails.restartFailed'),
         });
     }
 };

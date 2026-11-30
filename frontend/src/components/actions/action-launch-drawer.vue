@@ -8,7 +8,7 @@
         behavior="desktop"
     >
         <DrawerHeader
-            title="Launch Action"
+            :title="$t('action.launch')"
             :subtitle="
                 template ? `${template.name} (v${template.version})` : ''
             "
@@ -19,13 +19,13 @@
 
         <div class="q-pa-lg">
             <InfoBanner
-                text="Need a different action configuration?"
-                button-label="Create New Action"
+                :text="$t('action.needDifferentConfig')"
+                :button-label="$t('action.newAction')"
                 @click="createAction"
             />
 
             <q-form @submit.prevent="submitAnalysis">
-                <span class="text-h5">Execution Scope</span>
+                <span class="text-h5">{{ $t('action.execScope') }}</span>
                 <div class="q-mt-sm">
                     <ScopeSelector
                         layout="column"
@@ -35,7 +35,7 @@
                             (val) =>
                                 hasMissionUUIDs ||
                                 !!val ||
-                                'Mission is required',
+                                $t('mission.selectMission'),
                         ]"
                         @mission-selected="handleMissionSelect"
                     />
@@ -57,15 +57,15 @@
 
                 <q-separator class="q-my-lg" />
 
-                <span class="text-h5">Action Configuration</span>
+                <span class="text-h5">{{ $t('action.configSection') }}</span>
                 <p class="text-grey-7 q-mb-md">
-                    Review the configuration for this run.
+                    {{ $t('action.confirmConfigHint') }}
                 </p>
 
                 <div class="flex column q-gutter-y-md">
                     <AppInput
                         :model-value="template?.imageName ?? null"
-                        label="Docker Image"
+                        :label="$t('action.dockerImage')"
                         readonly
                     >
                         <template #prepend>
@@ -73,15 +73,14 @@
                         </template>
                         <template #default>
                             <q-tooltip>
-                                To change this field, a new action version must
-                                be created.
+                                {{ $t('action.mustCreateNewVersion') }}
                             </q-tooltip>
                         </template>
                     </AppInput>
 
                     <AppInput
                         :model-value="permissionLevel"
-                        label="Permission Level"
+                        :label="$t('action.permissionLevel')"
                         readonly
                     >
                         <template #prepend>
@@ -91,9 +90,9 @@
 
                     <AppInput
                         v-model="runtimeCommand"
-                        label="Command"
-                        placeholder="Use Default"
-                        hint="Leave empty to use the template default"
+                        :label="$t('action.command')"
+                        :placeholder="$t('action.useDefault')"
+                        :hint="$t('action.useTemplateDefault')"
                     />
                 </div>
 
@@ -109,7 +108,7 @@
                 <div class="row justify-end q-gutter-x-sm">
                     <q-btn
                         flat
-                        label="Cancel"
+                        :label="$t('common.cancel')"
                         color="grey-7"
                         @click="closeDrawer"
                     />
@@ -117,14 +116,14 @@
                         <q-btn
                             unelevated
                             class="bg-button-secondary text-on-color"
-                            label="Launch Action"
+                            :label="$t('action.launch')"
                             icon="sym_o_rocket_launch"
                             type="submit"
                             :loading="isSubmitting"
                             :disable="!canSubmit"
                         />
                         <q-tooltip v-if="!canSubmit">
-                            Please select a mission to launch this action
+                            {{ $t('action.selectMissionFirst') }}
                         </q-tooltip>
                     </div>
                 </div>
@@ -134,6 +133,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { Dialog, Notify } from 'quasar';
 import ROUTES from 'src/router/routes';
 import { computed, ref, watch } from 'vue';
@@ -156,6 +156,8 @@ import { useManyMissions } from 'src/hooks/query-hooks';
 // --- Types ---
 import type { ActionTemplateDto } from '@rslstudio/api-dto/types/actions/action-template.dto';
 import { AccessGroupRights } from '@rslstudio/shared';
+
+const { t } = useI18n();
 
 const props = defineProps<{
     open: boolean;
@@ -263,16 +265,16 @@ async function submitAnalysis(): Promise<void> {
 
         if (props.template.accessRights === AccessGroupRights.DELETE) {
             detailMessage =
-                'DELETE permissions allow this action to delete ANY file within the project it is run in.';
+                t('action.deleteHint');
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         } else if (props.template.accessRights === AccessGroupRights.WRITE) {
             detailMessage =
-                'WRITE permissions allow this action to modify or overwrite files within the project it is run in.';
+                t('action.writeHint');
         }
 
         Dialog.create({
-            title: 'Confirm Action Launch',
-            message: `This action requires ${permissionName} permissions.<br/><br/>${detailMessage}<br/><br/>Are you sure you want to proceed?`,
+            title: t('action.confirmLaunch'),
+            message: t('action.permissionRequired', { permission: permissionName, detail: detailMessage }),
             html: true,
             cancel: true,
             persistent: true,
@@ -301,7 +303,7 @@ async function executeLaunch(): Promise<void> {
         });
 
         Notify.create({
-            message: 'Action Launched Successfully',
+            message: t('action.launchSuccess'),
             color: 'positive',
         });
 
@@ -324,9 +326,9 @@ async function executeLaunch(): Promise<void> {
               }));
     } catch (error: unknown) {
         const message =
-            error instanceof Error ? error.message : 'Unknown error occurred';
+            error instanceof Error ? error.message : t('errors.unknown');
         Notify.create({
-            message: message || 'Launch Failed',
+            message: message || t('action.launchFailed'),
             color: 'negative',
         });
     }

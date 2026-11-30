@@ -1,9 +1,9 @@
 <template>
     <div class="flex flex-center">
         <div class="q-pa-lg">
-            <div class="text-h3 text-center">RSL Studio</div>
+            <div class="text-h3 text-center">Embodatahub</div>
             <div class="text-h5 text-center">
-                具身智能数据管理平台
+                {{ $t('indexPage.title') }}
             </div>
             <q-img src="/logo-horizontal.png" class="q-mt-md" style="max-width: 360px" />
 

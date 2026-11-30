@@ -1,7 +1,7 @@
 <template>
     <div class="projects-container dashboard-card">
         <q-card class="full-width q-pa-md header-row" flat>
-            <span style="font-size: larger">运行中的任务</span>
+            <span style="font-size: larger">{{ $t('action.runningActions') }}</span>
             <div class="arrow-buttons">
                 <q-btn
                     flat
@@ -42,7 +42,7 @@
                                     :color="getActionColor(props.row.state)"
                                     class="q-pa-sm"
                                 >
-                                    {{ props.row.state }}
+                                    {{ actionStateLabelMap[props.row.state as ActionState] ?? props.row.state }}
                                 </q-badge>
                             </q-skeleton>
                         </template>
@@ -59,10 +59,10 @@
             <div class="empty-state-content">
                 <q-icon name="sym_o_analytics" size="lg" color="grey-6" />
                 <span class="text-h6 text-grey-7 q-mt-md">
-                    暂无正在执行的任务
+                    {{ $t('action.noRunningActions') }}
                 </span>
                 <span class="text-body1 text-grey-6 q-mt-sm">
-                    正在执行的任务将显示在此处。
+                    {{ $t('action.runningHint') }}
                 </span>
             </div>
         </div>
@@ -70,22 +70,26 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';
 import { ActionState } from '@rslstudio/shared';
 import ActionBadge from 'components/action-badge.vue';
 import { useRunningActions } from 'src/composables/use-actions-queries';
 import ROUTES from 'src/router/routes';
-import { getActionColor } from 'src/services/generic';
+import { actionStateLabelMap, getActionColor } from 'src/services/generic';
+import { computed } from 'vue';
 import { useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const router = useRouter();
 
 const { data: actions, isFetched } = useRunningActions();
 
-const columns = [
+const columns = computed(() => [
     {
         name: 'state',
-        label: '状态',
+        label: t('common.status'),
         align: 'left',
         field: 'state',
         sortable: true,
@@ -93,36 +97,36 @@ const columns = [
     },
     {
         name: 'image',
-        label: '镜像',
+        label: t('action.image'),
         align: 'left',
         sortable: false,
         field: (row: ActionDto): string => row.template.imageName,
     },
     {
         name: 'mission',
-        label: '任务',
+        label: t('common.mission'),
         align: 'left',
         sortable: false,
         field: (row: ActionDto): string => row.mission.name,
     },
     {
         name: 'name',
-        label: '执行名称',
+        label: t('action.execName'),
         align: 'left',
         sortable: false,
         field: (row: ActionDto): string =>
             row.template.name === ''
-                ? '无'
+                ? t('common.none')
                 : `${row.template.name} v${row.template.version}`,
     },
     {
         name: 'user',
-        label: '提交人',
+        label: t('action.submitter'),
         align: 'left',
         field: (row: ActionDto): string => row.creator.name,
         sortable: false,
     },
-];
+]);
 
 const toActions = async (): Promise<void> => {
     await router.push('/actions/runs');

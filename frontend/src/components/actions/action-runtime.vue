@@ -1,13 +1,16 @@
 <template>
-    <AppInput label="Runtime" :model-value="runtimeString" readonly />
+    <AppInput :label="$t('action.runtime')" :model-value="runtimeString" readonly />
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';
 import { ActionState } from '@rslstudio/shared';
 import AppInput from 'components/common/app-input.vue';
 import { formatDuration } from 'src/services/date-formating';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const props = defineProps<{ action: ActionDto }>();
 
@@ -51,8 +54,8 @@ const runtimeString = computed(() => {
         }
 
         const secondsProxy = currentRuntime.toFixed(0);
-        if (secondsProxy === '0') return 'N/A';
-        return `${secondsProxy} second${secondsProxy === '1' ? '' : 's'}`;
+        if (secondsProxy === '0') return t('action.zeroSeconds');
+        return t('action.seconds', { n: secondsProxy });
     }
 
     const start = new Date(props.action.createdAt).getTime();

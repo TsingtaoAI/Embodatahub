@@ -87,11 +87,13 @@ import {
 } from 'src/hooks/router-hooks';
 import { PageBreadCrumb } from 'src/router/routes-utilities';
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 
 const $q = useQuasar();
 const crumbs = useCrumbs();
 const route = useRoute();
+const { t } = useI18n();
 
 const projectUuid = useProjectUUID();
 const missionUuid = useMissionUUID();
@@ -105,10 +107,33 @@ const { data: accessGroup } = useAccessGroup(genericUuid);
 
 const resolvedCrumbs = computed(() => {
     const tab = route.params.tab as string | undefined;
-    const tabName = tab === 'runs' ? '执行记录' : '模板';
-    const accessGroupsTab = route.query.tab === 'users' ? '用户' : '用户组';
+    const tabName =
+        tab === 'runs'
+            ? t('breadcrumb.executions')
+            : t('breadcrumb.templates');
+    const accessGroupsTab =
+        route.query.tab === 'users'
+            ? t('breadcrumb.users')
+            : t('breadcrumb.groups');
 
     let _crumbs = crumbs.value.map((crumb: PageBreadCrumb) => {
+        // routes.ts 里的 displayName 存的是 i18n key；以 ':' 开头的是占位符，
+        // 替换成项目/采集任务等真实名称后不能再拿去查字典。
+        const isPlaceholder = crumb.displayName.startsWith(':');
+        const substituted = crumb.displayName
+            .replace(':project_name', project.value?.name ?? '')
+            .replace(':mission_name', mission.value?.name ?? '')
+            .replace(':file_name', file.value?.filename ?? '')
+            .replace(':access_groups_tab', accessGroupsTab)
+            .replace(
+                ':group_type',
+                accessGroup.value?.type === AccessGroupType.PRIMARY
+                    ? t('breadcrumb.users')
+                    : t('breadcrumb.groups'),
+            )
+            .replace(':access_group_name', accessGroup.value?.name ?? '')
+            .replace(':tab_name', tabName);
+
         return {
             to: crumb.to
                 ?.replace(':projectUuid', projectUuid.value ?? 'undefined')
@@ -120,19 +145,7 @@ const resolvedCrumbs = computed(() => {
                         ? 'users'
                         : 'groups',
                 ),
-            displayName: crumb.displayName
-                .replace(':project_name', project.value?.name ?? '')
-                .replace(':mission_name', mission.value?.name ?? '')
-                .replace(':file_name', file.value?.filename ?? '')
-                .replace(':access_groups_tab', accessGroupsTab)
-                .replace(
-                    ':group_type',
-                    accessGroup.value?.type === AccessGroupType.PRIMARY
-                        ? '用户'
-                        : '用户组',
-                )
-                .replace(':access_group_name', accessGroup.value?.name ?? '')
-                .replace(':tab_name', tabName),
+            displayName: isPlaceholder ? substituted : t(crumb.displayName),
             name: crumb.name,
         } as PageBreadCrumb;
     });

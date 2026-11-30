@@ -73,13 +73,13 @@
             <q-btn
                 v-close-popup
                 flat
-                label="取消"
+                :label="$t('common.cancel')"
                 class="text-button-primary"
                 style="margin-right: 8px"
             />
             <q-btn
                 flat
-                label="保存"
+                :label="$t('common.save')"
                 class="bg-button-primary"
                 @click="saveExpiration"
             />

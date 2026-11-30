@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef" title="New Mission">
-        <template #title> 上传文件夹</template>
+        <template #title> {{ $t('dialog.uploadFolder') }}</template>
 
         <template #tabs>
             <q-tabs
@@ -12,13 +12,13 @@
             >
                 <q-tab
                     name="meta_data"
-                    label="任务详情*"
+                    :label="$t('mission.detailsTab')"
                     style="color: #222"
                     :disable="missionCreated"
                 />
                 <q-tab
                     name="tags"
-                    label="标签*"
+                    :label="$t('mission.tagsTabRequired')"
                     style="color: #222"
                     :disable="missionCreated"
                 />
@@ -33,7 +33,7 @@
                         }}</b>
                     </p>
 
-                    <label for="missionName">任务名称 *</label>
+                    <label for="missionName">{{ $t('mission.nameLabel') }}</label>
                     <q-input
                         ref="missionNameInput"
                         v-model="missionName"
@@ -43,7 +43,7 @@
                         clearable
                         autofocus
                         dense
-                        placeholder="名称..."
+                        :placeholder="$t('common.namePlaceholder')"
                         style="padding-bottom: 30px"
                         :error="isInErrorState"
                         :error-message="errorMessage"
@@ -85,7 +85,7 @@
             <q-btn
                 v-if="tab_selection === 'meta_data'"
                 flat
-                label="下一步"
+                :label="$t('common.next')"
                 :disable="missionName.length < 3"
                 class="bg-button-primary"
                 @click="goToTagTab"
@@ -93,7 +93,7 @@
             <q-btn
                 v-if="tab_selection === 'tags'"
                 flat
-                label="创建任务"
+                :label="$t('mission.createButton')"
                 class="bg-button-primary"
                 :disable="!allRequiredTagsSet"
                 @click="submitNewMission"
@@ -103,6 +103,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { FlatMissionDto } from '@rslstudio/api-dto/types/mission/mission.dto';
 import type { FileUploadDto } from '@rslstudio/api-dto/types/upload.dto';
 import { useQueryClient } from '@tanstack/vue-query';
@@ -113,6 +114,8 @@ import { useProjectQuery } from 'src/hooks/query-hooks';
 import { createFileAction } from 'src/services/file-service';
 import { createMission } from 'src/services/mutations/mission';
 import { computed, ref, Ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const { dialogRef, onDialogOK } = useDialogPluginComponent();
 
@@ -214,7 +217,7 @@ const submitNewMission = async () => {
         }),
     );
     Notify.create({
-        message: `任务 ${missionName.value} 创建成功`,
+        message: t('notify.missionCreated', { name: missionName.value }),
         color: 'positive',
         spinner: false,
         timeout: 4000,

@@ -75,9 +75,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { TagTypeDto } from '@rslstudio/api-dto/types/tags/tags.dto';
 import { DataType } from '@rslstudio/shared';
 import { ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const properties = defineProps<{
     tagTypeUuid: string;
@@ -121,10 +124,10 @@ const inputPlaceholder = (datatype: DataType | undefined): string => {
             return '0';
         }
         case DataType.DATE: {
-            return '日.月.年';
+            return t('metadata.dateFormatDmy');
         }
         default: {
-            return '输入内容...';
+            return t('metadata.inputPlaceholder');
         }
     }
 };

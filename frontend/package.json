@@ -2,13 +2,14 @@
     "name": "rslstudio-frontend",
     "version": "0.59.0",
     "description": "Data storage of ROS bags",
-    "productName": "TsingtaoAI具身智能数据平台",
+    "productName": "Embodatahub",
     "author": "TsingtaoAI <johan@schwabe.dev>",
     "private": true,
     "type": "module",
     "scripts": {
-        "start:dev": "sh ./create_build_info.sh && quasar dev -p 8880 ",
+        "start:dev": "echo '[BLOCKED] 5090 发布机禁止开发模式；开发请在本机 ~/rslstudio，发布请用 rslstudio-deploy/start-prod.sh' >&2 && exit 1",
         "test": "echo \"No test speciyafied\" && exit 0",
+        "i18n:check": "node check_i18n.mjs",
         "build": "sh ./create_build_info.sh && quasar build"
     },
     "dependencies": {

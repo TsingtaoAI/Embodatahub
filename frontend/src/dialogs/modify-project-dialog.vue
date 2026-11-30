@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 编辑项目</template>
+        <template #title> {{ $t('project.editProject') }}</template>
 
         <template #content>
             <edit-project
@@ -12,7 +12,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="保存项目"
+                :label="$t('project.saveProject')"
                 class="bg-button-primary"
                 @click="saveProjects"
             />

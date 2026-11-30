@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title>更改访问权限</template>
+        <template #title>{{ $t('dialog.changeAccessRights') }}</template>
 
         <template #content>
             <access-rights-manager
@@ -12,7 +12,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="确认"
+                :label="$t('common.confirm')"
                 class="bg-button-primary"
                 @click="confirmAccessRightsModification"
             />

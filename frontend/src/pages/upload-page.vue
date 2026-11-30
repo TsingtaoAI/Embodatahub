@@ -1,5 +1,5 @@
 <template>
-    <title-section title="待上传文件" />
+    <title-section :title="$t('uploadPage.pendingFiles')" />
     <QueueItems />
 </template>
 <script setup lang="ts">

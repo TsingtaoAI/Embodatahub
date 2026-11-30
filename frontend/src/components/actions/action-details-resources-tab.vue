@@ -6,7 +6,7 @@
                 <q-card class="my-card overflow-hidden">
                     <q-card-section>
                         <div class="text-subtitle2 grey-text">
-                            Maximum Memory
+                            {{ $t('action.maxMemory') }}
                         </div>
                         <div class="row items-center no-wrap">
                             <div class="text-h4 text-primary q-mr-sm">
@@ -32,7 +32,7 @@
             <div class="col-12 col-md-4">
                 <q-card class="my-card overflow-hidden">
                     <q-card-section>
-                        <div class="text-subtitle2 grey-text">Average CPU</div>
+                        <div class="text-subtitle2 grey-text">{{ $t('action.avgCpu') }}</div>
                         <div class="row items-center no-wrap">
                             <div class="text-h4 text-secondary q-mr-sm">
                                 {{
@@ -42,9 +42,7 @@
                                 }}
                             </div>
                             <div class="text-caption text-grey">
-                                / {{ cpuCoresLimit }} Core{{
-                                    cpuCoresLimit > 1 ? 's' : ''
-                                }}
+                                / {{ $t('action.coresSuffix', { n: cpuCoresLimit }) }}
                             </div>
                         </div>
                         <div class="text-caption text-secondary">
@@ -63,7 +61,7 @@
             <div class="col-12 col-md-4">
                 <q-card class="my-card overflow-hidden">
                     <q-card-section>
-                        <div class="text-subtitle2 grey-text">Maximum CPU</div>
+                        <div class="text-subtitle2 grey-text">{{ $t('action.maxCpu') }}</div>
                         <div class="row items-center no-wrap">
                             <div class="text-h4 text-secondary q-mr-sm">
                                 {{
@@ -73,9 +71,7 @@
                                 }}
                             </div>
                             <div class="text-caption text-grey">
-                                / {{ cpuCoresLimit }} Core{{
-                                    cpuCoresLimit > 1 ? 's' : ''
-                                }}
+                                / {{ $t('action.coresSuffix', { n: cpuCoresLimit }) }}
                             </div>
                         </div>
                         <div class="text-caption text-secondary">
@@ -96,7 +92,7 @@
             <div class="col-12">
                 <q-card class="q-mt-md">
                     <q-card-section>
-                        <div class="text-h6">Resource Usage Over Time</div>
+                        <div class="text-h6">{{ $t('action.resourceTrend') }}</div>
                     </q-card-section>
                     <q-card-section class="row">
                         <div class="col-12 col-md-6 q-pa-sm">
@@ -121,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { ActionDto } from '@rslstudio/api-dto';
 import { ResourceUsage } from '@rslstudio/shared';
 // @ts-ignore
@@ -136,6 +133,8 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { format } from 'quasar';
 import { computed } from 'vue';
 import VChart from 'vue-echarts';
+
+const { t } = useI18n();
 
 interface TooltipParameter {
     name: string;
@@ -220,7 +219,7 @@ const memoryChartOption = computed(() => {
     const samples = resourceUsage.value?.samples ?? [];
     const limitValue = memoryLimitBytes.value;
     return {
-        title: { text: 'Memory Usage' },
+        title: { text: t('action.memoryUsage') },
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
@@ -265,7 +264,7 @@ const memoryChartOption = computed(() => {
                         ],
                     },
                 },
-                name: 'Memory',
+                name: t('action.memory'),
                 itemStyle: { color: '#1976D2' }, // Primary Blue
             },
         ],
@@ -276,7 +275,7 @@ const cpuChartOption = computed(() => {
     const samples = resourceUsage.value?.samples ?? [];
     const limit = cpuCoresLimit.value * 100;
     return {
-        title: { text: 'CPU Usage' },
+        title: { text: t('action.cpuUsage') },
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
@@ -286,7 +285,7 @@ const cpuChartOption = computed(() => {
                 const p = list[0];
                 if (!p) return '';
                 const absValue = (p.value / 100).toFixed(2);
-                return `${p.name}<br/>${p.marker} ${p.seriesName}: ${absValue} Cores (${p.value.toFixed(1)}%)`;
+                return `${p.name}<br/>${p.marker} ${p.seriesName}: ${t('action.coresWithPercent', { n: absValue, pct: p.value.toFixed(1) })}`;
             },
         },
         xAxis: {

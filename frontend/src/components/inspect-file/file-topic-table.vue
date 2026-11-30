@@ -92,11 +92,14 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import AppSearchBar from 'components/common/app-search-bar.vue';
 import type { QTableColumn } from 'quasar';
 import { computed, ref } from 'vue';
 import { detectPreviewType, PreviewType } from '../../services/message-factory';
 import MessageViewer from './message-viewer.vue';
+
+const { t } = useI18n();
 
 export interface TopicRow {
     name: string;
@@ -129,7 +132,7 @@ const filteredTopics = computed(() => {
     );
 });
 
-const columns: QTableColumn[] = [
+const columns = computed<QTableColumn[]>(() => [
     {
         name: 'expand',
         label: '',
@@ -139,33 +142,33 @@ const columns: QTableColumn[] = [
     },
     {
         name: 'name',
-        label: '主题',
+        label: t('fileTopic.topic'),
         field: 'name',
         align: 'left',
         sortable: true,
     },
     {
         name: 'type',
-        label: '数据类型',
+        label: t('fileTopic.dataType'),
         field: 'type',
         align: 'left',
         sortable: true,
     },
     {
         name: 'count',
-        label: '消息数',
+        label: t('fileTopic.messageCount'),
         field: 'nrMessages',
         align: 'right',
         sortable: true,
     },
     {
         name: 'freq',
-        label: '频率 (Hz)',
+        label: t('fileTopic.frequency'),
         field: 'frequency',
         format: (v: number): string => (v ? v.toFixed(1) : '-'),
         align: 'right',
     },
-];
+]);
 
 const getSmartLimit = (row: TopicRow): number => {
     const type = detectPreviewType(row.type);
@@ -248,8 +251,8 @@ const loadSmart = (row: TopicRow): void => {
 // Incremental Load (Load More button)
 const loadMore = (topicName: string): void => {
     // If it's an image stream, load a larger background buffer, else default back to 20
-    const t = properties.topics.find((x) => x.name === topicName);
-    const type = t ? detectPreviewType(t.type) : PreviewType.STRING;
+    const topic = properties.topics.find((x) => x.name === topicName);
+    const type = topic ? detectPreviewType(topic.type) : PreviewType.STRING;
     const limit = type === PreviewType.IMAGE ? 50 : 20;
     loadData(topicName, limit, true);
 };

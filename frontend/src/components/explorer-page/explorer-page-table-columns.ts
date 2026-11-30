@@ -5,6 +5,7 @@ import { formatSize } from 'src/services/general-formatting';
 
 import type { ProjectWithAccessRightsDto } from '@rslstudio/api-dto/types/project/project-access.dto';
 import type { ProjectWithMissionCountDto } from '@rslstudio/api-dto/types/project/project-with-mission-count.dto';
+import { i18n } from 'src/boot/i18n';
 
 export interface ProjectColumnType {
     name: string;
@@ -34,7 +35,7 @@ export const explorerPageTableColumns: ProjectColumnType[] = [
     {
         name: 'name',
         required: true,
-        label: 'Project Name',
+        get label() { return i18n.global.t('explorerColumn.projectName'); },
         align: 'left',
         field: (row: ProjectWithMissionCountDto) => row.name,
         format: (value: string) => value,
@@ -44,7 +45,7 @@ export const explorerPageTableColumns: ProjectColumnType[] = [
     {
         name: 'description',
         required: true,
-        label: 'Description',
+        get label() { return i18n.global.t('common.description'); },
         align: 'left',
         field: (row: ProjectWithMissionCountDto) => row.description,
         format: (value: string) => value,
@@ -54,7 +55,7 @@ export const explorerPageTableColumns: ProjectColumnType[] = [
     {
         name: 'creator',
         required: true,
-        label: 'Creator',
+        get label() { return i18n.global.t('common.creator'); },
         align: 'left',
         field: (row: ProjectWithMissionCountDto) => row.creator.name,
         format: (value: number) => value.toString(),
@@ -64,7 +65,7 @@ export const explorerPageTableColumns: ProjectColumnType[] = [
     {
         name: 'createdAt',
         required: true,
-        label: 'Created',
+        get label() { return i18n.global.t('action.createdDate'); },
         align: 'left',
         field: (row: ProjectWithMissionCountDto) => row.createdAt,
         format: (value: string) => formatDate(new Date(value)),
@@ -73,7 +74,7 @@ export const explorerPageTableColumns: ProjectColumnType[] = [
     {
         name: 'nrOfMissions',
         required: true,
-        label: '# 任务数',
+        get label() { return i18n.global.t('explorerColumn.missionCount'); },
         align: 'right',
         style: 'min-width: 100px',
         field: (row: ProjectWithMissionCountDto) => row.missionCount,
@@ -82,7 +83,7 @@ export const explorerPageTableColumns: ProjectColumnType[] = [
     {
         name: 'size',
         required: true,
-        label: '大小',
+        get label() { return i18n.global.t('common.size'); },
         align: 'left',
         field: (row: ProjectWithMissionCountDto) => row.size,
         format: formatSize,
@@ -99,7 +100,7 @@ export const projectAccessColumns: ProjectColumnType[] = [
     {
         name: 'name',
         required: true,
-        label: '项目名称',
+        get label() { return i18n.global.t('explorerColumn.projectName'); },
         align: 'left',
         field: (row: ProjectWithAccessRightsDto) => row.name,
         format: (value: string) => value,
@@ -109,7 +110,7 @@ export const projectAccessColumns: ProjectColumnType[] = [
     {
         name: 'description',
         required: true,
-        label: '描述',
+        get label() { return i18n.global.t('common.description'); },
         align: 'left',
         field: (row: ProjectWithAccessRightsDto) => row.description,
         format: (value: string) => value,
@@ -118,7 +119,7 @@ export const projectAccessColumns: ProjectColumnType[] = [
     {
         name: 'createdAt',
         required: true,
-        label: '创建时间',
+        get label() { return i18n.global.t('action.createdAt'); },
         align: 'left',
         field: (row: ProjectWithAccessRightsDto) => row.createdAt,
         format: (value: string) => formatDate(new Date(value)),
@@ -136,7 +137,7 @@ export const missionColumns: ProjectColumnType[] = [
     {
         name: 'name',
         required: true,
-        label: '任务',
+        get label() { return i18n.global.t('common.mission'); },
         align: 'left',
         field: (row: FlatMissionDto) => row.name,
         format: (value: string) => value,
@@ -144,7 +145,7 @@ export const missionColumns: ProjectColumnType[] = [
     {
         name: 'NrOfFiles',
         required: true,
-        label: '# 文件数',
+        get label() { return i18n.global.t('explorerColumn.fileCount'); },
         align: 'left',
         field: (row: FlatMissionDto) => row.filesCount,
         format: (value: number) => value.toString(),
@@ -152,7 +153,7 @@ export const missionColumns: ProjectColumnType[] = [
     {
         name: 'creator',
         required: true,
-        label: '创建者',
+        get label() { return i18n.global.t('common.creator'); },
         align: 'left',
         field: (row: FlatMissionDto) => row.creator.name,
         format: (value: number) => value.toString(),
@@ -162,7 +163,7 @@ export const missionColumns: ProjectColumnType[] = [
     {
         name: 'Created',
         required: true,
-        label: '创建日期',
+        get label() { return i18n.global.t('action.createdDate'); },
         align: 'left',
         field: (row: FlatMissionDto) => row.createdAt,
         format: (value: string) => formatDate(new Date(value)),
@@ -170,7 +171,7 @@ export const missionColumns: ProjectColumnType[] = [
     {
         name: 'tagverification',
         required: true,
-        label: '元数据验证',
+        get label() { return i18n.global.t('explorerColumn.tagVerification'); },
         align: 'left',
         style: 'min-width: 180px',
     },
@@ -178,7 +179,7 @@ export const missionColumns: ProjectColumnType[] = [
     {
         name: 'Size',
         required: true,
-        label: '大小',
+        get label() { return i18n.global.t('common.size'); },
         align: 'left',
         field: (row: FlatMissionDto) => row.size,
         format: formatSize,
@@ -196,7 +197,7 @@ export const fileColumns: ProjectColumnType[] = [
     {
         name: 'state',
         required: true,
-        label: '状态',
+        get label() { return i18n.global.t('common.status'); },
         style: 'width: 100px',
         align: 'center',
         sortable: true,
@@ -204,7 +205,7 @@ export const fileColumns: ProjectColumnType[] = [
     {
         name: 'filename',
         required: true,
-        label: '文件',
+        get label() { return i18n.global.t('file.files'); },
         align: 'left',
         field: (row: FileWithTopicDto) => row.filename,
         format: (value: string) => value,
@@ -213,13 +214,13 @@ export const fileColumns: ProjectColumnType[] = [
     {
         name: 'cats',
         required: false,
-        label: '类别',
+        get label() { return i18n.global.t('explorerColumn.category'); },
         align: 'right',
     },
     {
         name: 'createdAt',
         required: true,
-        label: 'Created',
+        get label() { return i18n.global.t('action.createdDate'); },
         align: 'left',
         field: (row: FileWithTopicDto) => row.date,
         format: (value: string) => formatDate(new Date(value)),
@@ -228,7 +229,7 @@ export const fileColumns: ProjectColumnType[] = [
     {
         name: 'size',
         required: true,
-        label: '大小',
+        get label() { return i18n.global.t('common.size'); },
         align: 'left',
         field: (row: FileWithTopicDto) => row.size,
         format: formatSize,

@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 添加元数据</template>
+        <template #title> {{ $t('dialog.addTag') }}</template>
 
         <template #content>
             <AddTag :mission-uuid="missionUuid" />
@@ -9,7 +9,7 @@
         <template #actions>
             <q-btn
                 flat
-                label="添加元数据"
+                :label="$t('dialog.addTag')"
                 class="bg-button-primary"
                 @click="onDialogOK"
             />

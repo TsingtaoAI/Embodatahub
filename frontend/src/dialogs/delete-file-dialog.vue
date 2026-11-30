@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 删除文件</template>
+        <template #title> {{ $t('file.deleteFile') }}</template>
         <template #content>
             <delete-file v-if="file" ref="deleteFileReference" :file="file" />
             <q-skeleton v-else height="250px" />
@@ -12,7 +12,7 @@
                 :disable="
                     deleteFileReference?.file_name_check !== file?.filename
                 "
-                label="删除文件"
+                :label="$t('file.deleteFile')"
                 class="bg-button-danger"
                 @click="deleteFileAction"
             />

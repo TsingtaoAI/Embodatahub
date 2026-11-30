@@ -12,21 +12,21 @@
                     align="left"
                     active-color="primary"
                 >
-                    <q-tab name="Details" label="详细信息" style="color: #222" />
+                    <q-tab name="Details" :label="$t('profile.details')" style="color: #222" />
                     <q-tab
                         name="Projects"
-                        label="项目"
+                        :label="$t('common.project')"
                         style="color: #222"
                     />
                     <q-tab
                         name="Admin"
-                        label="管理"
+                        :label="$t('profile.management')"
                         :disable="user.role === UserRole.USER"
                         style="color: #222"
                     />
                     <q-tab
                         name="Api Tokens"
-                        label="API 令牌"
+                        :label="$t('profile.apiTokens')"
                         style="color: #222"
                     />
                 </q-tabs>

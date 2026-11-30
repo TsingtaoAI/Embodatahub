@@ -9,7 +9,7 @@
     >
         <div class="q-pa-lg flex row justify-between" style="height: 84px">
             <h3 class="text-h4 q-ma-none">
-                {{ selectedTemplate ? 'Configure Action' : 'Create Action' }}
+                {{ selectedTemplate ? $t('action.configureAction') : $t('action.newAction') }}
             </h3>
             <q-btn
                 flat
@@ -25,8 +25,7 @@
 
         <div class="q-pa-lg">
             <span class="help-text">
-                Actions are used to verify mission data or to generate derived
-                files.
+                {{ $t('action.purposeHint') }}
             </span>
 
             <q-form
@@ -34,10 +33,10 @@
                 style="margin-top: 24px"
                 @submit.prevent="submitAnalysis"
             >
-                <span class="text-h5">Basic Information</span>
+                <span class="text-h5">{{ $t('action.basicInfo') }}</span>
                 <div class="flex column" style="gap: 12px; margin-top: 16px">
                     <div>
-                        <label>Select Action</label>
+                        <label>{{ $t('action.selectAction') }}</label>
                         <ActionSelector
                             ref="myElement"
                             v-model="selectedTemplate"
@@ -46,14 +45,14 @@
                     </div>
 
                     <div>
-                        <label for="project">Project</label>
+                        <label for="project">{{ $t('common.project') }}</label>
                         <q-select
                             name="project"
                             :model-value="selectedProject?.name"
                             :options="projects"
                             option-label="name"
                             option-value="uuid"
-                            placeholder="Project"
+                            :placeholder="$t('common.project')"
                             outlined
                             dense
                             class="q-mb-sm"
@@ -62,12 +61,12 @@
                         />
                     </div>
                     <div>
-                        <label for="mission">Mission</label>
+                        <label for="mission">{{ $t('common.mission') }}</label>
                         <q-select
                             :model-value="selectedMission?.name"
                             :options="missions"
                             option-label="name"
-                            placeholder="Mission"
+                            :placeholder="$t('common.mission')"
                             name="mission"
                             outlined
                             dense
@@ -89,11 +88,11 @@
                 </div>
 
                 <span class="text-h5" style="margin-top: 32px"
-                    >Define the Action</span
+                    >{{ $t('action.defineAction') }}</span
                 >
                 <div class="flex column" style="gap: 12px; margin-top: 16px">
                     <div>
-                        <label for="dockerImage">Docker Image</label>
+                        <label for="dockerImage">{{ $t('action.dockerImage') }}</label>
                         <q-input
                             v-model="editingTemplate.imageName"
                             name="dockerImage"
@@ -101,25 +100,25 @@
                             dense
                             class="q-mb-sm"
                             clearable
-                            placeholder="Docker Image"
+                            :placeholder="$t('action.dockerImage')"
                         />
                     </div>
 
                     <div>
-                        <label for="action_trigger">Define the Trigger</label>
+                        <label for="action_trigger">{{ $t('trigger.type') }}</label>
                         <q-input
                             name="action_trigger"
-                            model-value="Manually Triggered"
+                            :model-value="$t('trigger.manual')"
                             outlined
                             readonly
                             dense
                             class="q-mb-sm"
-                            placeholder="Action Trigger"
+                            :placeholder="$t('trigger.type')"
                         />
                     </div>
 
                     <div>
-                        <label for="action_command">Command</label>
+                        <label for="action_command">{{ $t('action.command') }}</label>
                         <q-input
                             v-if="editingTemplate"
                             v-model="editingTemplate.command"
@@ -128,11 +127,11 @@
                             dense
                             class="q-mb-sm"
                             clearable
-                            placeholder="Command"
+                            :placeholder="$t('action.command')"
                         />
                     </div>
                     <div>
-                        <label for="action_entrypoint">Entrypoint</label>
+                        <label for="action_entrypoint">{{ $t('action.entrypoint') }}</label>
                         <q-input
                             v-if="editingTemplate"
                             v-model="editingTemplate.entrypoint"
@@ -141,11 +140,11 @@
                             dense
                             class="q-mb-sm"
                             clearable
-                            placeholder="Entrypoint"
+                            :placeholder="$t('action.entrypoint')"
                         />
                     </div>
                     <div>
-                        <label>Access Rights</label>
+                        <label>{{ $t('action.accessRights') }}</label>
                         <q-select
                             v-model="selectedAccessRights"
                             :options="accessOptions"
@@ -157,11 +156,11 @@
                 </div>
 
                 <span class="text-h5" style="margin-top: 32px">
-                    Compute Resources
+                    {{ $t('action.computeResources') }}
                 </span>
                 <div style="margin-top: 16px" class="row q-col-gutter-sm">
                     <div class="col-6">
-                        <label for="memory">Memory Allocation (GB)</label>
+                        <label for="memory">{{ $t('action.memoryGb') }}</label>
                         <q-input
                             v-model="editingTemplate.cpuMemory"
                             name="memory"
@@ -172,7 +171,7 @@
                         />
                     </div>
                     <div class="col-6">
-                        <label for="cpu">CPU Core Allocation</label>
+                        <label for="cpu">{{ $t('action.cpuCores') }}</label>
                         <q-input
                             v-model="editingTemplate.cpuCores"
                             name="cpu"
@@ -183,7 +182,7 @@
                         />
                     </div>
                     <div class="col-6">
-                        <label for="gpu">GPU Memory (-1 for no GPU)</label>
+                        <label for="gpu">{{ $t('action.gpuMemoryLabel') }}</label>
                         <q-input
                             v-if="editingTemplate"
                             v-model="editingTemplate.gpuMemory"
@@ -196,7 +195,7 @@
                         />
                     </div>
                     <div class="col-6">
-                        <label for="maxRuntime">Max Runtime (h)</label>
+                        <label for="maxRuntime">{{ $t('action.maxRuntimeLabel') }}</label>
                         <q-input
                             v-if="editingTemplate"
                             v-model="editingTemplate.maxRuntime"
@@ -222,22 +221,22 @@
                         @click="saveAsTemplate"
                     >
                         <q-tooltip v-if="!isNameSelected">
-                            Cant save Template without a Name
+                            {{ $t('action.nameRequiredToSave') }}
                         </q-tooltip>
                         <q-tooltip v-else-if="!isModified">
-                            Can't save a Template that is unmodified
+                            {{ $t('action.noChangesToSave') }}
                         </q-tooltip>
                     </q-btn>
                     <q-btn
                         flat
                         class="bg-button-secondary text-on-color"
-                        label="Submit Action"
+                        :label="$t('action.submit')"
                         :disable="!isNameSelected"
                         :loading="isSubmitting"
                         @click="submitAnalysis"
                     >
                         <q-tooltip v-if="!isNameSelected">
-                            Cant submit Action without a name
+                            {{ $t('action.nameRequiredToSubmit') }}
                         </q-tooltip>
                     </q-btn>
                 </div>
@@ -248,6 +247,7 @@
 
 <script setup lang="ts">
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
+import { useI18n } from 'vue-i18n';
 import type { ActionTemplateDto } from '@rslstudio/api-dto/types/actions/action-template.dto';
 import type { CreateTemplateDto } from '@rslstudio/api-dto/types/actions/create-template.dto';
 import type { MissionWithFilesDto } from '@rslstudio/api-dto/types/mission/mission-with-files.dto';
@@ -273,6 +273,8 @@ import {
 } from 'src/composables/use-action-mutations';
 import { useTemplateList } from 'src/composables/use-actions-queries';
 
+const { t } = useI18n();
+
 // --- Props & Emits ---
 const props = defineProps<{
     missionUuids?: string[];
@@ -287,9 +289,18 @@ const _open = ref(false);
 const isNameSelected = ref(false);
 const selectedTemplate = ref<ActionTemplateDto | undefined>(undefined);
 const filter = ref('');
-const selectedAccessRights = ref({
-    label: 'Read',
-    value: AccessGroupRights.READ,
+// 只存枚举值，label 交给 getter 现算——存字符串会冻死在初始语言上。
+const selectedAccessRightValue = ref<AccessGroupRights>(
+    AccessGroupRights.READ,
+);
+const selectedAccessRights = computed({
+    get: () => ({
+        label: accessGroupRightsMap[selectedAccessRightValue.value] ?? '',
+        value: selectedAccessRightValue.value,
+    }),
+    set: (value: { label: string; value: AccessGroupRights }) => {
+        selectedAccessRightValue.value = value.value;
+    },
 });
 const addedMissions = ref<string[]>([]);
 
@@ -311,13 +322,13 @@ const handler = useHandler();
 const saveButtonLabel = computed(() => {
     if (isNameSelected.value) {
         if (selectedTemplate.value?.uuid === '') {
-            return 'Save New Template';
+            return t('action.saveAsNewTemplate');
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         } else if (isNameSelected.value) {
-            return 'Save New Version';
+            return t('action.saveAsNewVersion');
         }
     }
-    return 'Select Action';
+    return t('action.selectAction');
 });
 
 const allMissionUUIDs = computed(() => [
@@ -370,13 +381,9 @@ watch(selectedTemplate, () => {
     }
 });
 
-watch(
-    () => selectedAccessRights.value,
-    // eslint-disable-next-line @typescript-eslint/naming-convention
-    (newValue_) => {
-        editingTemplate.value.accessRights = newValue_.value;
-    },
-);
+watch(selectedAccessRightValue, (value) => {
+    editingTemplate.value.accessRights = value;
+});
 
 // --- Mission/Project Queries (Existing Hooks) ---
 const { data: selectedMissions } = useManyMissions(
@@ -436,7 +443,7 @@ async function saveAsTemplate(): Promise<void> {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
             result = await updateTemplate(payload);
             Notify.create({
-                message: `Template updated: ${result.name} v${result.version}`,
+                message: `${t('action.updatedToastPrefix')}${result.name} v${result.version}`,
                 color: 'positive',
                 timeout: 2000,
             });
@@ -444,7 +451,7 @@ async function saveAsTemplate(): Promise<void> {
             // Create New
             result = await createTemplate(payload as CreateTemplateDto);
             Notify.create({
-                message: 'Template created',
+                message: t('action.templateCreated'),
                 color: 'positive',
                 timeout: 2000,
             });
@@ -457,7 +464,7 @@ async function saveAsTemplate(): Promise<void> {
     } catch (error: any) {
         Notify.create({
             // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-            message: `Error: ${error.response?.data?.message ?? 'Unknown'}`,
+            message: `${t('action.errorPrefix')}${error.response?.data?.message ?? t('common.unknown')}`,
             color: 'negative',
         });
     }
@@ -470,7 +477,7 @@ async function submitAnalysis(): Promise<void> {
         (!selectedProject.value || !selectedMission.value)
     ) {
         Notify.create({
-            message: 'Please select a project and a mission',
+            message: t('action.selectProjectAndMissionFirst'),
             color: 'negative',
         });
         return;
@@ -484,8 +491,7 @@ async function submitAnalysis(): Promise<void> {
         !editingTemplate.value.imageName.startsWith(`${dockerhubNamespace}`)
     ) {
         Notify.create({
-            // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-            message: `Image name must start with "${dockerhubNamespace}/"`,
+            message: t('action.imageNamespaceRequired', { ns: dockerhubNamespace }),
             color: 'negative',
         });
         return;
@@ -524,13 +530,13 @@ async function submitAnalysis(): Promise<void> {
                 : undefined,
         } as SubmitActionPayload);
 
-        Notify.create({ message: 'Analysis submitted', color: 'positive' });
+        Notify.create({ message: t('action.submitted'), color: 'positive' });
         closeDrawer();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } catch (error: any) {
         Notify.create({
             // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
-            message: `Error: ${error.message ?? error.response?.data?.message ?? 'Unknown'}`,
+            message: `${t('action.errorPrefix')}${error.message ?? error.response?.data?.message ?? t('common.unknown')}`,
             color: 'negative',
         });
     }
@@ -539,20 +545,20 @@ async function submitAnalysis(): Promise<void> {
 // --- Helpers ---
 const isModified = computed(() => {
     if (!selectedTemplate.value) return true;
-    const t = selectedTemplate.value;
+    const tpl = selectedTemplate.value;
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const template = editingTemplate.value;
 
     return !(
-        template.name === t.name &&
-        template.imageName === t.imageName &&
-        template.command === t.command &&
-        template.gpuMemory === t.gpuMemory &&
-        template.cpuMemory === t.cpuMemory &&
-        template.cpuCores === t.cpuCores &&
-        template.maxRuntime === t.maxRuntime &&
-        template.entrypoint === t.entrypoint &&
-        template.accessRights === t.accessRights
+        template.name === tpl.name &&
+        template.imageName === tpl.imageName &&
+        template.command === tpl.command &&
+        template.gpuMemory === tpl.gpuMemory &&
+        template.cpuMemory === tpl.cpuMemory &&
+        template.cpuCores === tpl.cpuCores &&
+        template.maxRuntime === tpl.maxRuntime &&
+        template.entrypoint === tpl.entrypoint &&
+        template.accessRights === tpl.accessRights
     );
 });
 
@@ -580,11 +586,7 @@ function selectTemplate(template: ActionTemplateDto): void {
         return;
     }
 
-    selectedAccessRights.value = {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        label: accessGroupRightsMap[template.accessRights] ?? '',
-        value: template.accessRights,
-    };
+    selectedAccessRightValue.value = template.accessRights;
     editingTemplate.value = structuredClone(template);
 }
 
@@ -607,18 +609,20 @@ const removeMission = (uuid: string): void => {
     addedMissions.value = addedMissions.value.filter((id) => id !== uuid);
 };
 
-const accessOptions = Object.keys(accessGroupRightsMap)
-    .filter(
-        (key) =>
-            (Number.parseInt(key) as AccessGroupRights) !==
-            AccessGroupRights._ADMIN,
-    )
-    .map((key) => ({
-        label:
-            // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-            accessGroupRightsMap[
-                Number.parseInt(key, 10) as AccessGroupRights
-            ] ?? '',
-        value: Number.parseInt(key, 10),
-    }));
+const accessOptions = computed(() =>
+    Object.keys(accessGroupRightsMap)
+        .filter(
+            (key) =>
+                (Number.parseInt(key) as AccessGroupRights) !==
+                AccessGroupRights._ADMIN,
+        )
+        .map((key) => ({
+            label:
+                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+                accessGroupRightsMap[
+                    Number.parseInt(key, 10) as AccessGroupRights
+                ] ?? '',
+            value: Number.parseInt(key, 10),
+        })),
+);
 </script>

@@ -142,6 +142,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ProjectDto } from '@rslstudio/api-dto/types/project/base-project.dto';
 import { AccessGroupRights } from '@rslstudio/shared';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
@@ -151,6 +152,8 @@ import { useFilteredProjects } from 'src/hooks/query-hooks';
 import { getAccessRightDescription } from 'src/services/generic';
 import { addAccessGroupToProject } from 'src/services/mutations/access';
 import { computed, ref, Ref } from 'vue';
+
+const { t } = useI18n();
 
 const properties = defineProps<{
     accessGroupUuid: string;
@@ -186,18 +189,18 @@ const _foundProjects = computed(() =>
     foundProjects.value ? foundProjects.value.data : [],
 );
 
-const columns: QTableColumn<SelectedProject>[] = [
+const columns = computed<QTableColumn<SelectedProject>[]>(() => [
     {
         name: 'name',
         required: true,
-        label: '名称',
+        label: t('common.name'),
         align: 'left',
         field: 'name',
     },
     {
         name: 'rights',
         required: true,
-        label: '权限',
+        label: t('common.permission'),
         align: 'left',
         field: 'rights',
     },
@@ -208,7 +211,7 @@ const columns: QTableColumn<SelectedProject>[] = [
         align: 'center',
         field: (row: SelectedProject) => row.uuid,
     },
-];
+]);
 
 const enableSearchMode = (event?: Event): void => {
     isSearchActive.value = true;

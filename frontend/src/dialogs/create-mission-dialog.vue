@@ -1,6 +1,6 @@
 <template>
-    <base-dialog ref="dialogRef" title="新建任务">
-        <template #title> 新建任务 </template>
+    <base-dialog ref="dialogRef" :title="$t('mission.createMission')">
+        <template #title> {{ $t('mission.createMission') }} </template>
 
         <template #tabs>
             <q-tabs
@@ -12,14 +12,14 @@
             >
                 <q-tab
                     name="meta_data"
-                    label="任务详情*"
+                    :label="$t('mission.detailsTab')"
                     style="color: #222"
                     :disable="missionCreated"
                 />
                 <q-tab
                     name="tags"
                     :label="
-                        'Metadata' +
+                        $t('mission.tagsTab') +
                         (!!project && project.requiredTags.length > 0
                             ? '*'
                             : '')
@@ -29,7 +29,7 @@
                 />
                 <q-tab
                     name="upload"
-                    label="上传数据"
+                    :label="$t('mission.uploadData')"
                     style="color: #222"
                     :disable="!missionCreated"
                 />
@@ -46,7 +46,7 @@
                         class="text-grey"
                     >
                         <q-icon name="sym_o_info" size="sm" class="q-mr-sm" />
-                        您没有创建任务的权限，或暂无可用项目。
+                        {{ $t('mission.noCreatePermission') }}
                     </div>
                     <div v-else>
                         <ScopeSelector
@@ -58,7 +58,7 @@
                         />
 
                         <template v-if="projectUuid">
-                            <label for="missionName">任务名称 *</label>
+                            <label for="missionName">{{ $t('mission.nameLabel') }}</label>
                             <q-input
                                 ref="missionNameInput"
                                 v-model="missionName"
@@ -67,7 +67,7 @@
                                 required
                                 autofocus
                                 dense
-                                placeholder="名称..."
+                                :placeholder="$t('common.namePlaceholder')"
                                 style="padding-bottom: 30px"
                                 :error="!isValidMissionName"
                                 :rules="MISSION_NAME_INPUT_VALIDATION"
@@ -87,7 +87,7 @@
                             </q-input>
                         </template>
                         <div v-else class="text-grey">
-                            请先选择一个项目来创建任务。
+                            {{ $t('mission.selectProjectFirst') }}
                         </div>
                     </div>
                 </q-tab-panel>
@@ -115,7 +115,7 @@
             <q-btn
                 v-if="tab_selection === 'meta_data'"
                 flat
-                label="下一步"
+                :label="$t('common.next')"
                 :disable="
                     !project ||
                     missionName.length < MIN_MISSION_NAME_LENGTH ||
@@ -127,7 +127,7 @@
             <q-btn
                 v-if="tab_selection === 'tags'"
                 flat
-                label="创建任务"
+                :label="$t('mission.createButton')"
                 class="bg-button-primary"
                 :disable="!allRequiredTagsSet"
                 @click="submitNewMission"
@@ -135,7 +135,7 @@
             <q-btn
                 v-if="tab_selection === 'upload'"
                 flat
-                label="上传并退出"
+                :label="$t('mission.uploadAndExit')"
                 class="bg-button-primary"
                 @click="uploadEventHandler"
             />
@@ -144,6 +144,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { FlatMissionDto } from '@rslstudio/api-dto/types/mission/mission.dto';
 import type { ProjectsDto } from '@rslstudio/api-dto/types/project/projects.dto';
 import type { FileUploadDto } from '@rslstudio/api-dto/types/upload.dto';
@@ -159,19 +160,21 @@ import { createMission } from 'src/services/mutations/mission';
 import { filteredProjects } from 'src/services/queries/project';
 import { computed, ref, Ref } from 'vue';
 
+const { t } = useI18n();
+
 const MIN_MISSION_NAME_LENGTH = 3;
 const MAX_MISSION_NAME_LENGTH = 50;
 const MISSION_NAME_INPUT_VALIDATION: ((value: string) => boolean | string)[] = [
-    (value): boolean | string => !!value || '此项必填',
+    (value): boolean | string => !!value || t('validation.required'),
     (value): boolean | string =>
         value.length >= MIN_MISSION_NAME_LENGTH ||
-        `名称至少${MIN_MISSION_NAME_LENGTH.toString()}个字符`,
+        t('validation.nameMinChars', { n: MIN_MISSION_NAME_LENGTH }),
     (value): boolean | string =>
         value.length <= MAX_MISSION_NAME_LENGTH ||
-        `名称最多${MAX_MISSION_NAME_LENGTH.toString()}个字符`,
+        t('validation.nameMaxChars', { n: MAX_MISSION_NAME_LENGTH }),
     (value): boolean | string =>
-        /^[\w\-_]+$/g.test(value) ||
-        '名称只能包含字母、数字、- 和 _',
+        /^[\p{L}\p{N}_-]+$/u.test(value) ||
+        t('validation.nameCharset'),
 ];
 
 const { dialogRef, onDialogOK } = useDialogPluginComponent();
@@ -267,7 +270,7 @@ const submitNewMission = async (): Promise<void> => {
         }),
     );
     Notify.create({
-        message: `任务 ${missionName.value} 创建成功`,
+        message: t('notify.missionCreated', { name: missionName.value }),
         color: 'positive',
         spinner: false,
         timeout: 4000,

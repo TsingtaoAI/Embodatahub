@@ -1,5 +1,5 @@
 <template>
-    <title-section title="权限控制">
+    <title-section :title="$t('header.accessControl')">
         <template #tabs>
             <q-tabs
                 v-model="tab"
@@ -8,8 +8,8 @@
                 dense
                 class="text-grey"
             >
-                <q-tab name="users" label="用户" style="color: #222" />
-                <q-tab name="groups" label="用户组" style="color: #222" />
+                <q-tab name="users" :label="$t('breadcrumb.users')" style="color: #222" />
+                <q-tab name="groups" :label="$t('breadcrumb.groups')" style="color: #222" />
             </q-tabs>
         </template>
     </title-section>
@@ -40,7 +40,7 @@
                 <app-search-bar
                     v-model="filterOptions.search"
                     :placeholder="
-                        tab === 'groups' ? '搜索用户组' : '搜索用户'
+                        tab === 'groups' ? $t('accessGroup.searchGroups') : $t('accessGroup.searchUsers')
                     "
                 />
 
@@ -58,7 +58,7 @@
             <ButtonGroupOverlay>
                 <template #start>
                     <div style="margin: 0; font-size: 14pt; color: white">
-                        {{ selectedAccessGroups.length }} 个已选中
+                        {{ $t('accessGroup.selectedCount', { n: selectedAccessGroups.length }) }}
                     </div>
                 </template>
                 <template #end>
@@ -128,7 +128,7 @@
                                     "
                                 >
                                     <q-item-section>
-                                        查看详情
+                                        {{ $t('action.viewDetails') }}
                                     </q-item-section>
                                 </q-item>
 
@@ -139,13 +139,13 @@
                                             AccessGroupType.PRIMARY
                                         "
                                     >
-                                        无法编辑个人权限组
+                                        {{ $t('accessGroup.cannotEditPrivateGroup') }}
                                     </q-tooltip>
-                                    <q-item-section>编辑</q-item-section>
+                                    <q-item-section>{{ $t('common.edit') }}</q-item-section>
                                 </q-item>
                                 <DeleteAccessGroup :access-group="props.row">
                                     <q-item v-ripple clickable>
-                                        <q-item-section>删除</q-item-section>
+                                        <q-item-section>{{ $t('common.delete') }}</q-item-section>
                                     </q-item>
                                 </DeleteAccessGroup>
                             </q-list>
@@ -157,6 +157,7 @@
     </div>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { useQuery } from '@tanstack/vue-query';
 
 import { formatDate, isExpired } from 'src/services/date-formating';
@@ -179,14 +180,16 @@ import ROUTES from 'src/router/routes';
 import { searchAccessGroups } from 'src/services/queries/access';
 import { useRoute, useRouter } from 'vue-router';
 
+const { t } = useI18n();
+
 const $router = useRouter();
 const route = useRoute();
 const tab = ref((route.query.tab as string) || 'groups');
 
-const prefilterOptions = [
-    { label: '自定义组', value: AccessGroupType.CUSTOM },
-    { label: '归属组', value: AccessGroupType.AFFILIATION },
-];
+const prefilterOptions = computed(() => [
+    { label: t('accessGroup.customGroup'), value: AccessGroupType.CUSTOM },
+    { label: t('accessGroup.parentGroup'), value: AccessGroupType.AFFILIATION },
+]);
 const prefilter = ref<AccessGroupType>(AccessGroupType.CUSTOM);
 
 const selectedAccessGroups: Ref<ProjectWithMissionsDto[]> = ref([]);
@@ -290,11 +293,11 @@ async function rowClick(event: any, row: AccessGroupDto) {
     });
 }
 
-const usersColumns = [
+const usersColumns = computed(() => [
     {
         name: 'Name',
         required: true,
-        label: '名称',
+        label: t('common.name'),
         align: 'left',
         field: (row: AccessGroupDto): string => row.name,
         format: (value: string): string => value,
@@ -304,7 +307,7 @@ const usersColumns = [
     {
         name: 'Email',
         required: false,
-        label: '邮箱',
+        label: t('auth.email'),
         align: 'left',
         field: (row: AccessGroupDto): string =>
             row.memberships[0]?.user.email ?? '-',
@@ -314,14 +317,14 @@ const usersColumns = [
     {
         name: 'Status',
         required: true,
-        label: '状态',
+        label: t('common.status'),
         align: 'center',
         field: (row: AccessGroupDto): string => {
             const exp = row.memberships[0]?.expirationDate;
             if (isExpired(exp)) {
-                return '已过期';
+                return t('accessGroup.expired');
             }
-            return '活跃';
+            return t('accessGroup.active');
         },
         format: (value: string): string => value,
         sortable: true,
@@ -330,7 +333,7 @@ const usersColumns = [
     {
         name: 'Projects',
         required: true,
-        label: '项目数',
+        label: t('accessGroup.projectCount'),
         align: 'center',
         field: (row: AccessGroupDto): string =>
             row.projectAccesses.length.toString(),
@@ -344,13 +347,13 @@ const usersColumns = [
         align: 'center',
         style: 'width:  2%; max-width: 10%; min-width: 2%;',
     },
-];
+]);
 
-const accessGroupsColumns = [
+const accessGroupsColumns = computed(() => [
     {
         name: 'Access Group',
         required: true,
-        label: '组名称',
+        label: t('accessGroup.groupName'),
         align: 'left',
         field: (row: AccessGroupDto): string => row.name,
         format: (value: string): string => value,
@@ -360,7 +363,7 @@ const accessGroupsColumns = [
     {
         name: 'Creator',
         required: false,
-        label: '创建者',
+        label: t('common.creator'),
         align: 'center',
         field: (row: AccessGroupDto): string => row.creator?.name ?? '-',
         format: (value: string): string => value,
@@ -369,7 +372,7 @@ const accessGroupsColumns = [
     {
         name: 'createdAt',
         required: true,
-        label: '创建日期',
+        label: t('action.createdDate'),
         align: 'center',
         field: (row: AccessGroupDto): string =>
             row.createdAt.toLocaleDateString(),
@@ -380,7 +383,7 @@ const accessGroupsColumns = [
     {
         name: 'NrOfUsers',
         required: true,
-        label: '成员数',
+        label: t('accessGroup.memberCount'),
         align: 'center',
         field: (row: AccessGroupDto): string =>
             row.memberships.length.toString(),
@@ -391,7 +394,7 @@ const accessGroupsColumns = [
     {
         name: 'NrOfProjects',
         required: true,
-        label: '项目数',
+        label: t('accessGroup.projectCount'),
         align: 'center',
         field: (row: AccessGroupDto): string =>
             row.projectAccesses.length.toString(),
@@ -405,10 +408,12 @@ const accessGroupsColumns = [
         align: 'center',
         style: 'width:  2%; max-width: 10%; min-width: 2%;',
     },
-];
+]);
 
 const activeColumns = computed(() => {
-    return tab.value === 'users' ? usersColumns : accessGroupsColumns;
+    return tab.value === 'users'
+        ? usersColumns.value
+        : accessGroupsColumns.value;
 });
 </script>
 

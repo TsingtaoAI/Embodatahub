@@ -14,7 +14,7 @@
                 color="primary"
                 class="q-mb-md"
             />
-            <div class="text-grey-7">正在加载 3D 场景可视化...</div>
+            <div class="text-grey-7">{{ $t('sparkStudio.loading') }}</div>
         </div>
     </q-page>
 </template>

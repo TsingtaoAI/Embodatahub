@@ -7,7 +7,7 @@
         target="_blank"
         icon="sym_o_help"
     >
-        <q-tooltip> 帮助文档</q-tooltip>
+        <q-tooltip> {{ $t('documentation.helpDocs') }}</q-tooltip>
     </q-btn>
 </template>
 <script setup lang="ts">

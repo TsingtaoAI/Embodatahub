@@ -211,7 +211,7 @@
 
         <!-- Metadata Filters -->
         <div class="column q-gutter-y-xs">
-            <label class="text-weight-bold">Mission Metadata</label>
+            <label class="text-weight-bold">Mission Tags</label>
             <MetadataFilterBuilder v-model="state.tagFilter" />
         </div>
 

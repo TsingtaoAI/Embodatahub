@@ -29,7 +29,7 @@
                             :color="getActionColor(props.row.state)"
                             class="q-pa-sm"
                         >
-                            {{ props.row.state }}
+                            {{ actionStateLabelMap[props.row.state as ActionState] ?? props.row.state }}
                         </q-badge>
                     </q-skeleton>
                 </template>
@@ -48,7 +48,7 @@
                         size="4rem"
                         class="q-mb-md text-grey-4"
                     />
-                    <span class="text-h6 text-grey-6">No executions found</span>
+                    <span class="text-h6 text-grey-6">{{ $t('action.noExecutions') }}</span>
                     <span class="text-caption">
                         {{ noDataSubtitle }}
                     </span>
@@ -82,16 +82,16 @@
                                         })
                                 "
                             >
-                                <q-item-section>View Details</q-item-section>
+                                <q-item-section>{{ $t('action.viewDetails') }}</q-item-section>
                             </q-item>
 
                             <q-item v-ripple clickable disabled>
-                                <q-item-section>Cancel Action</q-item-section>
+                                <q-item-section>{{ $t('action.cancelAction') }}</q-item-section>
                             </q-item>
                             <DeleteActionDialogOpener :action="props.row">
                                 <q-item v-ripple clickable>
                                     <q-item-section>
-                                        Delete Action
+                                        {{ $t('action.deleteTitle') }}
                                     </q-item-section>
                                 </q-item>
                             </DeleteActionDialogOpener>
@@ -104,6 +104,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';
 import { ActionState } from '@rslstudio/shared';
 import ActionBadge from 'components/action-badge.vue';
@@ -111,11 +112,13 @@ import { QTable } from 'quasar';
 import { useActionList } from 'src/composables/use-actions-queries';
 import ROUTES from 'src/router/routes';
 import { formatDate, formatDuration } from 'src/services/date-formating';
-import { getActionColor } from 'src/services/generic';
+import { actionStateLabelMap, getActionColor } from 'src/services/generic';
 import { QueryHandler, TableRequest } from 'src/services/query-handler';
 import { computed, ref, Ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import DeleteActionDialogOpener from '../button-wrapper/delete-action-dialog-opener.vue';
+
+const { t } = useI18n();
 
 const router = useRouter();
 const route = useRoute();
@@ -149,9 +152,9 @@ const queryFilters = computed(() => ({
 
 const noDataSubtitle = computed(() => {
     if (queryFilters.value.missionUuid && !queryFilters.value.templateName) {
-        return 'No actions have been executed for this mission yet.';
+        return t('action.missionNoActions');
     }
-    return 'There are no executions matching your criteria.';
+    return t('action.noMatchingExecutions');
 });
 
 const { data: rawData, isLoading } = useActionList(queryFilters);
@@ -190,10 +193,10 @@ watch(
     { immediate: true },
 );
 
-const columns = [
+const columns = computed(() => [
     {
         name: 'state',
-        label: '状态',
+        label: t('common.status'),
         align: 'left',
         field: 'state',
         sortable: true,
@@ -201,7 +204,7 @@ const columns = [
     },
     {
         name: 'template.image_name',
-        label: '镜像',
+        label: t('action.image'),
         align: 'left',
         sortable: true,
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -209,14 +212,14 @@ const columns = [
     },
     {
         name: 'mission.name',
-        label: '任务',
+        label: t('common.mission'),
         align: 'left',
         sortable: true,
         field: (row: ActionDto) => row.mission.name || 'N/A',
     },
     {
         name: 'template.name',
-        label: '执行名称',
+        label: t('action.execName'),
         align: 'left',
         sortable: true,
         field: (row: ActionDto) =>
@@ -226,7 +229,7 @@ const columns = [
     },
     {
         name: 'state_cause',
-        label: '状态原因',
+        label: t('action.stateCause'),
         align: 'left',
         sortable: true,
         style:
@@ -239,7 +242,7 @@ const columns = [
     },
     {
         name: 'updatedAt',
-        label: '最后更新',
+        label: t('action.lastUpdated'),
         align: 'left',
         sortable: true,
         field: (row: ActionDto) =>
@@ -248,7 +251,7 @@ const columns = [
     },
     {
         name: 'runtime',
-        label: '持续时间',
+        label: t('action.duration'),
         align: 'left',
         sortable: true,
         field: (row: ActionDto) =>
@@ -256,7 +259,7 @@ const columns = [
     },
     {
         name: 'createdAt',
-        label: '创建日期',
+        label: t('action.createdDate'),
         align: 'left',
         sortable: true,
         field: (row: ActionDto) =>
@@ -265,7 +268,7 @@ const columns = [
     },
     {
         name: 'creator.name',
-        label: '提交人',
+        label: t('action.submitter'),
         align: 'left',
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
         field: (row: ActionDto) => row.creator.name ?? 'N/A',
@@ -278,7 +281,7 @@ const columns = [
         field: 'uuid',
         sortable: false,
     },
-];
+]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const handleRowClick = async (_: Event, row: any): Promise<void> => {

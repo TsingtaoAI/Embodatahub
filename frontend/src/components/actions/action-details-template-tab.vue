@@ -3,28 +3,28 @@
         <div class="row q-col-gutter-md">
             <div class="col-6">
                 <AppInput
-                    label="Template Name"
+                    :label="$t('action.templateName')"
                     :model-value="template.name"
                     readonly
                 />
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Version"
+                    :label="$t('action.version')"
                     :model-value="template.version"
                     readonly
                 />
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Creator"
+                    :label="$t('common.creator')"
                     :model-value="template.creator?.name || 'N/A'"
                     readonly
                 />
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Created At"
+                    :label="$t('action.createdAt')"
                     :model-value="formatDate(template.createdAt)"
                     readonly
                 />
@@ -32,7 +32,7 @@
 
             <div class="col-6">
                 <AppInput
-                    label="Docker Image"
+                    :label="$t('action.dockerImage')"
                     :model-value="template.imageName"
                     readonly
                 >
@@ -45,28 +45,28 @@
                             color="grey-7"
                             @click.stop="openDockerHub"
                         >
-                            <q-tooltip>View on Docker Hub</q-tooltip>
+                            <q-tooltip>{{ $t('action.viewOnDockerHub') }}</q-tooltip>
                         </q-btn>
                     </template>
                 </AppInput>
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Command"
-                    :model-value="template.command || 'Default'"
+                    :label="$t('action.command')"
+                    :model-value="template.command || $t('action.defaultLabel')"
                     readonly
                 />
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Entrypoint"
-                    :model-value="template.entrypoint || 'Default'"
+                    :label="$t('action.entrypoint')"
+                    :model-value="template.entrypoint || $t('action.defaultLabel')"
                     readonly
                 />
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Access Rights"
+                    :label="$t('action.accessRights')"
                     :model-value="
                         accessGroupRightsMap[
                             template.accessRights as AccessGroupRights
@@ -77,7 +77,7 @@
             </div>
             <div class="col-12">
                 <AppInput
-                    label="Description"
+                    :label="$t('common.description')"
                     :model-value="template.description"
                     type="textarea"
                     readonly

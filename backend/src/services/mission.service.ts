@@ -87,7 +87,7 @@ export class MissionService {
                     .map((tagType: TagTypeEntity) => tagType.name)
                     .join(', ');
                 throw new ConflictException(
-                    `任务必须提供所有必需的标签。缺少的标签：${
+                    `采集任务必须提供所有必需的标签。缺少的标签：${
                         missingTagNames
                     }`,
                 );
@@ -107,7 +107,7 @@ export class MissionService {
         });
         if (exists) {
             throw new ConflictException(
-                `该项目中已存在同名任务 '${project.name}'`,
+                `该项目中已存在同名采集任务 '${createMission.name}'`,
             );
         }
 
@@ -431,7 +431,7 @@ export class MissionService {
         });
         if (exists) {
             throw new ConflictException(
-                '该项目中已存在同名任务',
+                '该项目中已存在同名采集任务',
             );
         }
 
@@ -463,7 +463,7 @@ export class MissionService {
 
         if (mission.files.length > 0) {
             throw new ConflictException(
-                '无法删除任务，因为其包含文件',
+                '无法删除采集任务，因为其包含文件',
             );
         }
         await this.missionRepository.softRemove(mission);
@@ -536,7 +536,7 @@ export class MissionService {
         });
         if (exists) {
             throw new ConflictException(
-                '已存在同名任务',
+                '已存在同名采集任务',
             );
         }
         await this.missionRepository.update(uuid, {

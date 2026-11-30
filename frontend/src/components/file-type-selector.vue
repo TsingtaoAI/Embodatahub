@@ -8,10 +8,13 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { FileType } from '@rslstudio/shared';
 import SelectionButtonGroup from 'components/common/selection-button-group.vue';
 import { FileTypeOption } from 'src/types/file-type-option';
 import { computed, ref, watch } from 'vue';
+
+const { t } = useI18n();
 
 const properties = defineProps<{
     modelValue?: FileTypeOption[] | undefined;
@@ -60,7 +63,7 @@ const options = computed(() => {
         label: opt.name,
         value: opt.name,
     }));
-    return [{ label: '全部', value: 'ALL', special: true }, ...optionsList];
+    return [{ label: t('fileType.all'), value: 'ALL', special: true }, ...optionsList];
 });
 
 // Compute currently selected keys (strings)

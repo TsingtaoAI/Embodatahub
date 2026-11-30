@@ -1,5 +1,5 @@
 <template>
-    <title-section title="执行管理">
+    <title-section :title="$t('actionPage.title')">
         <template #tabs>
             <q-tabs
                 :model-value="selectedTab"
@@ -9,19 +9,19 @@
                 class="text-grey"
                 @update:model-value="onTabChange"
             >
-                <q-tab name="store" label="模板" style="color: #222" />
+                <q-tab name="store" :label="$t('breadcrumb.templates')" style="color: #222" />
                 <q-tab
                     name="executions"
-                    label="执行记录"
+                    :label="$t('breadcrumb.executions')"
                     style="color: #222"
                 />
                 <q-tab name="triggers" style="color: #222">
                     <div class="row items-center no-wrap">
-                        <span>触发器</span>
+                        <span>{{ $t('trigger.triggers') }}</span>
                         <q-badge
                             color="orange-7"
                             text-color="white"
-                            label="测试版"
+                            :label="$t('actionPage.beta')"
                             class="text-weight-bold cursor-help q-ml-xs"
                             style="
                                 font-size: 9px;
@@ -30,7 +30,7 @@
                             "
                         >
                             <q-tooltip>
-                                触发器系统目前处于测试阶段。
+                                {{ $t('actionPage.triggersBetaNotice') }}
                             </q-tooltip>
                         </q-badge>
                     </div>
@@ -86,6 +86,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionTemplateDto } from '@rslstudio/api-dto/types/actions/action-template.dto';
 import type { ActionTemplatesDto } from '@rslstudio/api-dto/types/actions/action-templates.dto';
 
@@ -108,6 +109,8 @@ import { ActionDrawerMode } from 'src/router/enums';
 import ROUTES from 'src/router/routes';
 
 import { useRoute, useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 // State
 const route = useRoute();
@@ -260,7 +263,7 @@ const handleRouteUpdate = async () => {
         } catch (error) {
             console.error('Failed to load template', error);
             Notify.create({
-                message: '加载模板失败',
+                message: t('actionPage.loadTemplatesFailed'),
                 color: 'negative',
             });
             return;
@@ -286,7 +289,7 @@ const handleRouteUpdate = async () => {
                 isHistoryOpen.value = true;
             } catch {
                 Notify.create({
-                    message: '加载版本历史失败',
+                    message: t('actionPage.loadVersionHistoryFailed'),
                     color: 'negative',
                 });
             }

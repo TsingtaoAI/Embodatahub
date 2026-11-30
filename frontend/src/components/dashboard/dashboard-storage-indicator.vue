@@ -11,6 +11,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { computed } from 'vue';
 import VChart from 'vue-echarts';
 
@@ -27,6 +28,8 @@ import { useStorageOverview } from 'src/hooks/query-hooks';
 import {
     formatSize,
 } from 'src/services/general-formatting';
+
+const { t } = useI18n();
 
 use([
     TitleComponent,
@@ -60,7 +63,7 @@ const option = computed(() => {
         // Add free space if we know total capacity
         if (hasTotalCapacity.value && freeBytes.value > 0) {
             seriesData.push({
-                name: '剩余空间',
+                name: t('dashboard.remainingSpace'),
                 value: freeBytes.value,
                 itemStyle: { color: '#eee' },
             });
@@ -68,7 +71,7 @@ const option = computed(() => {
 
         return {
             title: {
-                text: '存储空间',
+                text: t('dashboard.storage'),
                 left: 'left',
                 fontWeight: 'normal',
                 fontSize: 16,
@@ -153,7 +156,7 @@ const option = computed(() => {
     // ── 无分类数据时的回退视图 ──
     return {
         title: {
-            text: '存储空间',
+            text: t('dashboard.storage'),
             left: 'left',
             fontWeight: 'normal',
             fontSize: 16,
@@ -175,13 +178,13 @@ const option = computed(() => {
                 },
                 data: [
                     {
-                        name: '已用',
+                        name: t('dashboard.used'),
                         value: usedBytes.value,
                         formatted: formatSize(usedBytes.value),
                         itemStyle: { color: '#0F62FE' },
                     },
                     {
-                        name: '剩余',
+                        name: t('dashboard.remaining'),
                         value: freeBytes.value,
                         formatted: formatSize(freeBytes.value),
                         itemStyle: { color: '#eee' },

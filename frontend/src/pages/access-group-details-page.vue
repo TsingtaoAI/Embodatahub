@@ -15,7 +15,7 @@
                 </q-avatar>
                 <div class="column q-ml-sm">
                     <h1 class="text-h5 text-md-h3 q-ma-none ellipsis">
-                        {{ accessGroup?.name ?? '加载中...' }}
+                        {{ accessGroup?.name ?? $t('common.loading') }}
                     </h1>
                     <q-chip
                         v-if="
@@ -37,7 +37,7 @@
                                 class="text-weight-regular"
                                 style="font-size: 13px"
                             >
-                                邮箱：
+                                {{ $t('accessGroup.emailWithColon') }}
                                 <span class="text-weight-bold"
                                     >*@{{ accessGroup.emailPattern }}</span
                                 >
@@ -66,10 +66,10 @@
                 <q-tab
                     v-if="!personal"
                     name="members"
-                    label="成员"
+                    :label="$t('accessGroup.members')"
                     style="color: #222"
                 />
-                <q-tab name="projects" label="项目" style="color: #222" />
+                <q-tab name="projects" :label="$t('common.project')" style="color: #222" />
             </q-tabs>
         </template>
     </title-section>
@@ -81,12 +81,12 @@
                 <button-group>
                     <app-search-bar
                         v-model="search"
-                        placeholder="搜索"
+                        :placeholder="$t('common.search')"
                         class="q-mr-sm"
                     />
                     <app-refresh-button @click="refetchOnClick" />
                     <app-create-button
-                        label="添加项目"
+                        :label="$t('accessGroup.addProject')"
                         @click="openAddProject"
                     />
                 </button-group>
@@ -115,11 +115,11 @@
                                 color="grey-4"
                             />
                             <div class="text-h6 q-mt-md">
-                                该组尚未获得任何项目的访问权限。
+                                {{ $t('accessGroup.noProjectAccess') }}
                             </div>
                             <app-create-button
                                 class="q-mt-md"
-                                label="分配项目"
+                                :label="$t('accessGroup.assignProjects')"
                                 @click="openAddProject"
                             />
                         </div>
@@ -153,7 +153,7 @@
                                         @click="() => rowClick(props.row.uuid)"
                                     >
                                         <q-item-section>
-                                            查看项目详情
+                                            {{ $t('accessGroup.viewProjectDetails') }}
                                         </q-item-section>
                                     </q-item>
 
@@ -165,7 +165,7 @@
                                     >
                                         <q-item v-ripple clickable>
                                             <q-item-section>
-                                                更改权限
+                                                {{ $t('accessGroup.changePermissions') }}
                                             </q-item-section>
                                         </q-item>
                                     </change-project-rights-dialog-opener>
@@ -176,7 +176,7 @@
                                     >
                                         <q-item v-ripple clickable>
                                             <q-item-section>
-                                                移除
+                                                {{ $t('accessGroup.remove') }}
                                             </q-item-section>
                                         </q-item>
                                     </RemoveProjectDialogOpener>
@@ -196,7 +196,7 @@
                 <button-group>
                     <app-search-bar
                         v-model="search"
-                        placeholder="搜索"
+                        :placeholder="$t('common.search')"
                         class="q-mr-sm"
                     />
                     <app-refresh-button @click="refetchOnClick" />
@@ -205,7 +205,7 @@
                         v-if="accessGroup"
                         :access-group="accessGroup"
                     >
-                        <app-create-button label="添加用户" />
+                        <app-create-button :label="$t('accessGroup.addUser')" />
                     </DialogOpenerAddUser>
                 </button-group>
             </div>
@@ -214,7 +214,7 @@
                     <template #start>
                         <div style="margin: 0; font-size: 14pt; color: white">
                             {{ selectedUsers.length }}
-                            个用户已选中
+                            {{ $t('accessGroup.usersSelectedSuffix') }}
                         </div>
                     </template>
                     <template #end>
@@ -227,9 +227,9 @@
                             :disable="!currentUserCanEdit"
                             @click="deleteSelectedUsers"
                         >
-                            删除
+                            {{ $t('common.delete') }}
                             <q-tooltip v-if="!currentUserCanEdit">
-                                您无法编辑此组
+                                {{ $t('accessGroup.cannotEditGroup') }}
                             </q-tooltip>
                         </q-btn>
                         <q-btn
@@ -264,7 +264,7 @@
                                 color="grey-4"
                             />
                             <div class="text-h6 q-mt-md">
-                                该组还没有成员。
+                                {{ $t('accessGroup.noMembers') }}
                             </div>
                             <DialogOpenerAddUser
                                 v-if="accessGroup"
@@ -272,7 +272,7 @@
                             >
                                 <app-create-button
                                     class="q-mt-md"
-                                    label="添加用户"
+                                    :label="$t('accessGroup.addUser')"
                                 />
                             </DialogOpenerAddUser>
                         </div>
@@ -331,7 +331,7 @@
                                                 ? new Date(
                                                       props.row.expirationDate,
                                                   ).toDateString()
-                                                : '永不'
+                                                : $t('accessGroup.never')
                                         }}
                                     </span>
                                 </div>
@@ -360,17 +360,17 @@
                                         disable
                                     >
                                         <q-item-section>
-                                            查看详情
+                                            {{ $t('action.viewDetails') }}
                                         </q-item-section>
                                         <q-tooltip>
-                                            无法查看用户的详细信息！
+                                            {{ $t('accessGroup.cannotViewUserDetails') }}
                                         </q-tooltip>
                                     </q-item>
 
                                     <q-item v-ripple clickable disabled>
-                                        <q-item-section>编辑</q-item-section>
+                                        <q-item-section>{{ $t('common.edit') }}</q-item-section>
                                         <q-tooltip>
-                                            无法编辑用户！
+                                            {{ $t('accessGroup.cannotEditUser') }}
                                         </q-tooltip>
                                     </q-item>
                                     <q-item
@@ -384,7 +384,7 @@
                                                 )
                                         "
                                     >
-                                        <q-item-section>移除</q-item-section>
+                                        <q-item-section>{{ $t('accessGroup.remove') }}</q-item-section>
                                     </q-item>
                                 </q-list>
                             </q-menu>
@@ -396,6 +396,7 @@
     </q-tab-panels>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { GroupMembershipDto } from '@rslstudio/api-dto/types/access-control/group-membership.dto';
 import { AccessGroupRights, AccessGroupType } from '@rslstudio/shared';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
@@ -422,6 +423,8 @@ import {
 } from 'src/services/mutations/access';
 import { computed, ComputedRef, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const $q = useQuasar();
 const router = useRouter();
@@ -464,14 +467,14 @@ const { mutate: removeUsers } = useMutation({
             queryKey: ['AccessGroup', uuid.value],
         });
         Notify.create({
-            message: '用户已成功移除',
+            message: t('accessGroup.userRemoved'),
             color: 'positive',
             position: 'bottom',
         });
     },
     onError: () => {
         Notify.create({
-            message: '从权限组移除用户时出错',
+            message: t('accessGroup.removeUserFailed'),
             color: 'negative',
             position: 'bottom',
         });
@@ -519,18 +522,19 @@ const openAddProject = (): void => {
     });
 };
 
+// label 在 explorer-page-table-columns.ts 里是只读 getter，不能原地赋值，
+// 所以这里返回新数组（`{ ...c }` 会把 getter 物化成普通属性）。
 const renameColumns = (
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     cols: any[],
     oldLabel: string,
     newLabel: string,
-): void => {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    for (const col of cols.filter((c) => c.label === oldLabel)) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): any[] =>
+    cols.map((c) =>
         // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-        col.label = newLabel;
-    }
-};
+        c.label === oldLabel ? { ...c, label: newLabel } : c,
+    );
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const dropColumns = (cols: any[], label: string) => {
@@ -560,14 +564,14 @@ const { mutate: setAccessGroup } = useMutation({
             },
         });
         Notify.create({
-            message: '过期日期已设置',
+            message: t('accessGroup.expirySet'),
             color: 'positive',
             position: 'bottom',
         });
     },
     onError: () => {
         Notify.create({
-            message: '设置过期日期时出错',
+            message: t('accessGroup.setExpiryFailed'),
             color: 'negative',
             position: 'bottom',
         });
@@ -591,17 +595,23 @@ const openSetExpirationDialog = (agu: GroupMembershipDto): void => {
 
 const projectCols = computed(() => {
     {
-        let defaultCols = [...projectAccessColumns];
-        renameColumns(defaultCols, 'Creator', '项目创建者');
-        renameColumns(defaultCols, 'Description', '项目描述');
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        let defaultCols = renameColumns(
+            [...projectAccessColumns],
+            'Creator',
+            t('accessGroup.projectCreator'),
+        );
+        defaultCols = renameColumns(
+            defaultCols,
+            'Description',
+            t('accessGroup.projectDescription'),
+        );
         defaultCols = dropColumns(defaultCols, 'Created');
 
         // add as the second to last column
         defaultCols.splice(-2, 1, {
             name: 'rights',
             required: true,
-            label: '组权限',
+            label: t('accessGroup.groupPermissions'),
             style: 'max-width: 100px',
             align: 'left',
             // eslint-disable-next-line @typescript-eslint/no-explicit-any, @typescript-eslint/no-unsafe-member-access
@@ -619,11 +629,11 @@ const currentUserCanEdit = computed(() => {
     );
 });
 
-const userCols = [
+const userCols = computed(() => [
     {
         name: 'name',
         required: true,
-        label: '名称',
+        label: t('common.name'),
         align: 'left',
         field: (row: GroupMembershipDto): string => row.user.name,
         format: (value: string): string => value,
@@ -632,7 +642,7 @@ const userCols = [
     {
         name: 'email',
         required: false,
-        label: '邮箱',
+        label: t('auth.email'),
         align: 'left',
         field: (row: GroupMembershipDto): string => row.user.email ?? 'N/A',
         format: (value: string): string => value,
@@ -641,22 +651,22 @@ const userCols = [
     {
         name: 'status',
         required: true,
-        label: '状态',
+        label: t('common.status'),
         align: 'left',
     },
     {
         name: 'accessValidUntil',
         required: true,
-        label: '权限有效期至',
+        label: t('accessGroup.permissionExpiresAt'),
         align: 'left',
     },
     {
         name: 'role',
         required: true,
-        label: '角色',
+        label: t('accessGroup.role'),
         align: 'left',
         field: (row: GroupMembershipDto): string =>
-            row.canEditGroup ? '所有者' : '成员',
+            row.canEditGroup ? t('accessGroup.owner') : t('accessGroup.members'),
     },
     {
         name: 'actions',
@@ -666,7 +676,7 @@ const userCols = [
         field: 'actions',
         style: 'width: 5%',
     },
-];
+]);
 
 const rowClick = async (_uuid: string): Promise<void> => {
     await router.push({

@@ -1,5 +1,5 @@
 <template>
-    <title-section title="数据表" />
+    <title-section :title="$t('header.dataTable')" />
 
     <FilesFilter :use-filter="filterHook" />
 
@@ -54,7 +54,7 @@
                         <q-list>
                             <edit-file-dialog-opener :file="props.row">
                                 <q-item v-ripple clickable>
-                                    <q-item-section>编辑文件</q-item-section>
+                                    <q-item-section>{{ $t('file.editFile') }}</q-item-section>
                                 </q-item>
                             </edit-file-dialog-opener>
                             <q-item
@@ -62,7 +62,7 @@
                                 clickable
                                 @click="() => onRowClick(undefined, props.row)"
                             >
-                                <q-item-section>查看文件</q-item-section>
+                                <q-item-section>{{ $t('file.viewFile') }}</q-item-section>
                             </q-item>
                             <q-item v-ripple clickable>
                                 <q-item-section>
@@ -70,7 +70,7 @@
                                         v-if="props.row"
                                         :file="props.row"
                                     >
-                                        删除文件
+                                        {{ $t('file.deleteFile') }}
                                     </DeleteFileDialogOpener>
                                 </q-item-section>
                             </q-item>
@@ -90,7 +90,7 @@
                     total === 0 &&
                     (!!debouncedFilter || selectedFileTypesFilter.length > 0)
                 "
-                empty-label="未找到文件"
+                :empty-label="$t('dataTable.noFilesFound')"
                 @reset="resetSearch"
             />
         </template>
@@ -98,6 +98,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { FileWithTopicDto } from '@rslstudio/api-dto/types/file/file.dto';
 import type { FilesDto } from '@rslstudio/api-dto/types/file/files.dto';
 import {
@@ -120,6 +121,8 @@ import { getColorFileState, getIcon, getTooltip } from 'src/services/generic';
 import { fetchFilteredFiles } from 'src/services/queries/file';
 import { computed, Ref, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const $router = useRouter();
 const tableReference: Ref<QTable | undefined> = ref(undefined);
@@ -228,11 +231,11 @@ watch(
     { immediate: true },
 );
 
-const columns = [
+const columns = computed(() => [
     {
         name: 'state',
         required: true,
-        label: '状态',
+        label: t('common.status'),
         style: 'width: 10px',
         align: 'center',
         sortable: true,
@@ -240,7 +243,7 @@ const columns = [
     {
         name: 'project.name',
         required: true,
-        label: '项目',
+        label: t('common.project'),
         align: 'left',
         field: (row: FileWithTopicDto): string => row.mission.project.name,
         format: (value: string): string => value,
@@ -250,7 +253,7 @@ const columns = [
     {
         name: 'mission.name',
         required: true,
-        label: '任务',
+        label: t('common.mission'),
         align: 'left',
         field: (row: FileWithTopicDto): string => row.mission.name,
         format: (value: string): string => value,
@@ -260,7 +263,7 @@ const columns = [
     {
         name: 'file.filename',
         required: true,
-        label: '文件名',
+        label: t('file.fileName'),
         align: 'left',
         field: (row: FileWithTopicDto): string => row.filename,
         format: (value: string): string => value,
@@ -270,7 +273,7 @@ const columns = [
     {
         name: 'file.date',
         required: true,
-        label: '录制日期',
+        label: t('dataTable.recordedAt'),
         align: 'left',
         field: (row: FileWithTopicDto): Date => row.date,
         format: (value: string): string => formatDate(new Date(value)),
@@ -279,7 +282,7 @@ const columns = [
     {
         name: 'file.createdAt',
         required: true,
-        label: '创建日期',
+        label: t('action.createdDate'),
         align: 'left',
         field: (row: FileWithTopicDto): Date => row.createdAt,
         format: (value: string): string => formatDate(new Date(value)),
@@ -288,7 +291,7 @@ const columns = [
     {
         name: 'Creator',
         required: true,
-        label: '创建者',
+        label: t('common.creator'),
         align: 'left',
         field: (row: FileWithTopicDto): string => row.creator.name,
         format: (value: string): string => value,
@@ -298,7 +301,7 @@ const columns = [
     {
         name: 'file.size',
         required: true,
-        label: '大小',
+        label: t('common.size'),
         align: 'left',
         field: (row: FileWithTopicDto): number => row.size,
         format: formatSize,
@@ -311,7 +314,7 @@ const columns = [
         align: 'center',
         field: 'Edit',
     },
-];
+]);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const onRowClick = async (_: any, row: FileWithTopicDto): Promise<void> => {

@@ -7,7 +7,7 @@
             >
                 <div class="flex" style="gap: 8px">
                     <span>
-                        © {{ year }} TsingtaoAI - 机器人系统实验室 (RSL)
+                        {{ $t('layout.copyright', { year }) }}
                     </span>
                     <footer-separator />
                     <footer-build-info />

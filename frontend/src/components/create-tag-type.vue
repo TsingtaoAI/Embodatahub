@@ -1,8 +1,8 @@
 <template>
-    <label>Metadata Name</label>
+    <label>Tag Name</label>
     <q-input
         v-model="tagName"
-        placeholder="Metadata Name"
+        placeholder="Tag Name"
         outlined
         dense
         clearable
@@ -11,7 +11,7 @@
     />
 
     <br />
-    <label>Metadata</label>
+    <label>Tag</label>
     <q-btn-dropdown
         v-model="ddrOpen"
         :label="selectedDataType || 'Data Type'"
@@ -66,7 +66,7 @@ const createTagTypeAction = async (): Promise<void> => {
                       .response?.data?.message ?? 'Unknown error');
 
         Notify.create({
-            message: `Error creating Metadata: ${errorMessage}`,
+            message: `Error creating Tag: ${errorMessage}`,
             color: 'negative',
             spinner: false,
             timeout: 4000,
@@ -79,7 +79,7 @@ const createTagTypeAction = async (): Promise<void> => {
     });
 
     Notify.create({
-        message: `Metadata ${tagName.value} created`,
+        message: `Tag ${tagName.value} created`,
         color: 'positive',
         spinner: false,
         timeout: 4000,

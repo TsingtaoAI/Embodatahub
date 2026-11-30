@@ -21,7 +21,7 @@
                     class="q-pa-md flex flex-center column q-gutter-md"
                     style="min-height: 200px"
                 >
-                    <span class="text-subtitle1"> 未找到 API 令牌 </span>
+                    <span class="text-subtitle1"> {{ $t('apiKeys.none') }} </span>
                 </div>
             </div>
         </template>
@@ -69,7 +69,7 @@
             <q-td :props="props">
                 <q-badge
                     :color="props.row.expired ? 'negative' : 'positive'"
-                    :label="props.row.expired ? '已过期' : '活跃'"
+                    :label="props.row.expired ? $t('accessGroup.expired') : $t('accessGroup.active')"
                 />
             </q-td>
         </template>
@@ -80,6 +80,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ApiKeyMetadataDto } from '@rslstudio/api-dto/types/user/api-key-metadata.dto';
 import { AccessGroupRights } from '@rslstudio/shared';
 import type { QTableColumn } from 'quasar';
@@ -89,6 +90,8 @@ import { formatDate } from 'src/services/date-formating';
 import { QueryURLHandler } from 'src/services/query-handler';
 import { computed, reactive } from 'vue';
 import { useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const router = useRouter();
 const queryHandler = reactive(
@@ -143,16 +146,16 @@ function onRequest(props: unknown) {
 const rightsLabel = (rights: AccessGroupRights): string => {
     switch (rights) {
         case AccessGroupRights.READ: {
-            return '读取';
+            return t('access.read');
         }
         case AccessGroupRights.CREATE: {
-            return '创建';
+            return t('common.create');
         }
         case AccessGroupRights.WRITE: {
-            return '写入';
+            return t('access.write');
         }
         case AccessGroupRights.DELETE: {
-            return '删除';
+            return t('common.delete');
         }
         default: {
             return String(rights);
@@ -160,11 +163,11 @@ const rightsLabel = (rights: AccessGroupRights): string => {
     }
 };
 
-const columns: QTableColumn<ApiKeyMetadataDto>[] = [
+const columns = computed<QTableColumn<ApiKeyMetadataDto>[]>(() => [
     {
         name: 'key_type',
         required: true,
-        label: '类型',
+        label: t('common.type'),
         align: 'left',
         field: (row) => row.keyType,
         format: (value: string) => value,
@@ -174,7 +177,7 @@ const columns: QTableColumn<ApiKeyMetadataDto>[] = [
     {
         name: 'rights',
         required: true,
-        label: '权限',
+        label: t('common.permission'),
         align: 'left',
         field: (row) => row.rights,
         format: (value: AccessGroupRights) => rightsLabel(value),
@@ -184,7 +187,7 @@ const columns: QTableColumn<ApiKeyMetadataDto>[] = [
     {
         name: 'missionName',
         required: true,
-        label: '任务',
+        label: t('common.mission'),
         align: 'left',
         field: (row) => row.missionName ?? '—',
         format: (value: string) => value,
@@ -192,7 +195,7 @@ const columns: QTableColumn<ApiKeyMetadataDto>[] = [
     {
         name: 'actionTemplateName',
         required: true,
-        label: '操作',
+        label: t('common.actions'),
         align: 'left',
         field: (row) => row.actionTemplateName,
         format: (value: string) => value || '—',
@@ -200,7 +203,7 @@ const columns: QTableColumn<ApiKeyMetadataDto>[] = [
     {
         name: 'deletedAt',
         required: true,
-        label: '状态',
+        label: t('common.status'),
         align: 'center',
         field: (row) => row.expired,
         sortable: true,
@@ -209,11 +212,11 @@ const columns: QTableColumn<ApiKeyMetadataDto>[] = [
     {
         name: 'createdAt',
         required: true,
-        label: '创建时间',
+        label: t('action.createdAt'),
         align: 'left',
         field: (row) => row.createdAt,
         format: (value: string) => formatDate(new Date(value)),
         sortable: true,
     },
-];
+]);
 </script>

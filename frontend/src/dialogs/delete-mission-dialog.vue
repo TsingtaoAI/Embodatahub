@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 删除任务</template>
+        <template #title> {{ $t('mission.deleteMission') }}</template>
         <template #content>
             <delete-mission
                 v-if="mission"
@@ -16,7 +16,7 @@
                 :disable="
                     deleteMissionReference?.mission_name_check !== mission?.name
                 "
-                label="删除任务"
+                :label="$t('mission.deleteMission')"
                 class="bg-button-danger"
                 @click="deleteMissionAction"
             />

@@ -1,16 +1,17 @@
 <template>
     <app-create-button
-        label="创建访问组"
+        :label="$t('dialog.createAccessGroup')"
         :disable="!canCreate"
         @click="createAccessGroupDialog"
     >
         <q-tooltip v-if="!canCreate">
-            您没有权限创建新的访问组
+            {{ $t('accessGroup.noPermissionToCreate') }}
         </q-tooltip>
     </app-create-button>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
 import AppCreateButton from 'components/common/app-create-button.vue';
 import { Notify, useQuasar } from 'quasar';
@@ -18,6 +19,8 @@ import CreateAccessGroupDialog from 'src/dialogs/create-access-group-dialog.vue'
 import { canCreateProject, usePermissionsQuery } from 'src/hooks/query-hooks';
 import { createAccessGroup } from 'src/services/mutations/access';
 import { computed, unref } from 'vue';
+
+const { t } = useI18n();
 
 const { data: permissions } = usePermissionsQuery();
 const canCreate = computed(() => canCreateProject(permissions.value));
@@ -34,7 +37,7 @@ const { mutate: _createAccessGroup } = useMutation({
             },
         });
         Notify.create({
-            message: '访问组创建成功',
+            message: t('accessGroup.createSuccess'),
             color: 'positive',
             position: 'bottom',
             timeout: 2000,
@@ -42,7 +45,7 @@ const { mutate: _createAccessGroup } = useMutation({
     },
     onError: () => {
         Notify.create({
-            message: '创建访问组失败',
+            message: t('accessGroup.createFailed'),
             color: 'negative',
             position: 'bottom',
             timeout: 2000,

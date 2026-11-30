@@ -172,4 +172,25 @@ export default {
             import.meta.env.VITE_SPARK_STUDIO_URL ?? 'https://localhost:5174',
         );
     },
+
+    /**
+     * 20 人机械臂仿真课堂（独立进程, 自带学号登录, 主站 nginx 挂在 /classroom/ 下）
+     * @returns URL of the classroom simulation app
+     * @example https://localhost:8020
+     */
+    get CLASSROOM_URL(): string {
+        if (typeof window !== 'undefined') {
+            // 生产: 同源 /classroom/; dev: 课堂服务直连 :8020 (自带登录页)
+            if (!import.meta.env.DEV) return `${window.location.origin}/classroom/`;
+            const protocol = window.location.protocol;
+            const hostname = window.location.hostname;
+            const host = (hostname === 'localhost' || hostname === '127.0.0.1')
+                ? 'localhost'
+                : hostname;
+            return `${protocol}//${host}:8020/`;
+        }
+        return asString(
+            import.meta.env.VITE_CLASSROOM_URL ?? 'http://localhost:8020/',
+        );
+    },
 };

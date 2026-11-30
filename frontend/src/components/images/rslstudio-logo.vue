@@ -1,6 +1,6 @@
 <template>
     <div class="flex row justify-center cursor-pointer q-my-auto q-pa-none">
-        <img src="/logo-icon.png" style="height: 28px" alt="RSL Studio Logo" />
+        <img src="/logo-icon.png" style="height: 28px" alt="Embodatahub Logo" />
         <div
             v-show="$q.screen.gt.sm"
             class="flex column justify-center"
@@ -14,7 +14,7 @@
                     line-height: 18px;
                 "
             >
-                RSL Studio
+                Embodatahub
             </span>
             <span style="font-size: 10px; line-height: 12px"
                 >for Robot Data</span

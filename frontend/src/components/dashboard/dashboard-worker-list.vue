@@ -5,7 +5,7 @@
     >
         <!-- Top row with 设备列表 -->
         <q-card class="full-width q-pa-md" flat>
-            <span style="font-size: larger">设备列表</span>
+            <span style="font-size: larger">{{ $t('dashboard.deviceList') }}</span>
         </q-card>
 
         <q-separator />
@@ -13,12 +13,12 @@
         <!-- Flexbox row with two columns (online and offline) -->
         <div class="row-container q-mt-xs">
             <q-card flat class="flex-card q-my-lg">
-                <div class="q-pa-md">{{ online.length }} 在线</div>
+                <div class="q-pa-md">{{ $t('dashboard.onlineCount', { n: online.length }) }}</div>
             </q-card>
             <q-separator vertical />
 
             <q-card flat class="flex-card q-my-lg">
-                <div class="q-pa-md">{{ offline.length }} 离线</div>
+                <div class="q-pa-md">{{ $t('dashboard.offlineCount', { n: offline.length }) }}</div>
             </q-card>
         </div>
 
@@ -68,8 +68,8 @@
                             <q-tooltip>
                                 {{
                                     singleWorker.gpuMemory > 0
-                                        ? '有 GPU'
-                                        : '无 GPU'
+                                        ? $t('dashboard.hasGpu')
+                                        : $t('dashboard.noGpu')
                                 }}
                             </q-tooltip>
                         </q-icon>
@@ -82,7 +82,7 @@
                                     : 'color: red'
                             "
                             >{{
-                                singleWorker.reachable ? '在线' : '离线'
+                                singleWorker.reachable ? $t('dashboard.online') : $t('dashboard.offline')
                             }}</span
                         >
                     </div>
@@ -105,7 +105,7 @@
                             <div class="q-mt-md col-3">
                                 <q-icon name="sym_o_hub" size="20px" />
                                 <span class="worker-name"
-                                    >{{ singleWorker.cpuCores }} 核</span
+                                    >{{ $t('dashboard.coreCount', { n: singleWorker.cpuCores }) }}</span
                                 >
                             </div>
                             <div class="q-mt-md col-3">
@@ -129,7 +129,7 @@
                                         size="20px"
                                     />
                                     <span class="worker-name">{{
-                                        singleWorker.gpuModel || '无 GPU'
+                                        singleWorker.gpuModel || $t('dashboard.noGpu')
                                     }}</span>
                                 </div>
                             </div>

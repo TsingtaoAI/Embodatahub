@@ -1,5 +1,5 @@
 <template>
-    <label>Metadata Name</label>
+    <label>Tag Name</label>
     <q-input
         v-model="tagName"
         placeholder="e.g., Location of Mission"
@@ -14,7 +14,7 @@
     />
 
     <br />
-    <label>Metadata Type</label>
+    <label>Tag Type</label>
     <DataTypeDropdown
         v-model="selectedDataType"
         :error="dataTypeError !== ''"
@@ -63,7 +63,7 @@ const createTagTypeAction = async (): Promise<boolean> => {
     // Validate tag name
     if (tagName.value.length < 3 || tagName.value.length > 50) {
         tagNameError.value =
-            'Metadata name must be between 3 and 50 characters';
+            'Tag name must be between 3 and 50 characters';
         dataTypeError.value = '';
         return false;
     } else {
@@ -73,7 +73,7 @@ const createTagTypeAction = async (): Promise<boolean> => {
     // Validate tag type
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     if (!selectedDataType.value && selectedDataType.value !== DataType.ANY) {
-        dataTypeError.value = 'Please select a Metadata Type';
+        dataTypeError.value = 'Please select a Tag Type';
         return false;
     } else {
         dataTypeError.value = '';
@@ -91,7 +91,7 @@ const createTagTypeAction = async (): Promise<boolean> => {
         });
 
         Notify.create({
-            message: `Metadata ${tagName.value} created`,
+            message: `Tag ${tagName.value} created`,
             color: 'positive',
             spinner: false,
             timeout: 4000,
@@ -125,7 +125,7 @@ const createTagTypeAction = async (): Promise<boolean> => {
             ).response.data.message;
         }
 
-        return notifyError(`Error creating Metadata: ${errorMessage}`);
+        return notifyError(`Error creating Tag: ${errorMessage}`);
     }
 };
 

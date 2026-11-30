@@ -7,7 +7,7 @@
     >
         <div v-if="isDragging" class="drop-overlay">
             <q-icon name="sym_o_upload" size="4rem" color="white" />
-            <div class="text-h4 text-white q-mt-md">拖放文件以上传</div>
+            <div class="text-h4 text-white q-mt-md">{{ $t('file.dragDropToUpload') }}</div>
         </div>
 
         <div
@@ -56,7 +56,7 @@
                             flat
                             class="bg-button-secondary text-on-color"
                             icon="sym_o_search"
-                            label="搜索"
+                            :label="$t('common.search')"
                             @click="refresh"
                         />
                     </div>
@@ -65,7 +65,7 @@
                             :mission="missionData as MissionWithFilesDto"
                         >
                             <app-create-button
-                                label="上传文件"
+                                :label="$t('file.uploadFile')"
                                 icon="sym_o_upload"
                             />
                         </create-file-dialog-opener>

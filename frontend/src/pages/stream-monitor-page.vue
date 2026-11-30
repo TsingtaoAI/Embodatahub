@@ -4,14 +4,14 @@
       <!-- 头部 -->
       <div class="row items-center justify-between q-mb-md">
         <div class="text-h5">
-          📡 实时采集监控
+          {{ $t('stream.monitorTitle') }}
           <q-badge v-if="activeCount" color="green" class="q-ml-sm">
-            {{ activeCount }} 活跃
+            {{ $t('stream.activeCountBadge', { n: activeCount }) }}
           </q-badge>
         </div>
         <div class="q-gutter-sm">
-          <q-btn color="green" icon="sym_o_fiber_manual_record" label="启动采集" @click="showDialog = true" />
-          <q-btn color="primary" icon="sym_o_refresh" label="刷新" @click="fetchStreams" />
+          <q-btn color="green" icon="sym_o_fiber_manual_record" :label="$t('stream.startCapture')" @click="showDialog = true" />
+          <q-btn color="primary" icon="sym_o_refresh" :label="$t('common.refresh')" @click="fetchStreams" />
         </div>
       </div>
 
@@ -20,47 +20,47 @@
         <q-card style="min-width: 420px">
           <q-card-section class="row items-center">
             <q-icon name="fiber_manual_record" color="green" size="24px" class="q-mr-sm" />
-            <div class="text-h6">启动实时采集</div>
+            <div class="text-h6">{{ $t('stream.startLiveCapture') }}</div>
           </q-card-section>
           <q-card-section>
             <q-select
               v-model="captureType"
               :options="captureTypes"
-              label="采集源类型"
+              :label="$t('stream.sourceType')"
               class="q-mb-md"
             />
             <q-input
               v-model="captureSource"
-              :label="captureType === 'rtsp' ? 'RTSP 地址' : '设备路径'"
-              :hint="captureType === 'usb' ? '例如: /dev/video0' : '例如: rtsp://192.168.1.50:554/stream'"
+              :label="captureType === 'rtsp' ? $t('stream.rtspUrl') : $t('stream.devicePath')"
+              :hint="captureType === 'usb' ? $t('stream.devicePathHintUsb') : $t('stream.devicePathHintRtsp')"
               class="q-mb-md"
             />
             <q-input
               v-model="captureMission"
-              label="采集任务名"
-              hint="用于在 MinIO 中组织数据: streams/{任务名}/日期/"
+              :label="$t('stream.missionName')"
+              :hint="$t('stream.minioHint', { open: '{', close: '}' })"
               class="q-mb-md"
             />
             <q-input
               v-model="captureSegment"
-              label="分段时长 (秒)"
+              :label="$t('stream.segmentDuration')"
               type="number"
               :min="5"
               :max="60"
-              hint="建议 10-30 秒"
+              :hint="$t('stream.segmentDurationHint')"
             />
           </q-card-section>
           <q-card-section class="bg-grey-2">
-            <div class="text-caption text-grey-8">等效命令行:</div>
+            <div class="text-caption text-grey-8">{{ $t('stream.equivalentCommand') }}</div>
             <code class="text-caption cmd-preview">{{ generatedCmd }}</code>
           </q-card-section>
           <q-card-actions align="right">
-            <q-btn flat label="复制命令" color="primary" icon="sym_o_content_copy" @click="copyCmd" />
-            <q-btn flat label="取消" color="negative" v-close-popup />
+            <q-btn flat :label="$t('stream.copyCommand')" color="primary" icon="sym_o_content_copy" @click="copyCmd" />
+            <q-btn flat :label="$t('common.cancel')" color="negative" v-close-popup />
             <q-btn
               unelevated
               color="green"
-              label="▶ 启动采集"
+              :label="$t('stream.startCaptureArrow')"
               icon="sym_o_play_arrow"
               :loading="startingCapture"
               @click="startCapture"
@@ -72,9 +72,9 @@
       <!-- 空状态 -->
       <div v-if="streams.length === 0" class="text-center q-pa-xl text-grey-6">
         <q-icon name="sym_o_videocam_off" size="64px" />
-        <div class="text-h6 q-mt-md">暂无活跃采集流</div>
+        <div class="text-h6 q-mt-md">{{ $t('stream.noActiveStreams') }}</div>
         <div class="q-mt-sm">
-          点击<b>"启动采集"</b>按钮开始，或在终端运行 edge-agent.py
+          {{ $t('stream.startHintPrefix') }}<b>{{ $t('stream.startCaptureQuoted') }}</b>{{ $t('stream.startHintSuffix') }}
         </div>
       </div>
 
@@ -87,7 +87,7 @@
               <q-icon name="sym_o_videocam" size="28px" />
             </div>
             <div class="flow-label">
-              <div class="flow-title">采集源</div>
+              <div class="flow-title">{{ $t('stream.captureSource') }}</div>
               <div class="flow-desc">USB / RTSP</div>
             </div>
           </div>
@@ -99,7 +99,7 @@
               <q-icon name="sym_o_settings" size="28px" />
             </div>
             <div class="flow-label">
-              <div class="flow-title">FFmpeg 分段</div>
+              <div class="flow-title">{{ $t('stream.ffmpegSegments') }}</div>
               <div class="flow-desc">{{ segmentDesc }}</div>
             </div>
           </div>
@@ -111,8 +111,8 @@
               <q-icon name="sym_o_cloud_upload" size="28px" />
             </div>
             <div class="flow-label">
-              <div class="flow-title">MinIO 直传</div>
-              <div class="flow-desc">S3 API 断点续传</div>
+              <div class="flow-title">{{ $t('stream.minioDirect') }}</div>
+              <div class="flow-desc">{{ $t('stream.s3Resumable') }}</div>
             </div>
           </div>
           <div class="flow-arrow">→</div>
@@ -123,7 +123,7 @@
               <q-icon name="sym_o_check_circle" size="28px" />
             </div>
             <div class="flow-label">
-              <div class="flow-title">平台注册</div>
+              <div class="flow-title">{{ $t('stream.platformRegistered') }}</div>
               <div class="flow-desc">{{ totalDesc }}</div>
             </div>
           </div>
@@ -135,8 +135,8 @@
               <q-icon name="sym_o_fact_check" size="28px" />
             </div>
             <div class="flow-label">
-              <div class="flow-title">数据集质检</div>
-              <div class="flow-desc">自动触发</div>
+              <div class="flow-title">{{ $t('header.datasetQuality') }}</div>
+              <div class="flow-desc">{{ $t('stream.autoTrigger') }}</div>
             </div>
           </div>
         </div>
@@ -160,7 +160,7 @@
                 <div class="text-h6">{{ stream.mission }}</div>
                 <div class="text-caption text-grey-7">{{ stream.source }}</div>
                 <div class="text-caption">
-                  已运行 {{ formatDuration(stream.duration) }}
+                  {{ $t('stream.runningFor', { duration: formatDuration(stream.duration) }) }}
                 </div>
               </q-card-section>
             </q-card-section>
@@ -170,23 +170,23 @@
               <div class="row text-center">
                 <div class="col">
                   <div class="text-h5 text-primary">{{ stream.metrics.segmentsUploaded }}</div>
-                  <div class="text-caption">分段数</div>
+                  <div class="text-caption">{{ $t('stream.segmentCount') }}</div>
                 </div>
                 <div class="col">
                   <div class="text-h5 text-primary">{{ formatBytes(stream.metrics.bytesUploaded) }}</div>
-                  <div class="text-caption">已上传</div>
+                  <div class="text-caption">{{ $t('stream.uploaded') }}</div>
                 </div>
                 <div class="col">
                   <div class="text-h5" :class="stream.metrics.queueDepth > 10 ? 'text-orange' : ''">
                     {{ stream.metrics.queueDepth }}
                   </div>
-                  <div class="text-caption">待上传</div>
+                  <div class="text-caption">{{ $t('stream.pendingUpload') }}</div>
                 </div>
                 <div class="col">
                   <div class="text-h5" :class="stream.metrics.errors > 0 ? 'text-red' : ''">
                     {{ stream.metrics.errors }}
                   </div>
-                  <div class="text-caption">错误</div>
+                  <div class="text-caption">{{ $t('stream.error') }}</div>
                 </div>
               </div>
             </q-card-section>
@@ -202,12 +202,12 @@
             <q-card-actions align="right">
               <q-btn
                 flat dense color="grey" icon="sym_o_open_in_new"
-                label="查看文件" @click="openFiles(stream)"
+                :label="$t('file.viewFile')" @click="openFiles(stream)"
               />
               <q-btn
                 v-if="stream.status !== 'stopped'"
                 flat dense color="red" icon="sym_o_stop"
-                label="停止" @click="stopStream(stream.id)"
+                :label="$t('stream.stop')" @click="stopStream(stream.id)"
               />
             </q-card-actions>
           </q-card>
@@ -218,9 +218,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useQuasar } from 'quasar';
 import axios from 'src/api/axios';
+
+const { t } = useI18n();
 
 const $q = useQuasar();
 
@@ -228,10 +231,10 @@ const $q = useQuasar();
 const showDialog = ref(false);
 const startingCapture = ref(false);
 const captureType = ref('usb');
-const captureTypes = [
-  { label: 'USB 摄像头', value: 'usb' },
-  { label: 'RTSP 网络流', value: 'rtsp' },
-];
+const captureTypes = computed(() => [
+  { label: t('stream.usbCamera'), value: 'usb' },
+  { label: t('stream.rtspStream'), value: 'rtsp' },
+]);
 const captureSource = ref('/dev/video0');
 const captureMission = ref('my-capture');
 const captureSegment = ref(10);
@@ -248,7 +251,7 @@ const generatedCmd = computed(() => {
 
 function copyCmd() {
   navigator.clipboard.writeText(generatedCmd.value.replace(/ \\\n    /g, ' '));
-  $q.notify({ message: '命令已复制到剪贴板', color: 'green', icon: 'check', timeout: 2000 });
+  $q.notify({ message: t('stream.commandCopied'), color: 'green', icon: 'check', timeout: 2000 });
 }
 
 async function startCapture() {
@@ -259,12 +262,12 @@ async function startCapture() {
       mission: captureMission.value,
       segmentSeconds: captureSegment.value,
     });
-    $q.notify({ message: '采集已启动，等待代理上线...', color: 'green', icon: 'play_arrow' });
+    $q.notify({ message: t('stream.captureStarted'), color: 'green', icon: 'play_arrow' });
     showDialog.value = false;
     setTimeout(fetchStreams, 3000);
   } catch (e: any) {
     $q.notify({
-      message: e.response?.data?.message || '启动失败，请检查采集设备连接',
+      message: e.response?.data?.message || t('stream.startFailed'),
       color: 'red',
       icon: 'error',
     });
@@ -302,11 +305,11 @@ let eventSource: EventSource | null = null;
 
 const segmentDesc = computed(() => {
   // 显示所有采集流的平均分段配置
-  return '10s MP4 分片';
+  return t('stream.mp4Segment');
 });
 const totalDesc = computed(() => {
   const total = streams.value.reduce((s, st) => s + st.metrics.segmentsUploaded, 0);
-  return total > 0 ? `已注册 ${total} 分段` : '等待数据';
+  return total > 0 ? t('stream.registeredSegments', { n: total }) : t('stream.waitingForData');
 });
 const anyUploaded = computed(() => {
   return streams.value.some(s => s.metrics.segmentsUploaded > 0);
@@ -339,7 +342,7 @@ async function stopStream(id: string) {
     await axios.post(`/api/streams/${id}/stop`);
     fetchStreams();
   } catch (e) {
-    console.error('停止失败', e);
+    console.error(t('stream.stopFailed'), e);
   }
 }
 

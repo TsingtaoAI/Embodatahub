@@ -19,12 +19,13 @@
         </div>
         <div class="col-1 q-pa-md">
             <q-btn color="primary" icon="sym_o_add" @click="openAddTag">
-                添加元数据
+                {{ $t('dialog.addTag') }}
             </q-btn>
         </div>
     </div>
 </template>
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { TagDto } from '@rslstudio/api-dto/types/tags/tags.dto';
 import { DataType } from '@rslstudio/shared';
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
@@ -33,6 +34,8 @@ import AddTagDialog from 'src/dialogs/add-tag-dialog.vue';
 import { useMission } from 'src/hooks/query-hooks';
 import { removeTag } from 'src/services/mutations/tag';
 import { onMounted } from 'vue';
+
+const { t } = useI18n();
 
 const queryClient = useQueryClient();
 const $q = useQuasar();
@@ -72,7 +75,7 @@ const { mutate: removeTagCallback } = useMutation({
     mutationFn: (tag: TagDto) => removeTag(tag.uuid),
     async onSuccess() {
         Notify.create({
-            message: '标签已移除',
+            message: t('mission.tagRemoved'),
             color: 'positive',
             position: 'bottom',
         });

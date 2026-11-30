@@ -4,7 +4,7 @@
             <div class="row q-gutter-x-md items-center q-ml-xs">
                 <AppSearchBar
                     v-model="searchName"
-                    placeholder="Filter by Action Name"
+                    :placeholder="$t('mission.filterByExecutionName')"
                     style="min-width: 300px"
                 />
             </div>

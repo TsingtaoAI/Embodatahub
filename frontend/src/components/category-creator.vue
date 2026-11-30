@@ -6,13 +6,13 @@
             style="width: 80%; padding-right: 10px"
             outlined
             dense
-            placeholder="添加新分类"
+            :placeholder="$t('category.addNew')"
             @keyup.enter="addCategory"
         />
         <q-btn
             class="bg-button-primary q-my-md"
             flat
-            label="添加"
+            :label="$t('common.add')"
             icon="sym_o_add"
             style="width: 20%"
             :disable="!newCategory || newCategory.length < 2"

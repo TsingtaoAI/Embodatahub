@@ -48,10 +48,34 @@ cat <<EOF > /etc/seaweedfs/s3.json
 }
 EOF
 
+# 1b. STS 签名密钥
+# SeaweedFS 4.x 把 STS(AssumeRole) 从 s3.config 那套身份体系挪进了 advanced IAM:
+# 启动时拿不到签名密钥, stsHandlers 就是 nil, 任何 AssumeRole 都直接 503
+# "Service Unavailable" —— 而主站上传(temporaryAccess -> 取临时凭证)完全依赖它。
+# signingKey 在 Go 里是 []byte, 所以 JSON 里必须是 base64, 明文串会让整个 IAM 配置加载失败。
+# 注意别改用 security.toml 的 jwt.filer_signing.key: 那会同时打开 filer 的 JWT 鉴权,
+# 把下面建 bucket 用的 filer HTTP 接口打成 401。
+echo "Configuring SeaweedFS STS signing key..."
+mkdir -p /data/iam
+SIGNING_KEY_FILE=/data/iam/sts-signing.key
+if [ ! -s "$SIGNING_KEY_FILE" ]; then
+  head -c 32 /dev/urandom | base64 | tr -d '\n' > "$SIGNING_KEY_FILE"
+  echo "-> generated a new STS signing key"
+else
+  echo "-> reusing the STS signing key on the data volume"
+fi
+cat <<EOF > /etc/seaweedfs/iam.json
+{
+  "sts": {
+    "signingKey": "$(cat "$SIGNING_KEY_FILE")"
+  }
+}
+EOF
+
 # 2. Start SeaweedFS in the background
 echo "Starting SeaweedFS server..."
 mkdir -p /data
-/usr/bin/weed server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/seaweedfs/s3.json -ip.bind=0.0.0.0 -s3.ip.bind=0.0.0.0 -metricsPort=9324 -volume.max=0 &
+/usr/bin/weed server -dir=/data -s3 -s3.port=9000 -s3.config=/etc/seaweedfs/s3.json -s3.iam.config=/etc/seaweedfs/iam.json -ip.bind=0.0.0.0 -s3.ip.bind=0.0.0.0 -metricsPort=9324 -volume.max=0 &
 
 # 3. Wait for the server to be actually ready (Healthcheck Loop)
 echo "Waiting for SeaweedFS Master to startup..."

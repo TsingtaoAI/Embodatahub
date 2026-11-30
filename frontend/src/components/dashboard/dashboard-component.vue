@@ -12,6 +12,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import RunningActions from 'components/actions/running-actions.vue';
 import DashboardRecentProjects from 'components/dashboard/dashboard-recent-projects.vue';
 import DashboardStorageIndicator from 'components/dashboard/dashboard-storage-indicator.vue';
@@ -20,17 +21,19 @@ import TitleSection from 'components/title-section.vue';
 import { useUser } from 'src/hooks/query-hooks';
 import { computed } from 'vue';
 
+const { t } = useI18n();
+
 const { data: user } = useUser();
 
 const greeting = computed(() => {
     const currentHour = new Date().getHours();
 
     if (currentHour < 12) {
-        return '早上好';
+        return t('dashboard.goodMorning');
     } else if (currentHour < 18) {
-        return '下午好';
+        return t('dashboard.goodAfternoon');
     } else {
-        return '晚上好';
+        return t('dashboard.goodEvening');
     }
 });
 </script>

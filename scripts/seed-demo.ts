@@ -270,7 +270,7 @@ async function main() {
             }
         }
     }
-    log('META', '为 3 个任务创建了标签元数据');
+    log('META', '为 3 个采集任务创建了标签元数据');
 
     // ── 9. ACTION TEMPLATES ─────────────────────────────────
     const tmplDefs = [

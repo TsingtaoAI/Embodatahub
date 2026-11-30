@@ -19,11 +19,13 @@ export * from './entities/metadata/metadata.entity';
 export * from './entities/mission/mission.entity';
 export * from './entities/project/project.entity';
 export * from './entities/rds/rds-cleaning-result.entity';
+export * from './entities/settings/setting.entity';
 export * from './entities/rds/rds-dataset.entity';
 export * from './entities/rds/rds-episode.entity';
 export * from './entities/rds/rds-filter-result.entity';
 export * from './entities/tagType/tag-type.entity';
 export * from './entities/topic/topic.entity';
+export * from './entities/usage/usage-event.entity';
 export * from './entities/user/user.entity';
 export * from './entities/worker/worker.entity';
 export { default as environment } from './environment';
@@ -63,8 +65,10 @@ import { RdsCleaningResultEntity } from './entities/rds/rds-cleaning-result.enti
 import { RdsDatasetEntity } from './entities/rds/rds-dataset.entity';
 import { RdsEpisodeEntity } from './entities/rds/rds-episode.entity';
 import { RdsFilterResultEntity } from './entities/rds/rds-filter-result.entity';
+import { SettingEntity } from './entities/settings/setting.entity';
 import { TagTypeEntity } from './entities/tagType/tag-type.entity';
 import { TopicEntity } from './entities/topic/topic.entity';
+import { UsageEventEntity } from './entities/usage/usage-event.entity';
 import { UserEntity } from './entities/user/user.entity';
 import { WorkerEntity } from './entities/worker/worker.entity';
 import { MissionAccessViewEntity } from './viewEntities/mission-access-view.entity';
@@ -91,8 +95,10 @@ export const ALL_ENTITIES = [
     RdsDatasetEntity,
     RdsEpisodeEntity,
     RdsFilterResultEntity,
+    SettingEntity,
     TagTypeEntity,
     TopicEntity,
+    UsageEventEntity,
     UserEntity,
     WorkerEntity,
     MissionAccessViewEntity,

@@ -3,7 +3,13 @@
         <div class="row q-col-gutter-md">
             <!-- State Info -->
             <div class="col-6">
-                <AppInput label="State" :model-value="action.state" readonly>
+                <AppInput
+                    :label="$t('common.status')"
+                    :model-value="
+                        actionStateLabelMap[action.state] ?? action.state
+                    "
+                    readonly
+                >
                     <template
                         v-if="
                             action.state === ActionState.PROCESSING ||
@@ -17,7 +23,7 @@
             </div>
             <div class="col-6">
                 <AppInput
-                    label="State Reason"
+                    :label="$t('action.stateCause')"
                     :model-value="action.stateCause || 'N/A'"
                     readonly
                 />
@@ -29,14 +35,14 @@
                     v-if="action.triggerSource === ActionTriggerSource.MANUAL"
                 >
                     <AppInput
-                        label="Submitted By"
+                        :label="$t('action.submitter')"
                         :model-value="action.creator?.name"
                         readonly
                     />
                 </template>
                 <template v-else>
                     <AppInput
-                        label="Triggered By"
+                        :label="$t('trigger.triggeredBy')"
                         :model-value="triggerSourceLabel"
                         readonly
                     >
@@ -49,7 +55,7 @@
                                 color="grey-7"
                                 @click.stop="goToTriggers"
                             >
-                                <q-tooltip>Go to Triggers</q-tooltip>
+                                <q-tooltip>{{ $t('action.gotoTriggers') }}</q-tooltip>
                             </q-btn>
                         </template>
                     </AppInput>
@@ -57,7 +63,7 @@
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Submitted At"
+                    :label="$t('action.submittedAt')"
                     :model-value="
                         action.createdAt ? formatDate(action.createdAt) : 'N/A'
                     "
@@ -66,7 +72,7 @@
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Last Updated At"
+                    :label="$t('action.lastUpdatedAt')"
                     :model-value="
                         action.updatedAt ? formatDate(action.updatedAt) : 'N/A'
                     "
@@ -78,7 +84,7 @@
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Project / Mission"
+                    :label="$t('action.projectMission')"
                     :model-value="`${action.mission?.project?.name} / ${action.mission?.name}`"
                     readonly
                 >
@@ -91,7 +97,7 @@
                             color="grey-7"
                             @click.stop="openMission"
                         >
-                            <q-tooltip>Go to Mission</q-tooltip>
+                            <q-tooltip>{{ $t('action.gotoMissions') }}</q-tooltip>
                         </q-btn>
                     </template>
                 </AppInput>
@@ -104,15 +110,15 @@
             <!-- Artifacts -->
             <div class="col-12">
                 <div class="text-h6 q-mb-sm">
-                    Artifact Files
+                    {{ $t('action.artifactFiles') }}
                     <span class="text-caption text-grey-6 q-ml-sm">
-                        (Artifacts are stored for 3 months)
+                        {{ $t('action.artifactsRetention') }}
                     </span>
                 </div>
                 <div class="row items-center q-gutter-x-md">
                     <q-btn
                         v-if="action.artifacts === ArtifactState.UPLOADED"
-                        label="Download Artifacts"
+                        :label="$t('action.downloadArtifacts')"
                         unelevated
                         class="bg-button-secondary text-on-color"
                         icon="sym_o_download"
@@ -120,7 +126,7 @@
                         @click="openArtifact"
                     >
                         <q-tooltip v-if="isExpired">
-                            Artifacts are only available for 3 months.
+                            {{ $t('action.artifactsRetentionLong') }}
                         </q-tooltip>
                     </q-btn>
                     <div v-else class="text-grey-7">
@@ -143,11 +149,11 @@
             </div>
 
             <!-- Technical Details -->
-            <div class="col-12 text-h6">Technical Details</div>
+            <div class="col-12 text-h6">{{ $t('action.techDetails') }}</div>
 
             <div class="col-6">
                 <AppInput
-                    label="Docker Image"
+                    :label="$t('action.dockerImage')"
                     :model-value="action.template.imageName"
                     readonly
                 >
@@ -160,7 +166,7 @@
                             color="grey-7"
                             @click.stop="openDockerHub"
                         >
-                            <q-tooltip>View on Docker Hub</q-tooltip>
+                            <q-tooltip>{{ $t('action.viewOnDockerHub') }}</q-tooltip>
                         </q-btn>
                     </template>
                 </AppInput>
@@ -168,7 +174,7 @@
 
             <div class="col-6">
                 <AppInput
-                    label="Image ID"
+                    :label="$t('action.imageId')"
                     :model-value="action.image.sha || 'N/A'"
                     readonly
                 >
@@ -181,7 +187,7 @@
                             color="grey-7"
                             @click.stop="copyImageSha"
                         >
-                            <q-tooltip>Copy Image ID</q-tooltip>
+                            <q-tooltip>{{ $t('action.copyImageId') }}</q-tooltip>
                         </q-btn>
                         <q-btn
                             flat
@@ -191,8 +197,7 @@
                             color="grey-7"
                         >
                             <q-tooltip>
-                                The image ID is a hash of the local image JSON
-                                configuration.
+                                {{ $t('action.imageIdHint') }}
                             </q-tooltip>
                         </q-btn>
                     </template>
@@ -200,18 +205,18 @@
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Image Source"
+                    :label="$t('action.imageSource')"
                     :model-value="
                         action.image.source
                             ? action.image.source === ImageSource.PULLED
-                                ? 'Pulled from Registry'
+                                ? $t('action.pullFromRegistry')
                                 : action.image.source ===
                                     ImageSource.LOCALLY_BUILT
-                                  ? 'Locally Built (Override)'
+                                  ? $t('action.buildLocalOverwrite')
                                   : action.image.source ===
                                       ImageSource.LOCALLY_BUILT_LOCAL_ONLY
-                                    ? 'Locally Built (Local Only)'
-                                    : 'Cached Locally'
+                                    ? $t('action.buildLocalOnly')
+                                    : $t('action.localCache')
                             : 'N/A'
                     "
                     readonly
@@ -238,10 +243,9 @@
                                         ImageSource.CACHED
                                     "
                                 >
-                                    Local image is up to date with remote image
-                                    registry.
+                                    {{ $t('action.imageInSync') }}
                                     <div v-if="action.image.localCreatedAt">
-                                        Local Build Time:
+                                        {{ $t('action.localBuildTimePrefix') }}
                                         {{
                                             formatDate(
                                                 action.image.localCreatedAt,
@@ -249,7 +253,7 @@
                                         }}
                                     </div>
                                     <div v-if="action.image.remoteCreatedAt">
-                                        Remote Build Time:
+                                        {{ $t('action.remoteBuildTimePrefix') }}
                                         {{
                                             formatDate(
                                                 action.image.remoteCreatedAt,
@@ -263,9 +267,9 @@
                                         ImageSource.LOCALLY_BUILT
                                     "
                                 >
-                                    <div>Local image is newer than remote.</div>
+                                    <div>{{ $t('action.imageLocalNewer') }}</div>
                                     <div v-if="action.image.localCreatedAt">
-                                        Local Build Time:
+                                        {{ $t('action.localBuildTimePrefix') }}
                                         {{
                                             formatDate(
                                                 action.image.localCreatedAt,
@@ -273,7 +277,7 @@
                                         }}
                                     </div>
                                     <div v-if="action.image.remoteCreatedAt">
-                                        Remote Build Time:
+                                        {{ $t('action.remoteBuildTimePrefix') }}
                                         {{
                                             formatDate(
                                                 action.image.remoteCreatedAt,
@@ -288,11 +292,10 @@
                                     "
                                 >
                                     <div>
-                                        Local image built locally but not found
-                                        on remote registry.
+                                        {{ $t('action.imageLocalOnly') }}
                                     </div>
                                     <div v-if="action.image.localCreatedAt">
-                                        Local Build Time:
+                                        {{ $t('action.localBuildTimePrefix') }}
                                         {{
                                             formatDate(
                                                 action.image.localCreatedAt,
@@ -308,7 +311,7 @@
 
             <div class="col-6">
                 <AppInput
-                    label="Repo Digest"
+                    :label="$t('action.imageDigest')"
                     :model-value="action.image.repoDigests?.[0] || 'N/A'"
                     readonly
                 >
@@ -321,7 +324,7 @@
                             color="grey-7"
                             @click.stop="copyRepoDigest"
                         >
-                            <q-tooltip>Copy Repo Digest</q-tooltip>
+                            <q-tooltip>{{ $t('action.copyImageDigest') }}</q-tooltip>
                         </q-btn>
                         <q-btn
                             flat
@@ -331,8 +334,7 @@
                             color="grey-7"
                         >
                             <q-tooltip>
-                                The "digest" is a hash of the manifest of the
-                                image in the Docker registry v2.
+                                {{ $t('action.imageDigestHint') }}
                             </q-tooltip>
                         </q-btn>
                     </template>
@@ -341,14 +343,14 @@
 
             <div class="col-6">
                 <AppInput
-                    label="Runner CPU Model"
+                    :label="$t('action.cpuModel')"
                     :model-value="action.worker?.cpuModel || 'N/A'"
                     readonly
                 />
             </div>
             <div class="col-6">
                 <AppInput
-                    label="Runner Hostname"
+                    :label="$t('action.hostname')"
                     :model-value="action.worker?.hostname || 'N/A'"
                     readonly
                 />
@@ -358,6 +360,7 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n';
 import type { ActionDto } from '@rslstudio/api-dto/types/actions/action.dto';
 import {
     ActionState,
@@ -370,8 +373,11 @@ import ArtifactFileTree from 'components/actions/artifact-file-tree.vue';
 import AppInput from 'components/common/app-input.vue';
 import { copyToClipboard } from 'quasar';
 import ROUTES from 'src/router/routes';
+import { actionStateLabelMap } from 'src/services/generic';
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
+
+const { t } = useI18n();
 
 const props = defineProps<{ action: ActionDto }>();
 const $router = useRouter();
@@ -379,16 +385,16 @@ const $router = useRouter();
 const triggerSourceLabel = computed(() => {
     switch (props.action.triggerSource) {
         case ActionTriggerSource.CRON: {
-            return 'Cron Schedule';
+            return t('trigger.schedule');
         }
         case ActionTriggerSource.WEBHOOK: {
             return 'Webhook';
         }
         case ActionTriggerSource.FILE_EVENT: {
-            return 'File Event';
+            return t('trigger.fileEvent');
         }
         default: {
-            return 'Trigger';
+            return t('trigger.triggers');
         }
     }
 });
@@ -427,18 +433,18 @@ const formatBytes = (bytes: number, decimals = 2) => {
 
 const artifactStateText = computed(() => {
     if (props.action.state === ActionState.UNPROCESSABLE) {
-        return 'Action was unprocessable. No artifacts were generated.';
+        return t('action.unprocessableNoArtifacts');
     }
 
     switch (props.action.artifacts) {
         case ArtifactState.UPLOADING: {
-            return 'Uploading...';
+            return t('action.uploading');
         }
         case ArtifactState.ERROR: {
-            return 'Error uploading artifacts';
+            return t('action.artifactUploadFailed');
         }
         case ArtifactState.AWAITING_ACTION: {
-            return 'Waiting for action completion...';
+            return t('action.waitingToFinish');
         }
         default: {
             return 'N/A';

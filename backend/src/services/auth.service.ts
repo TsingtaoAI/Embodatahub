@@ -1,4 +1,5 @@
 import { AuthFlowException } from '@/types/auth-flow-exception';
+import type { VerificationChannel } from '@rslstudio/api-dto';
 import { AffiliationGroupService } from '@rslstudio/backend-common';
 import { AccountEntity } from '@rslstudio/backend-common/entities/auth/account.entity';
 import { UserEntity } from '@rslstudio/backend-common/entities/user/user.entity';
@@ -203,6 +204,7 @@ export class AuthService implements OnModuleInit {
      * @param name The display name of the user
      * @param email The email address (must be unique)
      * @param password The plain-text password (will be hashed)
+     * @param phone Optional phone number, already normalized to E.164 by the controller
      * @returns The created user entity (without password)
      * @throws AuthFlowException if the email is already registered
      */
@@ -210,6 +212,7 @@ export class AuthService implements OnModuleInit {
         name: string,
         email: string,
         password: string,
+        phone?: string,
     ): Promise<UserEntity> {
         // Check for existing user (including OAuth-only users)
         const existingUser = await this.userRepository.findOne({
@@ -221,16 +224,121 @@ export class AuthService implements OnModuleInit {
             throw new ConflictException('该邮箱已被注册');
         }
 
+        // 手机号是选填的, 所以这步必须**有值才查**: TypeORM 会把 undefined 的 where
+        // 条件丢掉, findOne({where:{phone:undefined}}) 退化成「随便返回第一个用户」,
+        // 那样所有人注册都会被误判成手机号已占用。
+        if (phone) {
+            const phoneTaken = await this.userRepository.findOne({
+                where: { phone },
+            });
+            if (phoneTaken) {
+                throw new ConflictException('该手机号已被注册');
+            }
+        }
+
         // Hash the password
         const hashedPassword = await this.localAuthService.hashPassword(password);
 
-        // Create the user with hashed password
-        let user: UserEntity = this.userRepository.create({
-            email,
+        return await this.createLocalUser({
             name,
+            email,
+            phone,
+            password: hashedPassword,
+        });
+    }
+
+    /**
+     * Register a user who proved themselves with a verification code.
+     *
+     * The `target` is already normalized by VerificationService: a phone number in E.164
+     * form, or a lower-cased email. A phone signup may leave the email out entirely, which
+     * is why `UserEntity.email` is nullable.
+     *
+     * @throws ConflictException if the phone/email already has an account
+     */
+    async registerWithCode(params: {
+        name: string;
+        channel: VerificationChannel;
+        target: string;
+        password?: string;
+        email?: string;
+    }): Promise<UserEntity> {
+        const { name, channel, target } = params;
+        // 手机号那条路必须按 phone 查。拿 `target` 去查 email 是不行的: TypeORM 会把
+        // undefined 的 where 条件**丢掉**, 于是 findOne({where:{email:undefined}})
+        // 退化成「随便返回第一个用户」。
+        const existing =
+            channel === 'sms'
+                ? await this.userRepository.findOne({
+                      where: { phone: target },
+                      relations: ['account'],
+                  })
+                : await this.userRepository.findOne({
+                      where: { email: target },
+                      relations: ['account'],
+                  });
+        if (existing) {
+            throw new ConflictException(
+                channel === 'sms' ? '该手机号已被注册' : '该邮箱已被注册',
+            );
+        }
+
+        const password = params.password
+            ? await this.localAuthService.hashPassword(params.password)
+            : undefined;
+
+        return await this.createLocalUser(
+            channel === 'sms'
+                ? { name, phone: target, email: params.email, password }
+                : { name, email: target, password, emailVerifiedAt: new Date() },
+        );
+    }
+
+    /**
+     * 按验证码通道的规范目标找用户; 找不到返回 null。
+     *
+     * 同样地, 手机号只按 phone 查 —— 绝不能让一个空的 email 走进 where。
+     */
+    async findUserByTarget(
+        channel: VerificationChannel,
+        target: string,
+    ): Promise<UserEntity | null> {
+        return await this.userRepository.findOne({
+            where: channel === 'sms' ? { phone: target } : { email: target },
+            select: ['uuid', 'email', 'name', 'role', 'avatarUrl', 'emailVerifiedAt'],
+        });
+    }
+
+    /**
+     * 记下「这个邮箱什么时候被证明过」。已记过就不动 —— 首次验证的时间更有意义。
+     * 这是审计记录, 不是登入门槛: 验证码只发到那个邮箱, 拿到码本身就是证明。
+     */
+    async markEmailVerified(user: UserEntity): Promise<void> {
+        if (user.emailVerifiedAt || !user.uuid) {
+            return;
+        }
+        await this.userRepository.update({ uuid: user.uuid }, { emailVerifiedAt: new Date() });
+    }
+
+    /**
+     * 建档收尾: 存 user → 建主群组 → 按邮箱挂附属组。邮箱可空(手机号注册就是空的)——
+     * 附属组那步用的是 `user.email?.endsWith(...)`, 空邮箱只是不进任何组, 不会炸。
+     */
+    private async createLocalUser(profile: {
+        name: string;
+        email?: string;
+        phone?: string;
+        password?: string;
+        emailVerifiedAt?: Date;
+    }): Promise<UserEntity> {
+        let user: UserEntity = this.userRepository.create({
+            name: profile.name,
+            email: profile.email,
+            phone: profile.phone,
+            password: profile.password,
+            emailVerifiedAt: profile.emailVerifiedAt ?? null,
             role: UserRole.USER,
             avatarUrl: '',
-            password: hashedPassword,
         });
 
         user = await this.userRepository.save(user);

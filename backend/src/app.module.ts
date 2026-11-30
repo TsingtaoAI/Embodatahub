@@ -22,10 +22,12 @@ import { MissionModule } from './endpoints/mission/mission.module';
 import { ProjectModule } from './endpoints/project/project.module';
 import { RdsModule } from './endpoints/rds/rds.module';
 import { QueueModule } from './endpoints/queue/queue.module';
+import { SettingsModule } from './endpoints/settings/settings.module';
 import { TagModule } from './endpoints/tag/tag.module';
 import { TemplatesModule } from './endpoints/templates/templates.module';
 import { TopicModule } from './endpoints/topic/topic.module';
 import { TriggerModule } from './endpoints/trigger/trigger.module';
+import { UsageModule } from './endpoints/usage/usage.module';
 import { UserModule } from './endpoints/user/user.module';
 import { WorkerModule } from './endpoints/worker/worker.module';
 import { StreamModule } from './endpoints/stream/stream.module';
@@ -91,6 +93,8 @@ import { DBDumper } from './services/dbdumper.service';
         WorkerModule,
         StreamModule,
         CategoryModule,
+        SettingsModule,
+        UsageModule,
         ScheduleModule.forRoot(),
         StorageModule,
     ],

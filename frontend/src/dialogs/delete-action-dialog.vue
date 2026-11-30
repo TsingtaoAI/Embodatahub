@@ -1,6 +1,6 @@
 <template>
     <base-dialog ref="dialogRef">
-        <template #title> 删除操作</template>
+        <template #title> {{ $t('action.deleteAction') }}</template>
         <template #content>
             <delete-action
                 v-if="action"
@@ -17,7 +17,7 @@
                     deleteActionReference?.action_name_check !==
                     action?.template.name
                 "
-                label="删除操作"
+                :label="$t('action.deleteAction')"
                 class="bg-button-primary"
                 @click="deleteActionAction"
             />

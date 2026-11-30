@@ -2,8 +2,8 @@
     <q-page class="world-model-page">
         <!-- 页面标题 -->
         <div class="page-header q-px-lg q-pt-md q-pb-sm">
-            <div class="text-h5 text-weight-bold">世界模型训练</div>
-            <div class="text-grey-7 q-mt-xs">具身智能 / 自动驾驶 3DGS 模型训练平台</div>
+            <div class="text-h5 text-weight-bold">{{ $t('worldModel.title') }}</div>
+            <div class="text-grey-7 q-mt-xs">{{ $t('worldModel.subtitle') }}</div>
         </div>
 
         <!-- 状态栏 -->
@@ -14,7 +14,7 @@
                 color="grey-3"
                 text-color="grey-8"
             >
-                项目: world-model
+                {{ $t('worldModel.projectRoot') }}
             </q-chip>
             <q-chip
                 icon="sym_o_folder"
@@ -22,7 +22,7 @@
                 color="grey-3"
                 text-color="grey-8"
             >
-                数据: world-model/data/
+                {{ $t('worldModel.dataRoot') }}
             </q-chip>
             <q-chip
                 icon="sym_o_model_training"
@@ -31,7 +31,7 @@
                 text-color="white"
                 v-if="hasGpu"
             >
-                GPU 可用
+                {{ $t('worldModel.gpuAvailable') }}
             </q-chip>
             <q-chip
                 icon="sym_o_model_training"
@@ -40,7 +40,7 @@
                 text-color="orange-9"
                 v-else
             >
-                GPU 不可用（仅演示）
+                {{ $t('worldModel.gpuUnavailable') }}
             </q-chip>
         </div>
 
@@ -52,9 +52,9 @@
             align="left"
             narrow-indicator
         >
-            <q-tab name="data-prep" label="数据提取" icon="sym_o_database" />
-            <q-tab name="training" label="开始训练" icon="sym_o_model_training" />
-            <q-tab name="results" label="训练完成" icon="sym_o_check_circle" />
+            <q-tab name="data-prep" :label="$t('worldModel.dataExtraction')" icon="sym_o_database" />
+            <q-tab name="training" :label="$t('worldModel.startTraining')" icon="sym_o_model_training" />
+            <q-tab name="results" :label="$t('worldModel.trainingDone')" icon="sym_o_check_circle" />
         </q-tabs>
 
         <q-separator class="q-mx-lg" />
@@ -67,15 +67,15 @@
                     <!-- 输入源选择 -->
                     <q-card class="col-12 col-md-5">
                         <q-card-section>
-                            <div class="text-h6 q-mb-md">数据源</div>
+                            <div class="text-h6 q-mb-md">{{ $t('worldModel.dataSource') }}</div>
                             <q-list>
                                 <q-item tag="label" v-ripple>
                                     <q-item-section avatar>
                                         <q-radio v-model="inputType" val="video" color="primary" />
                                     </q-item-section>
                                     <q-item-section>
-                                        <q-item-label>视频文件</q-item-label>
-                                        <q-item-label caption>上传 .mp4 / .avi / .mov 视频</q-item-label>
+                                        <q-item-label>{{ $t('worldModel.videoFile') }}</q-item-label>
+                                        <q-item-label caption>{{ $t('worldModel.uploadVideoHint') }}</q-item-label>
                                     </q-item-section>
                                 </q-item>
                                 <q-item tag="label" v-ripple>
@@ -84,7 +84,7 @@
                                     </q-item-section>
                                     <q-item-section>
                                         <q-item-label>ROS Bag</q-item-label>
-                                        <q-item-label caption>上传 .bag / .mcap 文件</q-item-label>
+                                        <q-item-label caption>{{ $t('worldModel.uploadBagHint') }}</q-item-label>
                                     </q-item-section>
                                 </q-item>
                                 <q-item tag="label" v-ripple>
@@ -92,8 +92,8 @@
                                         <q-radio v-model="inputType" val="image_dir" color="primary" />
                                     </q-item-section>
                                     <q-item-section>
-                                        <q-item-label>图像目录</q-item-label>
-                                        <q-item-label caption>选择已有的图像序列目录</q-item-label>
+                                        <q-item-label>{{ $t('worldModel.imageDir') }}</q-item-label>
+                                        <q-item-label caption>{{ $t('worldModel.selectExistingImageDir') }}</q-item-label>
                                     </q-item-section>
                                 </q-item>
                             </q-list>
@@ -105,7 +105,7 @@
                                 <q-file
                                     v-if="inputType === 'video'"
                                     v-model="videoFile"
-                                    label="选择视频文件"
+                                    :label="$t('worldModel.selectVideo')"
                                     accept=".mp4,.avi,.mov,.webm,.mkv"
                                     outlined
                                     dense
@@ -118,7 +118,7 @@
                                 <q-file
                                     v-if="inputType === 'rosbag'"
                                     v-model="rosbagFile"
-                                    label="选择 ROS Bag"
+                                    :label="$t('worldModel.selectRosbag')"
                                     accept=".bag,.mcap"
                                     outlined
                                     dense
@@ -131,8 +131,8 @@
                                 <q-input
                                     v-if="inputType === 'image_dir'"
                                     v-model="imageDirPath"
-                                    label="图像目录路径"
-                                    placeholder="如: /data/images"
+                                    :label="$t('worldModel.imageDirPath')"
+                                    :placeholder="$t('worldModel.imageDirPlaceholder')"
                                     outlined
                                     dense
                                     class="q-mb-md"
@@ -144,39 +144,39 @@
                     <!-- 参数配置 -->
                     <q-card class="col-12 col-md-5">
                         <q-card-section>
-                            <div class="text-h6 q-mb-md">参数配置</div>
+                            <div class="text-h6 q-mb-md">{{ $t('worldModel.params') }}</div>
                             <q-input
                                 v-model.number="extractFps"
-                                label="提取帧率 (fps)"
+                                :label="$t('worldModel.extractFps')"
                                 type="number"
                                 outlined
                                 dense
                                 class="q-mb-md"
-                                hint="目标帧率, 如 2.0"
+                                :hint="$t('worldModel.targetFpsHint')"
                             />
                             <q-input
                                 v-model.number="maxFrames"
-                                label="最大帧数"
+                                :label="$t('worldModel.maxFrames')"
                                 type="number"
                                 outlined
                                 dense
                                 class="q-mb-md"
-                                hint="最多提取帧数, 如 300"
+                                :hint="$t('worldModel.maxFramesHint')"
                             />
                             <q-input
                                 v-model="sceneName"
-                                label="场景名称"
+                                :label="$t('worldModel.sceneName')"
                                 outlined
                                 dense
                                 class="q-mb-md"
-                                placeholder="如: street_scene_01"
-                                hint="训练输出的场景标识"
+                                :placeholder="$t('worldModel.sceneNamePlaceholder')"
+                                :hint="$t('worldModel.sceneIdHint')"
                             />
-                            <q-checkbox v-model="runColmap" label="运行 COLMAP 稀疏重建（需安装）" />
+                            <q-checkbox v-model="runColmap" :label="$t('worldModel.runColmap')" />
                         </q-card-section>
                         <q-card-actions align="right">
                             <q-btn
-                                label="开始提取"
+                                :label="$t('worldModel.startExtract')"
                                 color="primary"
                                 icon="sym_o_play_arrow"
                                 :loading="isExtracting"
@@ -188,11 +188,11 @@
                     <!-- 提取日志 -->
                     <q-card class="col-12">
                         <q-card-section>
-                            <div class="text-h6">提取日志</div>
+                            <div class="text-h6">{{ $t('worldModel.extractLog') }}</div>
                         </q-card-section>
                         <q-card-section class="log-container">
                             <div v-if="extractLogs.length === 0" class="text-grey-5 text-center q-pa-lg">
-                                暂无日志，配置参数后点击「开始提取」
+                                {{ $t('worldModel.noLogsHint') }}
                             </div>
                             <div v-for="(log, i) in extractLogs" :key="i" class="log-line">
                                 {{ log }}
@@ -208,19 +208,19 @@
                     <!-- 训练配置 -->
                     <q-card class="col-12 col-md-5">
                         <q-card-section>
-                            <div class="text-h6 q-mb-md">训练配置</div>
+                            <div class="text-h6 q-mb-md">{{ $t('worldModel.trainingConfig') }}</div>
                             <q-select
                                 v-model="trainScene"
                                 :options="availableScenes"
-                                label="选择场景数据"
+                                :label="$t('worldModel.selectSceneData')"
                                 outlined
                                 dense
                                 class="q-mb-md"
-                                hint="已预处理完成的场景"
+                                :hint="$t('worldModel.preprocessedScenesHint')"
                             />
                             <q-input
                                 v-model.number="trainIterations"
-                                label="训练迭代次数"
+                                :label="$t('worldModel.trainingIterations')"
                                 type="number"
                                 outlined
                                 dense
@@ -230,16 +230,16 @@
                             />
                             <q-input
                                 v-model="trainName"
-                                label="模型名称"
+                                :label="$t('worldModel.modelName')"
                                 outlined
                                 dense
                                 class="q-mb-md"
-                                placeholder="如: my_street_model"
+                                :placeholder="$t('worldModel.modelNamePlaceholder')"
                             />
                             <q-select
                                 v-model="trainConfigFile"
                                 :options="['train_default.yaml', 'train_high_quality.yaml', 'train_fast.yaml']"
-                                label="配置文件"
+                                :label="$t('worldModel.configFile')"
                                 outlined
                                 dense
                                 class="q-mb-md"
@@ -247,7 +247,7 @@
                         </q-card-section>
                         <q-card-actions align="right">
                             <q-btn
-                                label="开始训练"
+                                :label="$t('worldModel.startTraining')"
                                 color="primary"
                                 icon="sym_o_model_training"
                                 :loading="isTraining"
@@ -260,13 +260,13 @@
                     <!-- 训练状态 -->
                     <q-card class="col-12 col-md-5">
                         <q-card-section>
-                            <div class="text-h6 q-mb-md">训练状态</div>
+                            <div class="text-h6 q-mb-md">{{ $t('worldModel.trainingStatus') }}</div>
                             <div v-if="!isTraining && !trainingDone" class="text-grey-5 text-center q-pa-lg">
-                                尚未开始训练
+                                {{ $t('worldModel.notStarted') }}
                             </div>
                             <div v-if="isTraining">
                                 <div class="q-mb-md">
-                                    当前迭代: <strong>{{ trainingProgress.currentStep }}</strong> / {{ trainingProgress.totalSteps }}
+                                    {{ $t('worldModel.currentIterationColon') }} <strong>{{ trainingProgress.currentStep }}</strong> / {{ trainingProgress.totalSteps }}
                                 </div>
                                 <q-linear-progress
                                     :value="trainingProgress.currentStep / trainingProgress.totalSteps"
@@ -284,19 +284,19 @@
                                         <q-item-section side>{{ trainingProgress.loss }}</q-item-section>
                                     </q-item>
                                     <q-item>
-                                        <q-item-section>高斯球数</q-item-section>
+                                        <q-item-section>{{ $t('worldModel.numGaussians') }}</q-item-section>
                                         <q-item-section side>{{ trainingProgress.numGaussians }}</q-item-section>
                                     </q-item>
                                     <q-item>
-                                        <q-item-section>已用时间</q-item-section>
+                                        <q-item-section>{{ $t('worldModel.elapsed') }}</q-item-section>
                                         <q-item-section side>{{ trainingProgress.elapsed }}</q-item-section>
                                     </q-item>
                                 </q-list>
                             </div>
                             <div v-if="trainingDone" class="text-center q-pa-lg">
                                 <q-icon name="sym_o_check_circle" size="48px" color="positive" />
-                                <div class="text-h6 q-mt-sm text-positive">训练完成!</div>
-                                <div class="text-grey-7 q-mt-xs">模型已保存至 outputs/models/</div>
+                                <div class="text-h6 q-mt-sm text-positive">{{ $t('worldModel.trainingDoneBang') }}</div>
+                                <div class="text-grey-7 q-mt-xs">{{ $t('worldModel.modelSavedTo') }}</div>
                             </div>
                         </q-card-section>
                     </q-card>
@@ -304,11 +304,11 @@
                     <!-- 训练日志 -->
                     <q-card class="col-12">
                         <q-card-section>
-                            <div class="text-h6">训练日志</div>
+                            <div class="text-h6">{{ $t('worldModel.trainingLog') }}</div>
                         </q-card-section>
                         <q-card-section class="log-container">
                             <div v-if="trainLogs.length === 0" class="text-grey-5 text-center q-pa-lg">
-                                暂无训练日志
+                                {{ $t('worldModel.noTrainingLogs') }}
                             </div>
                             <div v-for="(log, i) in trainLogs" :key="i" class="log-line">
                                 {{ log }}
@@ -324,7 +324,7 @@
                     <!-- 模型列表 -->
                     <q-card class="col-12 col-md-6">
                         <q-card-section>
-                            <div class="text-h6 q-mb-md">已训练的模型</div>
+                            <div class="text-h6 q-mb-md">{{ $t('worldModel.trainedModels') }}</div>
                             <q-list v-if="trainedModels.length > 0" separator>
                                 <q-item v-for="model in trainedModels" :key="model.name">
                                     <q-item-section avatar>
@@ -342,7 +342,7 @@
                                             icon="sym_o_visibility"
                                             @click="viewModel(model)"
                                         >
-                                            <q-tooltip>在 3D 查看器中打开</q-tooltip>
+                                            <q-tooltip>{{ $t('worldModel.openIn3dViewer') }}</q-tooltip>
                                         </q-btn>
                                         <q-btn
                                             flat
@@ -351,13 +351,13 @@
                                             icon="sym_o_download"
                                             @click="downloadModel(model)"
                                         >
-                                            <q-tooltip>下载模型</q-tooltip>
+                                            <q-tooltip>{{ $t('worldModel.downloadModel') }}</q-tooltip>
                                         </q-btn>
                                     </q-item-section>
                                 </q-item>
                             </q-list>
                             <div v-else class="text-grey-5 text-center q-pa-lg">
-                                暂无已训练的模型
+                                {{ $t('worldModel.noTrainedModels') }}
                             </div>
                         </q-card-section>
                     </q-card>
@@ -365,27 +365,27 @@
                     <!-- 模型信息 -->
                     <q-card class="col-12 col-md-4">
                         <q-card-section>
-                            <div class="text-h6 q-mb-md">模型信息</div>
+                            <div class="text-h6 q-mb-md">{{ $t('worldModel.modelInfo') }}</div>
                             <div v-if="selectedModel" class="text-left">
                                 <div class="q-mb-sm">
-                                    <span class="text-grey-7">名称:</span>
+                                    <span class="text-grey-7">{{ $t('worldModel.nameColon') }}</span>
                                     <strong class="q-ml-sm">{{ selectedModel.name }}</strong>
                                 </div>
                                 <div class="q-mb-sm">
-                                    <span class="text-grey-7">格式:</span>
-                                    <strong class="q-ml-sm">.ply（可转换为 .spz）</strong>
+                                    <span class="text-grey-7">{{ $t('worldModel.formatColon') }}</span>
+                                    <strong class="q-ml-sm">{{ $t('worldModel.plyFormat') }}</strong>
                                 </div>
                                 <div class="q-mb-sm">
-                                    <span class="text-grey-7">大小:</span>
+                                    <span class="text-grey-7">{{ $t('worldModel.sizeColon') }}</span>
                                     <strong class="q-ml-sm">{{ selectedModel.size }}</strong>
                                 </div>
                                 <q-separator class="q-my-md" />
-                                <div class="text-grey-7 q-mb-sm">操作:</div>
+                                <div class="text-grey-7 q-mb-sm">{{ $t('worldModel.actionsColon') }}</div>
                                 <q-btn
                                     flat
                                     color="primary"
                                     icon="sym_o_visibility"
-                                    label="在 3D 查看器中打开"
+                                    :label="$t('worldModel.openIn3dViewer')"
                                     class="full-width q-mb-sm"
                                     @click="viewModel(selectedModel)"
                                 />
@@ -393,7 +393,7 @@
                                     flat
                                     color="secondary"
                                     icon="sym_o_convert"
-                                    label="转换为 .spz 格式"
+                                    :label="$t('worldModel.convertToSpz')"
                                     class="full-width q-mb-sm"
                                     :disable="true"
                                 />
@@ -401,12 +401,12 @@
                                     flat
                                     color="negative"
                                     icon="sym_o_delete"
-                                    label="删除模型"
+                                    :label="$t('worldModel.deleteModel')"
                                     class="full-width"
                                 />
                             </div>
                             <div v-else class="text-grey-5 text-center q-pa-lg">
-                                选择一个模型查看详情
+                                {{ $t('worldModel.selectModelHint') }}
                             </div>
                         </q-card-section>
                     </q-card>
@@ -417,8 +417,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { computed, ref, reactive, onMounted } from 'vue';
 import environment from 'src/environment';
+
+const { t } = useI18n();
 
 // ─── 状态 ─────────────────────────────────────────────
 
@@ -439,7 +442,12 @@ const extractLogs = ref<string[]>([]);
 
 // 训练
 const trainScene = ref('');
-const availableScenes = ref<string[]>(['暂无数据 - 请先在数据提取中准备']);
+const extractedScenes = ref<string[]>([]);
+const availableScenes = computed(() =>
+    extractedScenes.value.length > 0
+        ? extractedScenes.value
+        : [t('worldModel.noScenesHint')],
+);
 const trainIterations = ref(30000);
 const trainName = ref('my_model');
 const trainConfigFile = ref('train_default.yaml');
@@ -473,22 +481,22 @@ async function checkGpu(): Promise<void> {
 async function startExtract(): Promise<void> {
     isExtracting.value = true;
     extractLogs.value = [];
-    extractLogs.value.push(`[INFO] 开始数据提取...`);
-    extractLogs.value.push(`[INFO] 场景名称: ${sceneName.value}`);
-    extractLogs.value.push(`[INFO] 提取帧率: ${extractFps.value} fps`);
-    extractLogs.value.push(`[INFO] 最大帧数: ${maxFrames.value}`);
+    extractLogs.value.push(t('worldModel.log.extractStart'));
+    extractLogs.value.push(t('worldModel.log.sceneName', { value: sceneName.value }));
+    extractLogs.value.push(t('worldModel.log.extractFps', { value: extractFps.value }));
+    extractLogs.value.push(t('worldModel.log.maxFrames', { value: maxFrames.value }));
 
     if (inputType.value === 'video' || inputType.value === 'rosbag') {
         const file = inputType.value === 'video' ? videoFile.value : rosbagFile.value;
         if (!file) {
-            extractLogs.value.push('[ERROR] 请选择文件');
+            extractLogs.value.push(t('worldModel.selectFileError'));
             isExtracting.value = false;
             return;
         }
-        extractLogs.value.push(`[INFO] 文件名: ${file.name}`);
-        extractLogs.value.push(`[INFO] 文件大小: ${(file.size / 1024 / 1024).toFixed(1)} MB`);
+        extractLogs.value.push(t('worldModel.log.fileName', { value: file.name }));
+        extractLogs.value.push(t('worldModel.log.fileSize', { value: (file.size / 1024 / 1024).toFixed(1) }));
     } else if (inputType.value === 'image_dir') {
-        extractLogs.value.push(`[INFO] 图像目录: ${imageDirPath.value}`);
+        extractLogs.value.push(t('worldModel.log.imageDir', { value: imageDirPath.value }));
     }
 
     // 模拟提取过程
@@ -496,16 +504,16 @@ async function startExtract(): Promise<void> {
     for (let i = 0; i < totalFrames; i++) {
         // 模拟进度
         if (i % 20 === 0) {
-            extractLogs.value.push(`  [PROGRESS] 已提取 ${i}/${totalFrames} 帧...`);
+            extractLogs.value.push(t('worldModel.log.progress', { i, total: totalFrames }));
         }
         await new Promise((r) => setTimeout(r, 5));
     }
 
-    extractLogs.value.push(`[INFO] 数据提取完成! 共 ${totalFrames} 帧`);
-    extractLogs.value.push(`[INFO] 输出目录: data/${sceneName.value}/train_data/images/`);
+    extractLogs.value.push(t('worldModel.log.extractDone', { n: totalFrames }));
+    extractLogs.value.push(t('worldModel.log.outputDir', { value: sceneName.value }));
 
     // 更新可用场景列表
-    availableScenes.value = [sceneName.value];
+    extractedScenes.value = [sceneName.value];
     trainScene.value = sceneName.value;
 
     isExtracting.value = false;
@@ -517,10 +525,10 @@ async function startTraining(): Promise<void> {
     trainLogs.value = [];
     trainingProgress.currentStep = 0;
     trainingProgress.totalSteps = trainIterations.value;
-    trainLogs.value.push('[INFO] 开始 3DGS 训练...');
-    trainLogs.value.push(`[INFO] 场景: ${trainScene.value}`);
-    trainLogs.value.push(`[INFO] 迭代次数: ${trainIterations.value}`);
-    trainLogs.value.push(`[INFO] 配置文件: ${trainConfigFile.value}`);
+    trainLogs.value.push(t('worldModel.trainingStartLog'));
+    trainLogs.value.push(t('worldModel.log.trainScene', { value: trainScene.value }));
+    trainLogs.value.push(t('worldModel.log.trainIterations', { value: trainIterations.value }));
+    trainLogs.value.push(t('worldModel.log.trainConfig', { value: trainConfigFile.value }));
 
     await new Promise((r) => setTimeout(r, 2000));
 
@@ -539,8 +547,8 @@ async function startTraining(): Promise<void> {
     }
 
     trainingProgress.currentStep = trainIterations.value;
-    trainLogs.value.push('[INFO] ✅ 训练完成！');
-    trainLogs.value.push(`[INFO] 模型已保存: outputs/models/${trainName.value}.ply`);
+    trainLogs.value.push(t('worldModel.trainingDoneToast'));
+    trainLogs.value.push(t('worldModel.log.modelSaved', { value: trainName.value }));
 
     // 添加到已训练模型列表
     const modelFile: ModelInfo = {
