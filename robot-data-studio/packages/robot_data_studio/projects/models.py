@@ -27,3 +27,16 @@ class ExportRequest(BaseModel):
 
 class CleaningRunRequest(CleaningConfig):
     episode_indexes: list[int] | None = None
+
+
+class ArchiveRequest(BaseModel):
+    """归档请求。project_uuid 由前端带过来 —— RDS 的项目注册表是内存态, 重启后自己不知道。"""
+
+    episode_indexes: list[int]
+    mission_uuid: str
+    project_uuid: str | None = None
+    force: bool = False
+
+
+class ArchiveMissionRequest(BaseModel):
+    mission_uuid: str

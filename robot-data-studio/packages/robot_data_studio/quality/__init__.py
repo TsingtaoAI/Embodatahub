@@ -1,10 +1,18 @@
+from .benefit import (
+    BenefitReport,
+    BenefitRow,
+    build_benefit_report,
+)
 from .models import (
     CleaningConfig,
     CleaningRun,
     CleaningSummary,
     EpisodeDecisionRequest,
     EpisodeQualityResult,
+    EpisodeReview,
     QualityFinding,
+    ReviewTransitionError,
+    StageDecision,
     VlmEvaluation,
     VlmSettings,
 )
@@ -33,6 +41,8 @@ from .cross_modal_alignment import (
 )
 
 __all__ = [
+    "BenefitReport",
+    "BenefitRow",
     "CleaningConfig",
     "CleaningRun",
     "CleaningSummary",
@@ -42,6 +52,7 @@ __all__ = [
     "EpisodeDecisionRequest",
     "EpisodeQualityResult",
     "EpisodeQualityScorer",
+    "EpisodeReview",
     "FilterConfig",
     "FilterConfigPatch",
     "FilterDetail",
@@ -52,11 +63,14 @@ __all__ = [
     "MultiModalAlignmentConfig",
     "MultiModalAlignmentReport",
     "QualityFinding",
+    "ReviewTransitionError",
     "SensorStream",
+    "StageDecision",
     "TemporalAlignmentConfig",
     "TemporalAlignmentResult",
     "VlmEvaluation",
     "VlmSettings",
     "align_timeline",
+    "build_benefit_report",
 ]
 

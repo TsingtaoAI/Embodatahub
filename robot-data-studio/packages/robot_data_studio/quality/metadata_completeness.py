@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from robot_data_studio.formats.models import DatasetAdapter
+from robot_data_studio.lerobot.features import feature_dim_names
 from robot_data_studio.lerobot.models import EpisodeSummary
 
 from .filter_models import FilterFinding, MetadataCompletenessConfig
@@ -49,16 +50,9 @@ def _feature_shape(features: dict, key: str) -> tuple[int, ...] | None:
 
 
 def _feature_names(features: dict, key: str) -> list[str] | None:
-    feature = features.get(key, {})
-    names = feature.get("names")
-    if isinstance(names, dict):
-        motors = names.get("motors")
-        if isinstance(motors, list):
-            return [str(item) for item in motors]
-        return [str(item) for item in names.values()]
-    if isinstance(names, list):
-        return [str(item) for item in names]
-    return None
+    """取不到名字才返回 None(调用方据此报 action_names_missing)。"""
+    names = feature_dim_names(features, key)
+    return names or None
 
 
 def _state_action_dims(features: dict) -> tuple[int | None, int | None]:

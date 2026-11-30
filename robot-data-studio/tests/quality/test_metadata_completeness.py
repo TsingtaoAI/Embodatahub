@@ -237,6 +237,26 @@ def test_metadata_completeness_is_enabled_by_default() -> None:
     assert "metadata_completeness" in CleaningConfig().enabled_filter_stages
 
 
+def test_action_field_counts_wrapped_names_as_every_dimension() -> None:
+    """`[[16 个名字]]` 以前被当成"一个名字", 质检面板因此显示 names=1。"""
+    names = [f"j{index}" for index in range(16)]
+    reader = MetadataReader(
+        features={
+            "observation.state": {"shape": [16], "names": [names]},
+            "action": {"shape": [16], "names": [names]},
+            "observation.images.top": {"dtype": "video", "shape": [480, 640, 3]},
+            "observation.images.wrist": {"dtype": "video", "shape": [480, 640, 3]},
+        }
+    )
+
+    rows = build_metadata_inspection(reader, 0)
+    action_row = next(row for row in rows if row["check"] == "action_field")
+
+    assert action_row["status"] == "passed"
+    assert "names=16" in str(action_row["value"])
+    assert "action dim=16" in str(action_row["value"])
+
+
 def test_metadata_completeness_detail_lists_findings() -> None:
     reader = MetadataReader(
         video_keys=["top"],

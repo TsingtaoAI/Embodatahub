@@ -1,10 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import AlignmentPage from "./AlignmentPage";
+import FieldMapPage from "./FieldMapPage";
+import PathPicker from "./PathPicker";
+import BenefitPage from "./BenefitPage";
+import TrainingPage from "./TrainingPage";
+import ScanPage from "./ScanPage";
 
 import {
+  archiveEpisodes,
+  createMontage,
   createRecording,
   exportDataset,
+  getArchiveState,
   getFilterDetail,
   getReportSignals,
   getVlmSettings,
@@ -12,28 +20,37 @@ import {
   listDatasetPaths,
   listFormats,
   listEpisodes,
+  listProjectMissions,
   runPipelineStream,
   saveFilterConfig,
   saveVlmSettings,
+  setArchiveMission as putArchiveMission,
   updateEpisodeDecision,
   uploadDataset,
   uploadFolder,
   uploadKinematicsUrdf,
   warmRecording,
+  type ArchiveItem,
+  type ArchiveState,
   type CleaningRuleConfig,
   type CleaningStatus,
   type CleaningSummary,
   type Episode,
   type EpisodeQualityResult,
+  type EpisodeReview,
   type ExportResult,
   type FilterConfig,
   type FilterDetail,
   type FilterStageId,
   type FilterSummary,
   type FormatInfo,
+  type MissionOption,
   type Project,
   type ReportGripperSeries,
   type ReportSignals,
+  type ReviewAction,
+  type ReviewStage,
+  type StageDecision,
   type VisualQualityIncident,
   type VisualQualityMetricSample,
   type VlmSettings,
@@ -266,7 +283,26 @@ function resolveExportEpisodeIndexes(
     .sort((left, right) => left - right);
 }
 
-type RdsPage = "quality" | "vlm" | "alignment" | "import";
+type RdsPage =
+  | "quality"
+  | "vlm"
+  | "alignment"
+  | "import"
+  | "scan"
+  | "fieldmap"
+  | "benefit"
+  | "training";
+
+const RDS_PAGES: RdsPage[] = [
+  "quality",
+  "vlm",
+  "alignment",
+  "import",
+  "scan",
+  "fieldmap",
+  "benefit",
+  "training",
+];
 
 export default function App() {
   const queryClient = useQueryClient();
@@ -280,7 +316,7 @@ export default function App() {
   const [rdsPage, setRdsPage] = useState<RdsPage>(() => {
     const params = new URLSearchParams(window.location.search);
     const pageParam = params.get("page");
-    if (pageParam === "vlm" || pageParam === "import" || pageParam === "alignment") return pageParam;
+    if (pageParam && (RDS_PAGES as string[]).includes(pageParam)) return pageParam as RdsPage;
     return "quality";
   });
 
@@ -398,6 +434,7 @@ export default function App() {
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
   const [replayReady, setReplayReady] = useState(false);
   const [exportedResult, setExportedResult] = useState<ExportResult | null>(null);
+  const [montageUrl, setMontageUrl] = useState<string | null>(null);
   const [cleaningSummary, setCleaningSummary] = useState<CleaningSummary | null>(null);
   const [showCleaningReport, setShowCleaningReport] = useState(false);
   const [reportEpisodeIndex, setReportEpisodeIndex] = useState<number | null>(null);
@@ -410,7 +447,6 @@ export default function App() {
   const [enabledFilterStages, setEnabledFilterStages] = useState<FilterStageId[]>(() => [...defaultEnabledFilterStages]);
   const [qualityWeights, setQualityWeights] = useState<Record<string, number>>(() => ({ ...defaultQualityWeights }));
   const [kinematicsConfigured, setKinematicsConfigured] = useState(false);
-  const [showVlmSettings, setShowVlmSettings] = useState(false);
   const [vlmSettingsDirty, setVlmSettingsDirty] = useState(false);
   const [vlmSettings, setVlmSettings] = useState<VlmSettings>({
     enabled: false,
@@ -420,6 +456,10 @@ export default function App() {
     prompt: defaultVlmPrompt,
     sample_frames: 4,
   });
+  // 归档面板选的 mission 与上一次归档的结果。mission 同时会 PUT 到后端的 archive_state.json,
+  // 「通过即传」的 sweep 认的就是那一份 —— 这里只是把界面同步过去。
+  const [archiveMission, setArchiveMission] = useState<string | null>(null);
+  const [archiveRun, setArchiveRun] = useState<ArchiveItem[] | null>(null);
   const copy = translations[language];
 
   // Listen for dataset path from parent (via URL query param or postMessage)
@@ -493,6 +533,8 @@ export default function App() {
       setFilterSummary(null);
       setActiveFilterStage(null);
       setRdsPage("quality");
+      setArchiveMission(null);
+      setArchiveRun(null);
       const configuredKinematics = isKinematicsConfigured(value.filter_config?.kinematics);
       setActiveFindingFilters([
         ...defaultSidebarFilterCodes,
@@ -566,7 +608,10 @@ export default function App() {
   const vlmSettingsQuery = useQuery({
     queryKey: ["vlm-settings", project?.id],
     queryFn: () => getVlmSettings(project!.id),
-    enabled: Boolean(project && showVlmSettings && !vlmSettingsDirty),
+    // 只在这一页才拉：进页面时取一次服务端已存的配置，离开后重进会再取（staleTime 为 0）。
+    // 本地改过（dirty）时不覆盖面板 —— 这个判断放在下面的 effect 里，
+    // 否则每次改完 dirty 回落都会让查询重新启用并多打一次无谓的请求。
+    enabled: Boolean(project && rdsPage === "vlm"),
   });
   const recordingMutation = useMutation({
     mutationFn: (episodeIndex: number) => createRecording(project!.id, episodeIndex),
@@ -607,6 +652,56 @@ export default function App() {
     },
     onMutate: () => setExportedResult(null),
     onSuccess: (result) => setExportedResult(result),
+  });
+  const montageMutation = useMutation({
+    mutationFn: () => {
+      if (selected === null) throw new Error("Select an episode first");
+      return createMontage(project!.id, selected);
+    },
+    onMutate: () => setMontageUrl(null),
+    // 后端返回根绝对 /api/artifacts/...，必须补子应用挂载前缀；直接请求根路径会命中 NestJS 返 426。
+    onSuccess: ({ montage_url }) => setMontageUrl(apiUrl(montage_url)),
+  });
+  const archiveQuery = useQuery({
+    queryKey: ["archive", project?.id],
+    queryFn: () => getArchiveState(project!.id),
+    enabled: Boolean(project),
+    // 后台 sweep(approve / 自动评分之后)是异步跑的, 界面得自己回来问 —— 否则徽标一直
+    // 停在「未归档」, 只有手动刷新才动。判据是「本地有通过的集数尚未出现在归档状态里」,
+    // 归档追平后自动停轮询; 也不需要任何 mutation 回调去手动触发重取。
+    refetchInterval: (query) => {
+      const accounted = new Set(
+        ((query.state.data as ArchiveState | undefined)?.items ?? []).map((item) => item.episode_index),
+      );
+      const pending = (cleaningSummary?.results ?? []).filter(
+        (result) => result.status === "passed" && !accounted.has(result.episode_index),
+      ).length;
+      return pending > 0 ? 4000 : false;
+    },
+  });
+  const missionsQuery = useQuery({
+    queryKey: ["missions", project?.id, projectUuid],
+    queryFn: () => listProjectMissions(project!.id, projectUuid),
+    enabled: Boolean(project),
+    staleTime: 5 * 60_000,
+  });
+  const archiveMissionMutation = useMutation({
+    mutationFn: (missionUuid: string) => putArchiveMission(project!.id, missionUuid),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["archive", project?.id] }),
+  });
+  const archiveMutation = useMutation({
+    mutationFn: ({ episodeIndexes, force }: { episodeIndexes: number[]; force?: boolean }) => {
+      if (!archiveMission) throw new Error(copy.archive.chooseMission);
+      return archiveEpisodes(project!.id, episodeIndexes, archiveMission, {
+        projectUuid,
+        force,
+      });
+    },
+    onMutate: () => setArchiveRun(null),
+    onSuccess: ({ results }) => {
+      setArchiveRun(results);
+      queryClient.invalidateQueries({ queryKey: ["archive", project?.id] });
+    },
   });
   const workspaceStyle = {
     "--quality-panel-width": `${qualityPanelWidth}px`,
@@ -682,6 +777,17 @@ export default function App() {
       ),
     [checkedEpisodeIndexes, cleaningSummary, episodes, exportScope, selected, visibleEpisodes],
   );
+  const archiveByEpisode = useMemo(() => {
+    const map = new Map<number, "archived" | "failed">();
+    for (const item of archiveQuery.data?.items ?? []) {
+      map.set(item.episode_index, item.status);
+    }
+    return map;
+  }, [archiveQuery.data]);
+  useEffect(() => {
+    // 服务端那份是唯一真相(后台 sweep 也写它) ⇒ 每次拉回来都让界面跟过去。
+    if (archiveQuery.data) setArchiveMission(archiveQuery.data.mission_uuid);
+  }, [archiveQuery.data]);
   useEffect(() => {
     if (vlmSettingsQuery.data && !vlmSettingsDirty) {
       setVlmSettings(vlmSettingsQuery.data);
@@ -755,6 +861,9 @@ export default function App() {
   const buildReplay = (episodeIndex: number) => {
     setRecordingUrl(null);
     setReplayReady(true);
+    // 清洗报告页与筛选详情页都盖在 viewer-stage 之上,不关掉就永远看不到 replay
+    setShowCleaningReport(false);
+    setActiveFilterStage(null);
     recordingMutation.mutate(episodeIndex);
   };
   const replayEpisode = (episodeIndex: number) => {
@@ -771,9 +880,11 @@ export default function App() {
     setShowCleaningReport(true);
   };
   const decisionMutation = useMutation({
-    mutationFn: ({ episodeIndex, status }: { episodeIndex: number; status: "passed" | "review" | "excluded" }) =>
-      updateEpisodeDecision(project!.id, episodeIndex, status),
-    onSuccess: (updated) => {
+    mutationFn: ({ episodeIndex, action }: { episodeIndex: number; action: ReviewAction }) =>
+      updateEpisodeDecision(project!.id, episodeIndex, { action }),
+    onSuccess: (updated, variables) => {
+      // 批准会在后台触发一次归档 sweep。这里不立刻追加重取 —— 刷新后的状态由
+      // archiveQuery 的 refetchInterval 轮询兜住(它按本地的 passed 集数判断是否有活要干)。
       const originalStatus =
         cleaningSummary?.results.find((result) => result.episode_index === updated.episode_index)?.status ?? null;
       const updatedSummary = cleaningSummary
@@ -785,6 +896,8 @@ export default function App() {
           })
         : null;
       setCleaningSummary(updatedSummary);
+      // 核验不改 status, 所以不跳走 —— 用户下一步必然是「批准 / 驳回」, 跳走反而要再找回来。
+      if (variables.action === "verify") return;
       if (!updatedSummary || !originalStatus) return;
       const nextEpisode = pickNextEpisodeInStatus(updatedSummary, updated.episode_index, originalStatus);
       if (nextEpisode === null) return;
@@ -793,6 +906,7 @@ export default function App() {
   });
   const operationError =
     exportMutation.error ??
+    montageMutation.error ??
     recordingMutation.error ??
     decisionMutation.error ??
     vlmSettingsMutation.error ??
@@ -844,6 +958,42 @@ export default function App() {
           >
             {copy.topbar.importDataset}
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rdsPage === "scan"}
+            className={rdsPage === "scan" ? "active" : ""}
+            onClick={() => setRdsPage("scan")}
+          >
+            {copy.topbar.scan}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rdsPage === "fieldmap"}
+            className={rdsPage === "fieldmap" ? "active" : ""}
+            onClick={() => setRdsPage("fieldmap")}
+          >
+            {copy.topbar.fieldMap}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rdsPage === "benefit"}
+            className={rdsPage === "benefit" ? "active" : ""}
+            onClick={() => setRdsPage("benefit")}
+          >
+            {copy.topbar.benefit}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={rdsPage === "training"}
+            className={rdsPage === "training" ? "active" : ""}
+            onClick={() => setRdsPage("training")}
+          >
+            {copy.topbar.training}
+          </button>
         </nav>
         <div className="topbar-actions">
           <div className="language-toggle" aria-label="Language">
@@ -870,6 +1020,31 @@ export default function App() {
         <AlignmentPage
           copy={copy}
           projectId={project?.id ?? null}
+        />
+      ) : rdsPage === "benefit" ? (
+        <BenefitPage copy={copy} projectId={project?.id ?? null} />
+      ) : rdsPage === "training" ? (
+        <TrainingPage copy={copy} projectId={project?.id ?? null} />
+      ) : rdsPage === "scan" ? (
+        <ScanPage
+          copy={copy}
+          onOpenFieldMap={(target) => {
+            setPath(target);
+            setRdsPage("fieldmap");
+          }}
+          onImportDataset={(target) => {
+            setPath(target);
+            setRdsPage("import");
+          }}
+        />
+      ) : rdsPage === "fieldmap" ? (
+        <FieldMapPage
+          copy={copy}
+          initialPath={path}
+          onImportDataset={(target) => {
+            setPath(target);
+            setRdsPage("import");
+          }}
         />
       ) : rdsPage === "vlm" ? (
         <section className="vlm-settings-page">
@@ -974,21 +1149,14 @@ export default function App() {
                 ))}
               </select>
             </label>
-            <label>
-              <span>{copy.import.datasetPath}</span>
-              <input
-                aria-label={copy.import.datasetPath}
-                placeholder={datasetPathPlaceholder}
-                list="dataset-path-list"
-                value={path}
-                onChange={(event) => setPath(event.target.value)}
-              />
-              <datalist id="dataset-path-list">
-                {datasetPaths.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
-            </label>
+            <PathPicker
+              copy={copy}
+              label={copy.import.datasetPath}
+              value={path}
+              placeholder={datasetPathPlaceholder}
+              variant="host"
+              onChange={setPath}
+            />
             <label>
               <span>{copy.import.importFormat}</span>
               <select
@@ -1047,6 +1215,7 @@ export default function App() {
                   episodes={episodes}
                   visibleEpisodes={visibleEpisodes}
                   qualityByEpisode={qualityByEpisode}
+                  archiveByEpisode={archiveByEpisode}
                   selected={selected}
                   checkedEpisodeIndexes={checkedEpisodeIndexes}
                   searchQuery={searchQuery}
@@ -1061,6 +1230,7 @@ export default function App() {
                   onToggleFindingFilter={toggleFindingFilter}
                   onOpenFilter={(stageId) => {
                     setActiveFilterStage(stageId);
+                    setShowCleaningReport(false);
                     setRecordingUrl(null);
                     setExportedResult(null);
                   }}
@@ -1098,26 +1268,14 @@ export default function App() {
                   >
                     {recordingMutation.isPending ? copy.viewer.buildingReplay : copy.viewer.replay}
                   </button>
-                  {cleaningSummary && (
+                  {/* 报告已经打开时这个按钮就是个死点（点了只重渲染同一页），所以只在报告关着时露出 */}
+                  {cleaningSummary && !showCleaningReport && (
                     <button
                       className="secondary"
                       type="button"
                       onClick={openReportMode}
                     >
                       {copy.report.viewReport}
-                    </button>
-                  )}
-                  {recordingUrl && (
-                    <button
-                      className="secondary"
-                      disabled={recordingMutation.isPending}
-                      onClick={() => {
-                        setRecordingUrl(null);
-                        setExportedResult(null);
-                        setReplayReady(false);
-                      }}
-                    >
-                      {copy.viewer.report}
                     </button>
                   )}
                 </div>
@@ -1138,6 +1296,29 @@ export default function App() {
                 onOutputDirChange={setExportOutputDir}
                 onScopeChange={setExportScope}
                 onExport={() => exportMutation.mutate(undefined)}
+                montagePending={montageMutation.isPending}
+                montageDisabled={montageMutation.isPending || selected === null}
+                montageUrl={montageUrl}
+                onMontage={() => montageMutation.mutate()}
+              />
+              <ArchivePanel
+                copy={copy}
+                missions={missionsQuery.data?.missions ?? []}
+                missionsPending={missionsQuery.isLoading}
+                missionsError={missionsQuery.error}
+                missionUuid={archiveMission}
+                pending={archiveMutation.isPending}
+                state={archiveQuery.data ?? null}
+                run={archiveRun}
+                error={archiveMutation.error}
+                checkedCount={checkedEpisodeIndexes.size}
+                onMissionChange={(missionUuid) => {
+                  setArchiveMission(missionUuid);
+                  archiveMissionMutation.mutate(missionUuid);
+                }}
+                onArchive={() =>
+                  archiveMutation.mutate({ episodeIndexes: [...checkedEpisodeIndexes] })
+                }
               />
               <OperationError error={operationError} />
 
@@ -1284,8 +1465,19 @@ export default function App() {
                   pending={decisionMutation.isPending || cleaningMutation.isPending}
                   rerunPending={cleaningMutation.isPending && cleaningRunScope === "selected"}
                   requiresRerun={Boolean(cleaningSummary?.requires_rerun)}
-                  onDecision={(status) => {
-                    if (selected !== null) decisionMutation.mutate({ episodeIndex: selected, status });
+                  archiveStatus={
+                    selected === null ? null : archiveByEpisode.get(selected) ?? null
+                  }
+                  archivePending={archiveMutation.isPending}
+                  archiveDisabled={!archiveMission}
+                  onArchiveEpisode={() => {
+                    // force: 手点就是要重传, 不跟幂等判据商量。
+                    if (selected !== null) {
+                      archiveMutation.mutate({ episodeIndexes: [selected], force: true });
+                    }
+                  }}
+                  onReview={(action) => {
+                    if (selected !== null) decisionMutation.mutate({ episodeIndex: selected, action });
                   }}
                   onAddToPipeline={() => {
                     if (selected !== null) cleaningMutation.mutate([selected]);
@@ -1326,6 +1518,10 @@ function ExportPanel({
   onOutputDirChange,
   onScopeChange,
   onExport,
+  montagePending,
+  montageDisabled,
+  montageUrl,
+  onMontage,
 }: {
   copy: Translation;
   formats: FormatInfo[];
@@ -1341,6 +1537,10 @@ function ExportPanel({
   onOutputDirChange: (value: string) => void;
   onScopeChange: (value: ExportScope) => void;
   onExport: () => void;
+  montagePending: boolean;
+  montageDisabled: boolean;
+  montageUrl: string | null;
+  onMontage: () => void;
 }) {
   return (
     <div className="export-panel">
@@ -1391,6 +1591,123 @@ function ExportPanel({
       <button type="button" disabled={disabled} onClick={onExport}>
         {pending ? copy.viewer.exporting : copy.exportPanel.exportCount(exportCount)}
       </button>
+      <div className="export-montage">
+        <button type="button" className="secondary" disabled={montageDisabled} onClick={onMontage}>
+          {montagePending ? copy.exportPanel.montagePending : copy.exportPanel.montage}
+        </button>
+        <small>{copy.exportPanel.montageHint}</small>
+      </div>
+      {/* 预览紧贴生成它的那个按钮, 不甩到面板外面去; 独占一行是因为要横跨整个面板才放得下。 */}
+      {montageUrl && (
+        <div className="montage-preview">
+          <span>{copy.exportPanel.montageReady}</span>
+          {/* 签名 URL 里已经带了 exp/sig，<video> 直接放得动；下载链接同理。 */}
+          <video
+            aria-label={copy.exportPanel.montageReady}
+            src={montageUrl}
+            controls
+            preload="metadata"
+          />
+          <a href={montageUrl} download>
+            {copy.exportPanel.montageDownload}
+          </a>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 归档面板: 选任务 + 把勾选的集送进主站数据表。
+ * 刻意复用 exportPanel 的勾选态 (checkedEpisodeIndexes) —— 再养一套「归档选择」只会让人
+ * 分不清自己到底选了哪些。
+ */
+function ArchivePanel({
+  copy,
+  missions,
+  missionsPending,
+  missionsError,
+  missionUuid,
+  pending,
+  state,
+  run,
+  error,
+  checkedCount,
+  onMissionChange,
+  onArchive,
+}: {
+  copy: Translation;
+  missions: MissionOption[];
+  missionsPending: boolean;
+  missionsError: unknown;
+  missionUuid: string | null;
+  pending: boolean;
+  state: ArchiveState | null;
+  run: ArchiveItem[] | null;
+  error: unknown;
+  checkedCount: number;
+  onMissionChange: (missionUuid: string) => void;
+  onArchive: () => void;
+}) {
+  const missionsMessage = errorMessage(missionsError);
+  const archiveMessage = errorMessage(error);
+  const failed = run?.filter((item) => item.status === "failed") ?? [];
+  return (
+    <div className="archive-panel">
+      <label>
+        <span>{copy.archive.mission}</span>
+        <select
+          aria-label={copy.archive.mission}
+          value={missionUuid ?? ""}
+          disabled={missionsPending || missions.length === 0}
+          onChange={(event) => onMissionChange(event.target.value)}
+        >
+          <option value="">
+            {missionsPending ? copy.archive.loadingMissions : copy.archive.chooseMission}
+          </option>
+          {missions.map((mission) => (
+            <option key={mission.uuid} value={mission.uuid}>
+              {mission.name || mission.uuid}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        disabled={pending || !missionUuid || checkedCount === 0}
+        onClick={onArchive}
+      >
+        {pending ? copy.archive.archiving : copy.archive.archiveChecked(checkedCount)}
+      </button>
+      <div className="archive-status" aria-live="polite">
+        <span>{copy.archive.hint}</span>
+        {state?.summary && (
+          <small>
+            {copy.archive.summary(state.summary.passed, state.summary.archived, state.summary.failed)}
+          </small>
+        )}
+        {run && (
+          <small>
+            {copy.archive.lastRun(
+              run.filter((item) => item.status === "archived").length,
+              failed.length,
+              run.filter((item) => item.status === "skipped").length,
+            )}
+          </small>
+        )}
+      </div>
+      {failed.length > 0 && (
+        // 逐项失败要让人看见原因, 否则「N 个失败」等于没说。
+        <ul className="archive-errors">
+          {failed.map((item) => (
+            <li key={item.episode_index}>
+              {episodeLabel(item.episode_index)}: {item.error}
+            </li>
+          ))}
+        </ul>
+      )}
+      {missionsMessage && <p className="error">{missionsMessage}</p>}
+      {archiveMessage && <p className="error">{archiveMessage}</p>}
     </div>
   );
 }
@@ -2165,6 +2482,7 @@ function EpisodeNavigation({
   episodes,
   visibleEpisodes,
   qualityByEpisode,
+  archiveByEpisode,
   selected,
   checkedEpisodeIndexes,
   searchQuery,
@@ -2187,6 +2505,7 @@ function EpisodeNavigation({
   episodes: Episode[];
   visibleEpisodes: Episode[];
   qualityByEpisode: Map<number, EpisodeQualityResult>;
+  archiveByEpisode: Map<number, "archived" | "failed">;
   selected: number | null;
   checkedEpisodeIndexes: Set<number>;
   searchQuery: string;
@@ -2230,6 +2549,7 @@ function EpisodeNavigation({
             episode={episode}
             copy={copy}
             quality={null}
+            archiveStatus={null}
             active={episode.episode_index === selected}
             checked={checkedEpisodeIndexes.has(episode.episode_index)}
             onToggleChecked={() => onToggleChecked(episode.episode_index)}
@@ -2275,6 +2595,7 @@ function EpisodeNavigation({
           group={group}
           copy={copy}
           qualityByEpisode={qualityByEpisode}
+          archiveByEpisode={archiveByEpisode}
           selected={selected}
           checkedEpisodeIndexes={checkedEpisodeIndexes}
           collapsed={collapsedStatusFolders.includes(group.status)}
@@ -2298,6 +2619,7 @@ function StatusEpisodeFolder({
   group,
   copy,
   qualityByEpisode,
+  archiveByEpisode,
   selected,
   checkedEpisodeIndexes,
   collapsed,
@@ -2309,6 +2631,7 @@ function StatusEpisodeFolder({
   group: { status: CleaningStatus; label: string; episodes: Episode[] };
   copy: Translation;
   qualityByEpisode: Map<number, EpisodeQualityResult>;
+  archiveByEpisode: Map<number, "archived" | "failed">;
   selected: number | null;
   checkedEpisodeIndexes: Set<number>;
   collapsed: boolean;
@@ -2353,6 +2676,7 @@ function StatusEpisodeFolder({
               episode={episode}
               copy={copy}
               quality={qualityByEpisode.get(episode.episode_index) ?? null}
+              archiveStatus={archiveByEpisode.get(episode.episode_index) ?? null}
               active={episode.episode_index === selected}
               checked={checkedEpisodeIndexes.has(episode.episode_index)}
               onToggleChecked={() => onToggleChecked(episode.episode_index)}
@@ -2569,6 +2893,7 @@ function EpisodeRow({
   copy,
   episode,
   quality,
+  archiveStatus,
   active,
   checked,
   onToggleChecked,
@@ -2577,6 +2902,7 @@ function EpisodeRow({
   copy: Translation;
   episode: Episode;
   quality: EpisodeQualityResult | null;
+  archiveStatus: "archived" | "failed" | null;
   active: boolean;
   checked: boolean;
   onToggleChecked: () => void;
@@ -2602,6 +2928,12 @@ function EpisodeRow({
               : `${episode.length} ${copy.viewer.frames} · ${episode.duration_seconds.toFixed(1)} s`}
           </small>
         </span>
+        {/* 只给通过了的集挂归档徽标 —— 没通过的本来就归不了档, 挂个「未归档」是噪音。 */}
+        {archiveStatus && (
+          <em className={`archive-badge ${archiveStatus}`}>
+            {archiveStatus === "archived" ? copy.archive.badgeArchived : copy.archive.badgeFailed}
+          </em>
+        )}
         <b>›</b>
       </button>
     </div>
@@ -3310,7 +3642,11 @@ function QualityReport({
   pending,
   rerunPending,
   requiresRerun,
-  onDecision,
+  archiveStatus,
+  archivePending,
+  archiveDisabled,
+  onArchiveEpisode,
+  onReview,
   onAddToPipeline,
   onOpenFilter,
 }: {
@@ -3321,7 +3657,11 @@ function QualityReport({
   pending: boolean;
   rerunPending: boolean;
   requiresRerun: boolean;
-  onDecision: (status: "passed" | "excluded") => void;
+  archiveStatus: "archived" | "failed" | null;
+  archivePending: boolean;
+  archiveDisabled: boolean;
+  onArchiveEpisode: () => void;
+  onReview: (action: ReviewAction) => void;
   onAddToPipeline: () => void;
   onOpenFilter: (stageId: FilterStageId) => void;
 }) {
@@ -3334,7 +3674,7 @@ function QualityReport({
         quality={quality}
         decisionPending={pending}
         rerunPending={rerunPending}
-        onDecision={onDecision}
+        onReview={onReview}
         onAddToPipeline={onAddToPipeline}
       />
     );
@@ -3409,15 +3749,28 @@ function QualityReport({
               })
             )}
           </div>
+          <ReviewTrail copy={copy} review={quality.review} />
+          <ReviewActions
+            copy={copy}
+            stage={quality.review?.stage ?? "pending"}
+            disabled={pending}
+            onReview={onReview}
+          />
           <div className="review-actions">
-            {quality.status !== "passed" && (
-              <button disabled={pending} onClick={() => onDecision("passed")}>{copy.status.passed}</button>
-            )}
-            {quality.status !== "excluded" && (
-              <button className="secondary danger" disabled={pending} onClick={() => onDecision("excluded")}>{copy.status.excluded}</button>
-            )}
-            <button className="secondary span-all" disabled={pending} onClick={onAddToPipeline}>
+            <button className="secondary" disabled={pending} onClick={onAddToPipeline}>
               {rerunPending ? copy.viewer.cleaningSelected : copy.quality.rerunEpisode}
+            </button>
+            {/* 手动补传的入口。自动 sweep 只认「结果有变化」, 想重传就得从这儿点。 */}
+            <button
+              className="secondary"
+              disabled={archivePending || archiveDisabled}
+              onClick={onArchiveEpisode}
+            >
+              {archivePending
+                ? copy.archive.archiving
+                : archiveStatus === "archived"
+                ? copy.archive.badgeArchived
+                : copy.archive.archiveEpisode}
             </button>
           </div>
         </div>
@@ -3433,7 +3786,7 @@ function FilterReport({
   quality,
   decisionPending,
   rerunPending,
-  onDecision,
+  onReview,
   onAddToPipeline,
 }: {
   copy: Translation;
@@ -3442,7 +3795,7 @@ function FilterReport({
   quality: EpisodeQualityResult | null;
   decisionPending: boolean;
   rerunPending: boolean;
-  onDecision: (status: "passed" | "excluded") => void;
+  onReview: (action: ReviewAction) => void;
   onAddToPipeline: () => void;
 }) {
   return (
@@ -3510,13 +3863,16 @@ function FilterReport({
               </div>
             </>
           )}
+          {quality && <ReviewTrail copy={copy} review={quality.review} />}
+          {quality && (
+            <ReviewActions
+              copy={copy}
+              stage={quality.review?.stage ?? "pending"}
+              disabled={decisionPending}
+              onReview={onReview}
+            />
+          )}
           <div className="review-actions">
-            {quality && quality.status !== "passed" && (
-              <button disabled={decisionPending} onClick={() => onDecision("passed")}>{copy.status.passed}</button>
-            )}
-            {quality && quality.status !== "excluded" && (
-              <button className="secondary danger" disabled={decisionPending} onClick={() => onDecision("excluded")}>{copy.status.excluded}</button>
-            )}
             <button className="secondary span-all" disabled={decisionPending} onClick={onAddToPipeline}>
               {rerunPending ? copy.viewer.cleaningSelected : copy.quality.rerunEpisode}
             </button>
@@ -3524,6 +3880,100 @@ function FilterReport({
         </div>
       )}
     </aside>
+  );
+}
+
+/** 两段式审核的按钮组: 核验 → 批准, 两段都可驳回。终态不再给按钮。 */
+function ReviewActions({
+  copy,
+  stage,
+  disabled,
+  onReview,
+}: {
+  copy: Translation;
+  stage: ReviewStage;
+  disabled: boolean;
+  onReview: (action: ReviewAction) => void;
+}) {
+  if (stage === "approved" || stage === "rejected") {
+    return (
+      <div className="review-actions">
+        <span className="review-stage span-all">
+          {stage === "approved" ? copy.review.stageApproved : copy.review.stageRejected}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div className="review-actions">
+      {stage === "pending" ? (
+        <button disabled={disabled} onClick={() => onReview("verify")}>
+          {copy.review.verify}
+        </button>
+      ) : (
+        <button disabled={disabled} onClick={() => onReview("approve")}>
+          {copy.review.approve}
+        </button>
+      )}
+      <button className="secondary danger" disabled={disabled} onClick={() => onReview("reject")}>
+        {copy.review.reject}
+      </button>
+    </div>
+  );
+}
+
+/** 谁在什么时候核验/批准/驳回了这一集。留痕的全部意义就在这儿。 */
+function ReviewTrail({ copy, review }: { copy: Translation; review: EpisodeReview | null }) {
+  // 驳回也占一个槽位, 所以标签要按 action 判 —— 否则「核验栏里写着已核验」会骗人。
+  const entries: Array<{ label: string; decision: StageDecision }> = [];
+  if (review?.verification) {
+    entries.push({
+      label:
+        review.verification.action === "reject"
+          ? copy.review.rejectedAtVerification
+          : copy.review.verifiedBy,
+      decision: review.verification,
+    });
+  }
+  if (review?.approval) {
+    entries.push({
+      label:
+        review.approval.action === "reject"
+          ? copy.review.rejectedAtApproval
+          : copy.review.approvedBy,
+      decision: review.approval,
+    });
+  }
+  if (review?.manual) {
+    entries.push({
+      label: review.manual.action === "reject" ? copy.review.stageRejected : copy.review.decidedDirectly,
+      decision: review.manual,
+    });
+  }
+  if (entries.length === 0) {
+    return (
+      <div className="review-trail">
+        <span className="review-stage">{copy.review.neverReviewed}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="review-trail">
+      <h3>{copy.review.trail}</h3>
+      {entries.map(({ label, decision }) => (
+        <p key={`${label}-${decision.at}`}>
+          <strong>{label}</strong>{" "}
+          <span>
+            {decision.actor.anonymous
+              ? copy.review.anonymous
+              : decision.actor.name || decision.actor.email || decision.actor.uuid}
+          </span>{" "}
+          <small>{new Date(decision.at).toLocaleString()}</small>
+          {decision.note && <em>{decision.note}</em>}
+        </p>
+      ))}
+      {review?.manual && <small className="review-hint">{copy.review.directHint}</small>}
+    </div>
   );
 }
 

@@ -5,6 +5,7 @@ import math
 from pydantic import BaseModel, Field
 
 from robot_data_studio.formats.models import DatasetAdapter
+from robot_data_studio.lerobot.features import feature_dim_names
 
 
 class SignalPoint(BaseModel):
@@ -100,18 +101,15 @@ def _find_named_dimensions(
     feature_key: str,
     token: str,
 ) -> list[tuple[int, str]]:
-    feature = features.get(feature_key)
-    if not isinstance(feature, dict):
-        return []
-    names = feature.get("names")
-    if not isinstance(names, dict):
-        return []
+    """(向量下标, 名字)。下标必须是**全量维度位置**, 调用方拿它去索引 action。
+
+    按分组分别 enumerate 会把每组的下标都从 0 数起(右臂串到左臂上),
+    所以这里统一走 feature_dim_names 的全量顺序。名字取不到就返回空,
+    调用方据此给 gripper_unavailable_reason。
+    """
     normalized_token = token.lower()
-    dimensions: list[tuple[int, str]] = []
-    for values in names.values():
-        if not isinstance(values, list):
-            continue
-        for index, name in enumerate(values):
-            if isinstance(name, str) and normalized_token in name.lower():
-                dimensions.append((index, name))
-    return dimensions
+    return [
+        (index, name)
+        for index, name in enumerate(feature_dim_names(features, feature_key))
+        if normalized_token in name.lower()
+    ]

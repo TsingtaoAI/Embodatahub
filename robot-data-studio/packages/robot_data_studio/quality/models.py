@@ -5,9 +5,17 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
+from robot_data_studio.identity import Actor
+
 
 CleaningStatus = Literal["passed", "review", "excluded", "unscored"]
 DecisionSource = Literal["auto", "manual"]
+
+# 审核阶段。pending → verified → approved 是正常路径, 任一段都可以转到 rejected。
+ReviewStage = Literal["pending", "verified", "approved", "rejected"]
+ReviewAction = Literal["verify", "approve", "reject"]
+# 驳回发生在哪一段 —— 「核验时就被否」和「核验过了、批准时被否」是两回事。
+RejectedAt = Literal["verification", "approval", "manual"]
 FindingSeverity = Literal["info", "warn", "error", "critical"]
 VlmProvider = Literal["OpenAI", "Gemini", "Local"]
 FilterStageId = Literal[
@@ -106,6 +114,55 @@ class QualityFinding(BaseModel):
     message: str
 
 
+class StageDecision(BaseModel):
+    """一次留痕: 谁、什么时候、按了哪个键、说了什么。"""
+
+    action: ReviewAction
+    actor: Actor
+    at: datetime
+    note: str | None = None
+
+
+class EpisodeReview(BaseModel):
+    """两段式审核留痕: 核验与批准分别落笔, 任一段都可以驳回。
+
+    单独存三个槽位而不是一个最终状态, 是为了让「谁批的」和「谁核验的」都留得住 ——
+    只记一个 approved 的话, 那段核验意见就永久消失了。
+    """
+
+    verification: StageDecision | None = None
+    approval: StageDecision | None = None
+    # 旧 {status} 接口的直接裁决。它是跳过流程的, 所以不写进上面两个槽位 ——
+    # 替用户伪造一次核验, 比没有核验更糟。
+    manual: StageDecision | None = None
+
+    @computed_field
+    @property
+    def stage(self) -> ReviewStage:
+        if self.manual is not None:
+            return "approved" if self.manual.action == "approve" else "rejected"
+        if self.approval is not None:
+            return "approved" if self.approval.action == "approve" else "rejected"
+        if self.verification is not None:
+            return "verified" if self.verification.action == "verify" else "rejected"
+        return "pending"
+
+    @computed_field
+    @property
+    def rejected_at(self) -> RejectedAt | None:
+        if self.manual is not None and self.manual.action == "reject":
+            return "manual"
+        if self.approval is not None and self.approval.action == "reject":
+            return "approval"
+        if self.verification is not None and self.verification.action == "reject":
+            return "verification"
+        return None
+
+
+class ReviewTransitionError(Exception):
+    """非法的审核跃迁。main.py 把它映射成 409 —— 这是「和当前状态冲突」, 不是「请求写错了」。"""
+
+
 class EpisodeQualityResult(BaseModel):
     episode_index: int
     score: float | None
@@ -116,6 +173,8 @@ class EpisodeQualityResult(BaseModel):
     per_attribute_scores: dict[str, float]
     findings: list[QualityFinding]
     review_note: str | None = None
+    # 有默认值 ⇒ 老的 cleaning_state.json 不用迁移, 读出来就是「没有留痕」。
+    review: EpisodeReview | None = None
     updated_at: datetime
 
     @model_validator(mode="after")
@@ -147,8 +206,20 @@ class CleaningRun(BaseModel):
 
 
 class EpisodeDecisionRequest(BaseModel):
-    status: Literal["passed", "review", "excluded"]
+    """两种用法: 新的 ``action`` 走两段式审核, 老的 ``status`` 仍是一次直接裁决。
+
+    两者互斥 —— 同时给会让「这句到底是留痕还是越权」变得没法解释。
+    """
+
+    status: Literal["passed", "review", "excluded"] | None = None
+    action: ReviewAction | None = None
     note: str | None = None
+
+    @model_validator(mode="after")
+    def require_exactly_one_intent(self) -> EpisodeDecisionRequest:
+        if (self.status is None) == (self.action is None):
+            raise ValueError("provide exactly one of 'action' or 'status'")
+        return self
 
 
 def utc_now() -> datetime:

@@ -100,6 +100,7 @@ def save_structured_results(
     episodes: list[EpisodeSummary],
     cleaning_summary: CleaningSummary,
     filter_summary: FilterSummary,
+    project_uuid: str | None = None,
 ) -> dict[str, Any]:
     """Save the complete structured processing results to NestJS.
 
@@ -108,6 +109,10 @@ def save_structured_results(
         episodes: List of episode summaries from the reader
         cleaning_summary: Complete cleaning summary with per-episode results
         filter_summary: Complete filter summary with per-episode-per-stage results
+        project_uuid: 主站 project_uuid。``SaveRdsResultsDto.dataset`` 收的是整个
+            ``CreateRdsDatasetDto``, 其中 ``projectUuid`` 带 ``@IsUUID()`` —— 给空串
+            会被 NestJS 判 400 ``dataset.projectUuid must be a UUID``, 整条回写就没了
+            (调用方是宽 except, 只会留一行 warning, 从外面完全看不出来)。
     """
     episode_payloads = [
         {
@@ -150,10 +155,11 @@ def save_structured_results(
                     "stageId": stage_id,
                     "count": status.count,
                     "skippedReason": status.skipped_reason or "",
-                    "findings": [
-                        finding.model_dump(mode="json")
-                        for finding in (status.findings or [])
-                    ],
+                    # EpisodeFilterStageStatus 没有 findings 字段 —— 逐阶段的 findings
+                    # 根本不存在, 只有整集的 critical_findings。以前这里读 status.findings
+                    # 会抛 AttributeError, 而调用方是宽 except, 于是「结构化结果回写」整条
+                    # 链路静默失效(连 cleaningResults 都一起没写)。留空数组, 不编造。
+                    "findings": [],
                 })
 
     payload = {
@@ -166,7 +172,9 @@ def save_structured_results(
             "totalFrames": sum(ep.length for ep in episodes),
             "fps": 0,
             "robotType": "",
-            "projectUuid": "",
+            # 只有 projectUuid 是**被校验**的(其余空串过得了 @IsString, 而且 saveResults
+            # 只读 totalEpisodes/totalFrames/fps, 不看它们) —— 所以这里是唯一不能留空的一个。
+            "projectUuid": project_uuid or "",
         },
         "episodes": episode_payloads,
         "cleaningResults": cleaning_payloads,

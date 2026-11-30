@@ -64,10 +64,10 @@ def test_fetch_tree_follows_hugging_face_pagination(monkeypatch) -> None:
     calls: list[str] = []
 
     def fake_urlopen(url, timeout):
-        calls.append(url)
+        calls.append(getattr(url, "full_url", url))
         return next(responses)
 
-    monkeypatch.setattr("scripts.download_hf_dataset.urlopen", fake_urlopen)
+    monkeypatch.setattr("robot_data_studio.hf_download.urlopen", fake_urlopen)
 
     files = fetch_tree("owner/dataset")
 

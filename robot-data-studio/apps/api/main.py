@@ -2,19 +2,64 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import shutil
+import tarfile
 import time
-from pathlib import Path
+import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError, URLError
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel
 
-from robot_data_studio.formats import UnsupportedDatasetFormat
-from robot_data_studio.projects.models import CleaningRunRequest, CreateProjectRequest, ExportRequest, Project
-from robot_data_studio.projects.service import ProjectService
+from robot_data_studio.formats import (
+    HDF5FieldMapping,
+    HDF5Structure,
+    MappedHDF5DatasetAdapter,
+    UnsupportedDatasetFormat,
+    describe_hdf5,
+    fieldmap_path,
+    load_field_mapping,
+    save_field_mapping,
+)
+from robot_data_studio.api_auth import (
+    build_admin_guard,
+    build_dataset_authorizer,
+    build_login_guard,
+    build_project_guard,
+)
+from robot_data_studio.fs_browse import FsListing, list_directory, roots_from_env
+from robot_data_studio.identity import AUTH_COOKIE, Actor, resolve_actor, token_from_cookies
+from robot_data_studio.ownership import registry_for
+from robot_data_studio.metadata_scan import MetadataScanner, ScanResult
+from robot_data_studio.open_datasets import OpenDatasetService
+from robot_data_studio.projects.models import (
+    ArchiveMissionRequest,
+    ArchiveRequest,
+    CleaningRunRequest,
+    CreateProjectRequest,
+    ExportRequest,
+    Project,
+)
+from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
 from robot_data_studio.quality import (
+    BenefitReport,
     CleaningRun,
     CleaningSummary,
     CrossModalAligner,
@@ -28,17 +73,101 @@ from robot_data_studio.quality import (
     FilterSummary,
     MultiModalAlignmentConfig,
     MultiModalAlignmentReport,
+    ReviewTransitionError,
     SensorStream,
     TemporalAlignmentConfig,
     TemporalAlignmentResult,
     VlmSettings,
     align_timeline,
 )
-from robot_data_studio.reports import ReportSignals
+from robot_data_studio.reports import MontageError, ReportSignals, create_episode_montage
+from robot_data_studio.retention import sweep_expired_recordings
+from robot_data_studio.training.gpu import GpuUnavailableError
+from robot_data_studio.training.launcher import TrainingLauncher
+from robot_data_studio.training.models import (
+    ConfigInfo,
+    CreateTrainingJobRequest,
+    GpuInfo,
+    TrainingConflictError,
+    TrainingJob,
+    TrainingTransitionError,
+)
+from robot_data_studio.training.reconciler import TrainingReconciler
+from robot_data_studio.training.service import TrainingService
 from robot_data_studio.viewer import create_episode_recording
 
 
 ARTIFACT_URL_TTL_SECONDS = 6 * 3600
+
+
+class ScanRequest(BaseModel):
+    path: str
+    limit: int | None = 500
+
+
+class FieldMapRequest(BaseModel):
+    path: str
+    mapping: HDF5FieldMapping
+
+
+class OwnershipRequest(BaseModel):
+    """给数据集打归属标签。只有管理员能用, 见 /api/ownership。"""
+
+    path: str
+    owner_uuid: str | None = None
+    owner_email: str | None = None
+    visibility: str = "shared"
+
+
+class StartOpenDatasetRequest(BaseModel):
+    repo_id: str
+    revision: str = "main"
+    mirror: str = "hf-mirror"
+    data_only: bool = False
+
+
+def _safe_upload_name(name: str) -> str:
+    """上传文件名只允许是「一个文件名」。
+
+    ``UploadFile.filename`` 是客户端说了算的, 可以直接是 ``../../etc/x`` 或带目录分隔的名字,
+    拼进 upload_dir 就写到了数据目录外面。剥到只剩最后一段, 再拒掉 ``.``/``..`` 这种没有
+    实际名字的情况。
+    """
+    base = Path(name.replace("\\", "/")).name.strip()
+    if not base or base in {".", ".."}:
+        raise HTTPException(status_code=400, detail=f"非法文件名: {name!r}")
+    return base
+
+
+def _safe_relative_path(rel: str) -> str:
+    """上传目录树里的相对路径: 允许子目录, 不允许往上跳。"""
+    parts = [part for part in rel.replace("\\", "/").split("/") if part not in {"", "."}]
+    if any(part == ".." for part in parts):
+        raise HTTPException(status_code=400, detail=f"非法相对路径: {rel!r}")
+    return "/".join(parts)
+
+
+def _assert_safe_archive(archive: Path) -> None:
+    """解包前检查归档**内部**的成员路径。
+
+    只洗上传的文件名挡不住 zip-slip —— 压缩包里的成员名同样可以写 ``../``, 而
+    ``shutil.unpack_archive`` 会照着写出去。
+    """
+    names: list[str] = []
+    try:
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as bundle:
+                names = bundle.namelist()
+        elif tarfile.is_tarfile(archive):
+            with tarfile.open(archive) as bundle:
+                names = [member.name for member in bundle.getmembers()]
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=f"归档文件读不了: {error}") from error
+
+    for name in names:
+        member = PurePosixPath(name.replace("\\", "/"))
+        if member.is_absolute() or ".." in member.parts:
+            raise HTTPException(status_code=400, detail=f"归档里含越界路径: {name!r}")
 
 
 def _load_sign_secret(artifact_root: Path) -> bytes:
@@ -58,8 +187,77 @@ def _load_sign_secret(artifact_root: Path) -> bytes:
     return secret
 
 
-def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
-    app = FastAPI(title="Robot Data Studio API")
+def _enable_retention_logging() -> None:
+    """让产物清理的 INFO 真的落进日志。
+
+    uvicorn 只配置自己的 logger, root 停在 WARNING 且没有 handler —— 模块级 INFO 会被
+    静默丢掉(2026-09-23 实测: 清理确实跑了, 但 grep 不到任何日志)。清理是"删文件"这种
+    要留痕的操作, 不能不留痕。
+    """
+    logger = logging.getLogger("robot_data_studio.retention")
+    if logger.handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False  # 免得日后 root 配了 handler 变成打两遍
+
+
+def _build_training_launcher() -> TrainingLauncher | None:
+    """要不要真的能把训练拉起来。
+
+    **默认关**, 由 ``RDS_TRAINING_LAUNCHER=1`` 打开。这不是保守 —— 这台机器的 GPU 是共享
+    的, 一次误触就是抢了别人跑了几天的卡。而且整个 P2 的前提是「10/16 竞赛训练停机、GPU1/2
+    腾出来」, 在那之前平台上多存在一个能占卡的功能本身就是风险。所以让它显式打开。
+
+    没打开时平台仍然完整可用, 只是新任务停在 ``pending``(不占卡、不写盘、不起进程)。
+    """
+    if os.environ.get("RDS_TRAINING_LAUNCHER", "").strip() not in {"1", "true", "yes"}:
+        return None
+    return TrainingLauncher()
+
+
+async def _reconcile_forever(reconciler: TrainingReconciler) -> None:
+    """对账循环。
+
+    它必须是个**循环**而不是「有人看的时候才算」: 并发额度只有 1, 如果训练在凌晨挂了而没
+    人对账, 那个任务就会一直显示 running 占着额度, 用户第二天建不出新任务, 而且看不出为什么。
+    """
+    while True:
+        try:
+            await asyncio.to_thread(reconciler.reconcile)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 循环不能因为一次对账失败就死掉
+            logging.getLogger("robot_data_studio.training").exception("训练状态对账失败")
+        await asyncio.sleep(reconciler.interval)
+
+
+def create_app(
+    artifact_root: str | Path = ".rds-artifacts",
+    samples_dir: str | Path | None = None,
+) -> FastAPI:
+    # lifespan 必须建在 FastAPI() 之前, 而它要用的对账器得等 artifact_root 到手才能建。
+    # 用一行可变容器把先后顺序解开, 而不是为了这个把整个 create_app 重排。
+    training_runtime: dict[str, object] = {}
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        reconciler = training_runtime.get("reconciler")
+        task: asyncio.Task | None = None
+        if isinstance(reconciler, TrainingReconciler):
+            # 先对一遍再进循环: 后端重启后用户第一次打开页面看到的必须是真状态,
+            # 而不是重启前那份过期的 jobs.json(那上面可能写着「running」而进程早没了)。
+            await asyncio.to_thread(reconciler.reconcile)
+            task = asyncio.create_task(_reconcile_forever(reconciler))
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+
+    app = FastAPI(title="Robot Data Studio API", lifespan=lifespan)
 
     # CORS: allow the main TsingtaoAI frontend to embed RDS in an iframe
     app.add_middleware(
@@ -74,6 +272,19 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
     )
 
     service = ProjectService(Path(artifact_root))
+    # 训练任务注册表也落在 artifact_root 下, 但产物(25G/ckpt)不进这里 —— 见 out_root。
+    training_launcher = _build_training_launcher()
+    training = TrainingService(Path(artifact_root), launcher=training_launcher)
+    training_reconciler = (
+        TrainingReconciler(training, training_launcher) if training_launcher else None
+    )
+    training_runtime["reconciler"] = training_reconciler
+    scanner = MetadataScanner()
+    _enable_retention_logging()
+
+    # 产物目录没有别的 GC 机制, 只在启动 + 录制时顺手清一次。.rrd 只可能由录制产生,
+    # 所以这两个点覆盖了全部增长来源(没人录 = 没增长 = 不用清), 不必加后台定时任务。
+    sweep_expired_recordings(service.artifact_root)
 
     # ── .rrd 产物签名 ──────────────────────────────────────────────────
     # ⚠️ Rerun 的 WASM viewer 在内部自己 fetch .rrd,不携带 cookie(实测: 同一时刻
@@ -93,12 +304,46 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             f"?exp={expires}&sig={_artifact_signature(filename, expires)}"
         )
 
-    samples_dir = os.environ.get(
-        "RDS_SAMPLES_DIR",
-        str(Path(__file__).resolve().parent.parent.parent / "data" / "samples"),
+    # ── 归档 sweep 的后台任务 ───────────────────────────────────────────
+    # asyncio 对任务只持弱引用, 不自己抓住的话它可能跑到一半被 GC 掉(而且不报错)。
+    # 这个 set 挂在 create_app 的闭包里, 与 app 同生命周期。
+    archive_tasks: set[asyncio.Task] = set()
+
+    def _schedule_archive(project_id: str, token: str | None) -> None:
+        """SSE 流用: BackgroundTasks 在 StreamingResponse 之后不可靠, 只能自己起任务。"""
+        if not token:
+            return
+        task = asyncio.create_task(
+            asyncio.to_thread(service.archive_passed, project_id, token=token)
+        )
+        archive_tasks.add(task)
+        task.add_done_callback(archive_tasks.discard)
+
+    samples_dir = Path(
+        samples_dir
+        if samples_dir is not None
+        else os.environ.get(
+            "RDS_SAMPLES_DIR",
+            str(Path(__file__).resolve().parent.parent.parent / "data" / "samples"),
+        )
     )
     upload_dir = Path(samples_dir) / ".uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
+
+    # 浏览端点的白名单: 见 fs_browse.FsRoots —— 不配 RDS_FS_ROOTS 时退回数据目录本身。
+    fs_roots = roots_from_env(samples_dir, os.environ.get("RDS_ARTIFACT_DIR", ""))
+    open_datasets = OpenDatasetService(samples_dir, service.artifact_root)
+
+    # 归属登记: 谁的数据谁能碰。未登记按 RDS_DEFAULT_VISIBILITY(默认共享, 与现状一致)。
+    ownership = registry_for(service.artifact_root)
+    authorize_dataset_path = build_dataset_authorizer(fs_roots, ownership)
+    require_login = build_login_guard()
+    require_admin = build_admin_guard()
+
+    # 项目级端点整族挂依赖 —— 新增端点自动被覆盖, 不用记得另外补一行。
+    project_router = APIRouter(
+        dependencies=[Depends(build_project_guard(service, ownership))]
+    )
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
@@ -109,7 +354,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         return service.formats()
 
     @app.get("/api/dataset-paths")
-    def dataset_paths() -> list[str]:
+    def dataset_paths(actor: Actor = Depends(require_login)) -> list[str]:
         root = Path(samples_dir).expanduser().resolve()
         if not root.is_dir():
             return []
@@ -118,11 +363,102 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             for entry in sorted(root.iterdir()):
                 if not (entry.is_dir() or entry.is_symlink()):
                     continue
+                # 登记成私有的数据集不出现在别人的下拉里 —— 否则列表本身就泄露了它的存在。
+                if not ownership.visible_to(entry, actor):
+                    continue
                 if service.probe_dataset(str(entry)):
                     paths.append(str(entry.resolve()))
         except PermissionError:
             pass
         return paths
+
+    @app.get("/api/ownership", dependencies=[Depends(require_admin)])
+    def list_ownership() -> dict:
+        """列出所有登记过的数据集归属(管理员)。"""
+        return {"datasets": [entry.model_dump() for entry in ownership.entries()]}
+
+    @app.post("/api/ownership", dependencies=[Depends(require_admin)])
+    def set_ownership(payload: OwnershipRequest) -> dict:
+        """给数据集打归属标签(管理员)。路径必须在可浏览的白名单内。"""
+        try:
+            resolved = fs_roots.resolve(payload.path)
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        try:
+            entry = ownership.assign(
+                resolved,
+                owner_uuid=payload.owner_uuid,
+                owner_email=payload.owner_email,
+                visibility=payload.visibility,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return entry.model_dump()
+
+    @app.delete("/api/ownership", dependencies=[Depends(require_admin)])
+    def release_ownership(path: str = Query(...)) -> dict:
+        """撤销登记: 该数据集回到默认可见性(管理员)。"""
+        return {"released": ownership.release(path), "path": path}
+
+    @app.post("/api/datasets/scan", response_model=ScanResult)
+    def scan_datasets(request: ScanRequest, http_request: Request) -> ScanResult:
+        """批量元数据扫描: 不 import 成项目也能先摸清一批数据的规模和健康度。"""
+        authorize_dataset_path(request.path, http_request.cookies)
+        try:
+            return scanner.scan(request.path, limit=request.limit)
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.get("/api/datasets/inspect", response_model=HDF5Structure)
+    def inspect_dataset(http_request: Request, path: str = Query(...)) -> HDF5Structure:
+        authorize_dataset_path(path, http_request.cookies)
+        try:
+            return describe_hdf5(path)
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.get("/api/datasets/fieldmap", response_model=HDF5FieldMapping)
+    def read_fieldmap(http_request: Request, path: str = Query(...)) -> HDF5FieldMapping:
+        authorize_dataset_path(path, http_request.cookies)
+        mapping = load_field_mapping(path)
+        if mapping is None:
+            raise HTTPException(status_code=404, detail=f"No field map at {fieldmap_path(path)}")
+        return mapping
+
+    @app.put("/api/datasets/fieldmap")
+    def write_fieldmap(request: FieldMapRequest, http_request: Request) -> dict[str, str | int]:
+        authorize_dataset_path(request.path, http_request.cookies)
+        # 先拿这份映射真读一遍, 读不通就不落盘 —— 免得给用户留下一份坏 sidecar。
+        try:
+            episode_count = len(
+                MappedHDF5DatasetAdapter(request.path, mapping=request.mapping).list_episodes()
+            )
+        except Exception as error:
+            raise HTTPException(
+                status_code=400, detail=f"Field map cannot read this dataset: {error}"
+            ) from error
+        written = save_field_mapping(request.path, request.mapping)
+        return {"fieldmap_path": str(written), "episode_count": episode_count}
+
+    @app.get("/api/fs/list", response_model=FsListing)
+    def browse_filesystem(
+        actor: Actor = Depends(require_login), path: str | None = Query(default=None)
+    ) -> FsListing:
+        """列目录名供前端点选路径; 不传 path 时从 samples 目录开始。"""
+        target = path or samples_dir
+        try:
+            listing = list_directory(target, fs_roots)
+            # 别人的私有数据集连名字都不该看见; 白名单管的是「出不出得去」, 这里管「看不看得见」。
+            listing.entries = [
+                entry for entry in listing.entries if ownership.visible_to(entry.path, actor)
+            ]
+            return listing
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except NotADirectoryError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
 
     @app.post("/api/datasets/upload")
     async def upload_dataset(file: UploadFile = File(...)):
@@ -130,20 +466,23 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             raise HTTPException(status_code=400, detail="未选择文件")
 
         # 允许的扩展名
-        allowed = {".zip", ".tar.gz", ".tgz", ".hdf5", ".h5", ".zarr.zip"}
+        allowed = {".zip", ".tar.gz", ".tgz", ".hdf5", ".h5", ".zarr.zip", ".mcap"}
         name_lower = file.filename.lower()
         is_archive = any(name_lower.endswith(ext) for ext in {".zip", ".tar.gz", ".tgz", ".zarr.zip"})
-        is_single = any(name_lower.endswith(ext) for ext in {".hdf5", ".h5"})
+        is_single = any(name_lower.endswith(ext) for ext in {".hdf5", ".h5", ".mcap"})
         if not (is_archive or is_single):
             raise HTTPException(
                 status_code=400,
                 detail=f"不支持的文件类型。支持: {', '.join(sorted(allowed))}",
             )
 
+        # filename 是客户端说了算的, 先剥成「一个文件名」再拼路径。
+        filename = _safe_upload_name(file.filename)
+
         # 去重：文件名已存在则加时间戳
-        dest = upload_dir / file.filename
+        dest = upload_dir / filename
         if dest.exists():
-            stem, ext = os.path.splitext(file.filename)
+            stem, ext = os.path.splitext(filename)
             dest = upload_dir / f"{stem}_{int(time.time())}{ext}"
 
         # 写入上传文件
@@ -161,6 +500,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             if dataset_name.endswith(".zarr"):
                 dataset_name = dataset_name[:-5]
             extract_to = Path(samples_dir).expanduser().resolve() / dataset_name
+            _assert_safe_archive(dest)
             try:
                 shutil.unpack_archive(str(dest), str(extract_to))
             except (shutil.ReadError, ValueError, OSError) as error:
@@ -170,7 +510,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
                 ) from error
             return {
                 "path": str(extract_to.resolve()),
-                "filename": file.filename,
+                "filename": filename,
                 "extracted": True,
                 "format_hint": None,
             }
@@ -178,7 +518,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         # 单文件直接使用
         return {
             "path": str(dest.resolve()),
-            "filename": file.filename,
+            "filename": filename,
             "extracted": False,
             "format_hint": None,
         }
@@ -190,21 +530,27 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
 
         # 第一个文件的顶级目录名作为数据集名
         first_path = files[0].filename or "dataset"
-        top_name = first_path.split("/")[0]
+        top_name = _safe_upload_name(first_path.split("/")[0])
         # 去重
         dest_root = Path(samples_dir).expanduser().resolve() / top_name
         if dest_root.exists():
             dest_root = Path(samples_dir).expanduser().resolve() / f"{top_name}_{int(time.time())}"
 
-        errors: list[str] = []
-        saved = 0
+        # 先把每个文件的相对路径都算完再落盘: 中途碰上一个 ../ 就整个请求失败,
+        # 不留一个「一半成员写进去了」的数据集。
+        planned: list[tuple[UploadFile, str, Path]] = []
         for f in files:
             if not f.filename:
                 continue
             # filename 形如 "topFolder/subdir/file.txt" — 去掉顶级前缀
             parts = f.filename.split("/")
             rel = "/".join(parts[1:]) if len(parts) > 1 and parts[0] == top_name else f.filename
-            file_dest = dest_root / rel if rel else dest_root
+            rel = _safe_relative_path(rel)
+            planned.append((f, rel, dest_root / rel if rel else dest_root))
+
+        errors: list[str] = []
+        saved = 0
+        for f, rel, file_dest in planned:
             file_dest.parent.mkdir(parents=True, exist_ok=True)
             try:
                 content = await f.read()
@@ -225,38 +571,102 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             "errors": errors if errors else None,
         }
 
+    # ================= 开源数据集接入 =================
+    # 下载在后台线程跑, 这里只负责建任务/查进度/把下载好的目录接到项目上。
+    @app.get("/api/open-datasets/catalog", dependencies=[Depends(require_login)])
+    def open_dataset_catalog():
+        return open_datasets.catalog()
+
+    @app.get("/api/open-datasets/jobs", dependencies=[Depends(require_login)])
+    def open_dataset_jobs():
+        return open_datasets.jobs()
+
+    @app.post(
+        "/api/open-datasets/jobs",
+        status_code=202,
+        dependencies=[Depends(require_login)],
+    )
+    def start_open_dataset_job(request: StartOpenDatasetRequest):
+        try:
+            return open_datasets.start(
+                request.repo_id,
+                request.revision,
+                request.mirror,
+                request.data_only,
+            )
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.get(
+        "/api/open-datasets/jobs/{job_id}",
+        dependencies=[Depends(require_login)],
+    )
+    def get_open_dataset_job(job_id: str):
+        try:
+            return open_datasets.job(job_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=f"任务不存在: {job_id}") from error
+
+    @app.post(
+        "/api/open-datasets/jobs/{job_id}/import",
+        status_code=201,
+        response_model=Project,
+        dependencies=[Depends(require_login)],
+    )
+    def import_open_dataset(
+        job_id: str,
+        http_request: Request,
+        project_uuid: str | None = Query(default=None),
+    ) -> Project:
+        try:
+            job = open_datasets.job(job_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=f"任务不存在: {job_id}") from error
+        if job["status"] != "succeeded" or not job.get("path"):
+            raise HTTPException(status_code=400, detail="下载尚未完成, 不能导入")
+        path = str(job["path"])
+        authorize_dataset_path(path, http_request.cookies)
+        try:
+            project = service.create(path, project_uuid=project_uuid)
+        except (UnsupportedDatasetFormat, ValueError, OSError) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        open_datasets.mark_imported(job_id, project.id)
+        return project
+
     @app.post("/api/projects", status_code=201, response_model=Project)
     def create_project(
         request: CreateProjectRequest,
+        http_request: Request,
         project_uuid: str | None = Query(default=None),
     ) -> Project:
+        authorize_dataset_path(request.path, http_request.cookies)
         try:
             return service.create(request.path, request.format_hint, project_uuid=project_uuid)
         except (UnsupportedDatasetFormat, ValueError, OSError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    @app.get("/api/projects/{project_id}", response_model=Project)
+    @project_router.get("/api/projects/{project_id}", response_model=Project)
     def get_project(project_id: str) -> Project:
         try:
             return service.project(project_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.get("/api/projects/{project_id}/episodes")
+    @project_router.get("/api/projects/{project_id}/episodes")
     def episodes(project_id: str, limit: int | None = Query(default=100, ge=1, le=1000)):
         try:
             return service.reader(project_id).list_episodes(limit=limit)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.get("/api/projects/{project_id}/episodes/{episode_index}/frames")
+    @project_router.get("/api/projects/{project_id}/episodes/{episode_index}/frames")
     def frames(project_id: str, episode_index: int):
         try:
             return service.reader(project_id).read_episode_frames(episode_index)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.get(
+    @project_router.get(
         "/api/projects/{project_id}/report-signals",
         response_model=ReportSignals,
     )
@@ -269,7 +679,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.get(
+    @project_router.get(
         "/api/projects/{project_id}/episodes/{episode_index}/visual-quality/frame",
         response_class=Response,
     )
@@ -300,7 +710,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except RuntimeError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
 
-    @app.post(
+    @project_router.post(
         "/api/projects/{project_id}/episodes/{episode_index}/recording",
         status_code=201,
     )
@@ -308,12 +718,13 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         try:
             filename = f"{project_id}-episode-{episode_index:06d}.rrd"
             output = service.artifact_root / filename
+            sweep_expired_recordings(service.artifact_root)
             create_episode_recording(service.reader(project_id), episode_index, output)
             return {"recording_url": _artifact_url(filename)}
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.post("/api/projects/{project_id}/episodes/{episode_index}/recording/warm")
+    @project_router.post("/api/projects/{project_id}/episodes/{episode_index}/recording/warm")
     def warm_recording(project_id: str, episode_index: int) -> dict[str, str]:
         try:
             service.reader(project_id).episode(episode_index)
@@ -321,8 +732,37 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.post("/api/projects/{project_id}/exports", status_code=201)
+    @project_router.post(
+        "/api/projects/{project_id}/episodes/{episode_index}/montage",
+        status_code=201,
+    )
+    def montage(project_id: str, episode_index: int) -> dict[str, str]:
+        """一集的「多路相机 + 状态/动作曲线」概览视频。
+
+        产物走和 .rrd 同一条签名 URL 流程: <video> 标签不会带 cookie, 过不了 auth_request。
+        """
+        try:
+            output = create_episode_montage(
+                service.reader(project_id),
+                episode_index,
+                service.artifact_root,
+                name_prefix=f"{project_id}-episode-{episode_index:06d}-montage",
+            )
+            return {"montage_url": _artifact_url(output.name)}
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except MontageError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
+    @project_router.post("/api/projects/{project_id}/exports", status_code=201)
     def export(project_id: str, request: ExportRequest) -> dict[str, str | int]:
+        # output_dir 是用户随手填的, 以前是「哪都能写」——收进白名单, 否则这就是个任意写。
+        # 归一化后再比: 用户会连引号一起粘进来, service 落盘时也会剥引号, 两边得看同一个路径。
+        if request.options.output_dir:
+            try:
+                fs_roots.resolve(_normalize_filesystem_path(request.options.output_dir))
+            except PermissionError as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
         try:
             output = service.export_dataset(
                 project_id,
@@ -341,27 +781,118 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except (UnsupportedDatasetFormat, ValueError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    @app.post(
-        "/api/projects/{project_id}/cleaning/runs",
-        status_code=201,
-        response_model=CleaningRun,
-    )
-    def run_cleaning(project_id: str, request: CleaningRunRequest) -> CleaningRun:
+    # ── 归档: 质检通过的集 → 主站数据表 ────────────────────────────────
+    # 身份就是转发出去的 authtoken cookie —— 不另建一套凭证。
+
+    @project_router.get("/api/projects/{project_id}/missions")
+    def missions(
+        project_id: str,
+        http_request: Request,
+        project_uuid: str | None = Query(default=None),
+    ) -> dict[str, object]:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="缺少 authtoken cookie")
         try:
-            return service.run_cleaning(project_id, request)
+            found = service.missions(project_id, project_uuid, token)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+        except (HTTPError, URLError, OSError) as error:
+            raise HTTPException(status_code=502, detail=f"主站 mission 列表拉取失败: {error}") from error
+        return {
+            "project_uuid": project_uuid or service.project_uuid(project_id),
+            "missions": found,
+        }
 
-    @app.get("/api/projects/{project_id}/cleaning", response_model=CleaningSummary)
+    @project_router.post("/api/projects/{project_id}/archive", status_code=201)
+    def archive(project_id: str, request: ArchiveRequest, http_request: Request) -> dict[str, object]:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="缺少 authtoken cookie")
+        try:
+            results = service.archive_episodes(
+                project_id,
+                request.episode_indexes,
+                mission_uuid=request.mission_uuid,
+                token=token,
+                project_uuid=request.project_uuid,
+                force=request.force,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"mission_uuid": request.mission_uuid, "results": results}
+
+    @project_router.get("/api/projects/{project_id}/archive")
+    def archive_state(project_id: str) -> dict[str, object]:
+        try:
+            state = service.archive_state(project_id)
+            summary = service.cleaning_summary(project_id)
+            dataset_name = state.dataset_name or service.dataset_name(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return {
+            "mission_uuid": state.mission_uuid,
+            "dataset_name": dataset_name,
+            "items": [item.model_dump(mode="json") for item in state.items],
+            "summary": {
+                "archived": sum(1 for item in state.items if item.status == "archived"),
+                "failed": sum(1 for item in state.items if item.status == "failed"),
+                "passed": sum(1 for result in summary.results if result.status == "passed"),
+            },
+        }
+
+    @app.put("/api/projects/{project_id}/archive/config")
+    def set_archive_mission(project_id: str, request: ArchiveMissionRequest) -> dict[str, object]:
+        try:
+            state = service.set_archive_mission(project_id, request.mission_uuid)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"mission_uuid": state.mission_uuid, "dataset_name": state.dataset_name}
+
+    @project_router.post(
+        "/api/projects/{project_id}/cleaning/runs",
+        status_code=201,
+        response_model=CleaningRun,
+    )
+    def run_cleaning(
+        project_id: str,
+        request: CleaningRunRequest,
+        http_request: Request,
+        background: BackgroundTasks,
+    ) -> CleaningRun:
+        try:
+            run = service.run_cleaning(project_id, request)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        # 自动评分跑完顺手 sweep 一遍。挂后台: 上传慢或挂在半路, 都不该拖住这次评分。
+        background.add_task(
+            service.archive_passed, project_id, token=token_from_cookies(http_request.cookies)
+        )
+        return run
+
+    @project_router.get("/api/projects/{project_id}/cleaning", response_model=CleaningSummary)
     def cleaning(project_id: str) -> CleaningSummary:
         try:
             return service.cleaning_summary(project_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.post(
+    @project_router.get("/api/projects/{project_id}/benefit", response_model=BenefitReport)
+    def benefit(project_id: str) -> BenefitReport:
+        try:
+            return service.benefit_report(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.post(
         "/api/projects/{project_id}/filters/runs",
         status_code=201,
         response_model=FilterRun,
@@ -374,8 +905,10 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    @app.post("/api/projects/{project_id}/pipeline/runs/stream")
-    async def stream_pipeline(project_id: str, request: CleaningRunRequest) -> StreamingResponse:
+    @project_router.post("/api/projects/{project_id}/pipeline/runs/stream")
+    async def stream_pipeline(
+        project_id: str, request: CleaningRunRequest, http_request: Request
+    ) -> StreamingResponse:
         try:
             service.project(project_id)
         except KeyError as error:
@@ -420,6 +953,9 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
                     event_name = payload.get("event", "message")
                     data = json.dumps(payload, ensure_ascii=False)
                     yield f"event: {event_name}\ndata: {data}\n\n"
+                    if event_name == "done":
+                        # 流已经收尾, 但进程还活着 —— 归档 sweep 就在这里交出去。
+                        _schedule_archive(project_id, token_from_cookies(http_request.cookies))
                     if event_name in ("done", "error"):
                         break
             finally:
@@ -428,14 +964,14 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
-    @app.get("/api/projects/{project_id}/filters", response_model=FilterSummary)
+    @project_router.get("/api/projects/{project_id}/filters", response_model=FilterSummary)
     def filters(project_id: str) -> FilterSummary:
         try:
             return service.filter_summary(project_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.get(
+    @project_router.get(
         "/api/projects/{project_id}/filters/{stage_id}/episodes/{episode_index}",
         response_model=FilterDetail,
     )
@@ -447,7 +983,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    @app.patch("/api/projects/{project_id}/filters/config", response_model=FilterConfig)
+    @project_router.patch("/api/projects/{project_id}/filters/config", response_model=FilterConfig)
     def update_filter_config(project_id: str, request: FilterConfigPatch) -> FilterConfig:
         try:
             return service.update_filter_config(project_id, request)
@@ -456,7 +992,7 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    @app.post("/api/projects/{project_id}/filters/kinematics/urdf", status_code=201)
+    @project_router.post("/api/projects/{project_id}/filters/kinematics/urdf", status_code=201)
     async def upload_filter_urdf(
         project_id: str,
         request: Request,
@@ -469,21 +1005,21 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 
-    @app.get("/api/projects/{project_id}/vlm-settings", response_model=VlmSettings)
+    @project_router.get("/api/projects/{project_id}/vlm-settings", response_model=VlmSettings)
     def vlm_settings(project_id: str) -> VlmSettings:
         try:
             return service.vlm_settings(project_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.patch("/api/projects/{project_id}/vlm-settings", response_model=VlmSettings)
+    @project_router.patch("/api/projects/{project_id}/vlm-settings", response_model=VlmSettings)
     def update_vlm_settings(project_id: str, request: VlmSettings) -> VlmSettings:
         try:
             return service.update_vlm_settings(project_id, request)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
-    @app.patch(
+    @project_router.patch(
         "/api/projects/{project_id}/episodes/{episode_index}/decision",
         response_model=EpisodeQualityResult,
     )
@@ -491,11 +1027,28 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
         project_id: str,
         episode_index: int,
         request: EpisodeDecisionRequest,
+        http_request: Request,
+        background: BackgroundTasks,
     ) -> EpisodeQualityResult:
         try:
-            return service.update_episode_decision(project_id, episode_index, request)
+            # 留痕只认 authtoken cookie。认不出人也要放行 —— 记成匿名, 而不是拦住这次操作。
+            actor = resolve_actor(http_request.cookies.get(AUTH_COOKIE))
+            updated = service.update_episode_decision(
+                project_id, episode_index, request, actor
+            )
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+        except ReviewTransitionError as error:
+            # 409 而不是 400: 请求本身没写错, 是它和当前审核状态冲突了。
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        if updated.status == "passed":
+            # 「通过即传」。挂后台: 一次 approve 该秒回, 不该等几十兆的导出上传。
+            background.add_task(
+                service.archive_passed,
+                project_id,
+                token=token_from_cookies(http_request.cookies),
+            )
+        return updated
 
     @app.get("/api/artifacts/{filename}")
     def artifact(filename: str, exp: int = 0, sig: str = "") -> FileResponse:
@@ -551,7 +1104,10 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             ModelCache,
         )
         cache = ModelCache()
-        cache.remove(model_id)
+        try:
+            cache.remove(model_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         return {"status": "removed", "model_id": model_id}
 
     @app.post("/api/alignment/temporal")
@@ -656,6 +1212,92 @@ def create_app(artifact_root: str | Path = ".rds-artifacts") -> FastAPI:
             "cross_modal": CrossModalConfig().__dict__,
             "multimodal": MultiModalAlignmentConfig().model_dump(),
         }
+
+    # ── 训练 ────────────────────────────────────────────────────────────
+    #
+    # 挂在顶层而不是 /api/projects/{id}/training: 训练吃的是整个语料, 一个 job 可能同时
+    # 喂几个 project 的数据 —— project_ids 只是血缘记录, 不是归属。
+    #
+    # 训练进程不在这个进程里, 而是宿主上的 setsid 进程(见 training/launcher.py)。所以这里
+    # 的 404/409 都是「注册表里查得到但状态不对」, 不是「进程没了」。
+
+    @app.get("/api/training/gpus", response_model=list[GpuInfo])
+    def list_training_gpus() -> list[GpuInfo]:
+        try:
+            return training.gpus()
+        except GpuUnavailableError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @app.get("/api/training/configs", response_model=list[ConfigInfo])
+    def list_training_configs() -> list[ConfigInfo]:
+        return training.configs()
+
+    @app.get("/api/training/jobs", response_model=list[TrainingJob])
+    def list_training_jobs() -> list[TrainingJob]:
+        return training.jobs()
+
+    @app.post(
+        "/api/training/jobs",
+        status_code=201,
+        response_model=TrainingJob,
+        dependencies=[Depends(require_admin)],
+    )
+    def create_training_job(request: CreateTrainingJobRequest) -> TrainingJob:
+        try:
+            return training.create(request)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except TrainingConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except (ValueError, TrainingTransitionError) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.get("/api/training/jobs/{job_id}", response_model=TrainingJob)
+    def get_training_job(job_id: str) -> TrainingJob:
+        try:
+            return training.job(job_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @app.get("/api/training/jobs/{job_id}/logs")
+    def get_training_logs(job_id: str, offset: int = Query(default=0, ge=0)) -> dict:
+        try:
+            text, next_offset = training.read_logs(job_id, offset=offset)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return {"text": text, "offset": next_offset}
+
+    @app.post(
+        "/api/training/jobs/{job_id}/stop",
+        response_model=TrainingJob,
+        dependencies=[Depends(require_admin)],
+    )
+    def stop_training_job(job_id: str) -> TrainingJob:
+        try:
+            return training.stop(job_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except TrainingConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except TrainingTransitionError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+
+    @app.delete(
+        "/api/training/jobs/{job_id}",
+        status_code=204,
+        dependencies=[Depends(require_admin)],
+    )
+    def delete_training_job(job_id: str) -> Response:
+        try:
+            training.delete(job_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except TrainingConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return Response(status_code=204)
+
+    # 必须在这里 include: FastAPI 是「include 时快照已有路由」, 早于路由定义调用就一条都挂不上。
+    app.include_router(project_router)
 
     return app
 

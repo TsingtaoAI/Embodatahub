@@ -168,6 +168,22 @@ class NamedGripperReader(SpikeReader):
         )
 
 
+class WrappedGripperReader(SpikeReader):
+    """RoboTwin 的写法: 16 个名字整张套在 `[[...]]` 里。"""
+
+    def metadata(self) -> DatasetMetadata:
+        metadata = super().metadata()
+        names = [f"left_j{index}" for index in range(7)] + ["left_gripper"]
+        names += [f"right_j{index}" for index in range(7)] + ["right_gripper"]
+        return metadata.model_copy(
+            update={
+                "features": {
+                    "observation.state": {"shape": [16], "names": [names]},
+                }
+            }
+        )
+
+
 class SharedVideoReader(SpikeReader):
     def __init__(self, root: Path) -> None:
         super().__init__()
@@ -463,6 +479,14 @@ def test_quality_weights_are_limited_to_the_slider_range() -> None:
 
 def test_gripper_indices_are_inferred_from_list_style_motor_names() -> None:
     assert infer_gripper_indices(NamedGripperReader()) == [1]
+
+
+def test_gripper_indices_are_inferred_from_wrapped_motor_names() -> None:
+    """套一层的 `[[16 个名字]]` 以前被当成"一个名字", 整条名单只数出下标 0。
+
+    这些下标要拿去索引 state, 所以必须是全量位置 —— 左 7 右 15。
+    """
+    assert infer_gripper_indices(WrappedGripperReader()) == [7, 15]
 
 
 def test_sudden_change_ignores_configured_gripper_dimensions() -> None:

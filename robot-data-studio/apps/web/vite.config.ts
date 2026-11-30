@@ -11,7 +11,7 @@ export default defineConfig(({ command }) => ({
   // 生产由主站 nginx 挂在 /rds-app/ 下；dev 必须保持 "/"（Vite 的 base 在 dev 也生效）
   base: command === "build" ? "/rds-app/" : "/",
   server: {
-    port: 5173,
+    port: Number(process.env.RDS_FRONTEND_PORT) || 15173,
     https: fs.existsSync(path.join(certDir, "key.pem"))
       ? { key: path.join(certDir, "key.pem"), cert: path.join(certDir, "cert.pem") }
       : false,
@@ -21,7 +21,7 @@ export default defineConfig(({ command }) => ({
     },
     proxy: {
       "/api": {
-        target: "http://127.0.0.1:8005",
+        target: process.env.RDS_BACKEND_URL || "http://127.0.0.1:8000",
         configure: (proxy: any) => {
           proxy.on("proxyRes", (proxyRes: any) => {
             proxyRes.headers["Cross-Origin-Resource-Policy"] = "cross-origin";

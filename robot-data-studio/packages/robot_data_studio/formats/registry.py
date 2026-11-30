@@ -10,6 +10,8 @@ from robot_data_studio.formats.hdf5 import (
     write_act_hdf5,
     write_robomimic_hdf5,
 )
+from robot_data_studio.formats.mapped_hdf5 import MappedHDF5DatasetAdapter
+from robot_data_studio.formats.mcap_reader import MCAP_AVAILABLE, McapDatasetAdapter
 from robot_data_studio.formats.models import DatasetAdapter, ExportResult, FormatInfo, conversion_report
 from robot_data_studio.formats.umi_zarr import UMIZarrDatasetAdapter, write_umi_zarr
 from robot_data_studio.lerobot.reader import LeRobotDatasetReader
@@ -23,18 +25,26 @@ class UnsupportedDatasetFormat(ValueError):
 class FormatRegistry:
     def __init__(self) -> None:
         self._readers: dict[str, type] = {
+            "mapped_hdf5": MappedHDF5DatasetAdapter,
             "lerobot_v2_1": LeRobotDatasetReader,
             "lerobot_v3": LeRobotDatasetReader,
             "lerobot": LeRobotDatasetReader,
             "act_hdf5": ActHDF5DatasetAdapter,
             "robomimic_hdf5": RobomimicHDF5DatasetAdapter,
             "umi_zarr": UMIZarrDatasetAdapter,
+            "mcap_ros2": McapDatasetAdapter,
+            "mcap": McapDatasetAdapter,
         }
+        # mapped_hdf5 排最前: 用户显式写下的字段映射应当压过自动探测。
+        # mcap 垫底: 它认的是 .mcap 后缀与文件头 magic, 不会和上面任何一种抢路径,
+        # 放在最后可以保证既有格式的优先级一字不变。
         self._probe_order = [
+            ("mapped_hdf5", MappedHDF5DatasetAdapter),
             ("lerobot_v3", LeRobotDatasetReader),
             ("act_hdf5", ActHDF5DatasetAdapter),
             ("robomimic_hdf5", RobomimicHDF5DatasetAdapter),
             ("umi_zarr", UMIZarrDatasetAdapter),
+            ("mcap_ros2", McapDatasetAdapter),
         ]
 
     @classmethod
@@ -43,11 +53,28 @@ class FormatRegistry:
 
     def list_formats(self) -> list[FormatInfo]:
         return [
+            FormatInfo(
+                id="mapped_hdf5",
+                label="Mapped HDF5 (field map)",
+                profile="hdf5",
+                can_import=True,
+                can_export=True,
+            ),
             FormatInfo(id="lerobot_v2_1", label="LeRobot v2.1", profile="lerobot", can_import=True, can_export=True),
             FormatInfo(id="lerobot_v3", label="LeRobot v3", profile="lerobot", can_import=True, can_export=True),
             FormatInfo(id="act_hdf5", label="ACT HDF5", profile="hdf5", can_import=True, can_export=True),
             FormatInfo(id="robomimic_hdf5", label="robomimic HDF5", profile="hdf5", can_import=True, can_export=True),
             FormatInfo(id="umi_zarr", label="UMI Zarr", profile="zarr", can_import=True, can_export=True),
+            # 只读: mcap 里带的是原始话题流, 反向写出一个 bag 需要话题 schema, 不是
+            # 「导出成训练格式」这条链路要做的事。
+            FormatInfo(
+                id="mcap_ros2",
+                label="ROS2 MCAP",
+                profile="mcap",
+                can_import=True,
+                can_export=False,
+                requires_extra=not MCAP_AVAILABLE,
+            ),
         ]
 
     def probe_dataset(self, path: str | Path) -> str | None:

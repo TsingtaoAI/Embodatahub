@@ -12,6 +12,7 @@ from uuid import uuid4
 import numpy as np
 
 from robot_data_studio.formats.models import DatasetAdapter
+from robot_data_studio.lerobot.features import feature_dim_names
 from robot_data_studio.quality.filter_models import (
     EpisodeFilterStageStatus,
     EpisodeFilterSummary,
@@ -85,12 +86,9 @@ class _VisualSampleJob:
 
 
 def infer_gripper_indices(reader: DatasetAdapter) -> list[int]:
-    features = reader.metadata().features
-    names = features.get("observation.state", {}).get("names")
-    motors = names.get("motors") if isinstance(names, dict) else names
-    if not isinstance(motors, list):
-        return []
-    return [index for index, name in enumerate(motors) if "gripper" in str(name).lower()]
+    """夹爪在 state 向量里的下标(要拿去索引 state,所以是全量位置)。"""
+    names = feature_dim_names(reader.metadata().features, "observation.state")
+    return [index for index, name in enumerate(names) if "gripper" in name.lower()]
 
 
 class DatasetFilterService:

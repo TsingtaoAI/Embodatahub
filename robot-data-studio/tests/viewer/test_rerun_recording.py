@@ -23,7 +23,13 @@ class FakeReader:
         self.video_path_calls: list[tuple[int, str]] = []
 
     def metadata(self) -> SimpleNamespace:
-        return SimpleNamespace(video_keys=self.video_keys)
+        return SimpleNamespace(
+            video_keys=self.video_keys,
+            features={
+                "observation.state": {"shape": [2], "names": [["left_x", "left_y"]]},
+                "action": {"shape": [2], "names": [["left_x", "left_y"]]},
+            },
+        )
 
     def read_episode_frames(self, episode_index: int) -> list[FakeFrame]:
         assert episode_index == 7
@@ -34,7 +40,12 @@ class FakeReader:
 
     def episode(self, episode_index: int) -> SimpleNamespace:
         assert episode_index == 7
-        return SimpleNamespace(tasks=["Clear the desktop"], subtasks=[])
+        return SimpleNamespace(
+            tasks=["Clear the desktop"],
+            subtasks=[],
+            video_start_seconds={key: 0.0 for key in self.video_keys},
+            video_end_seconds={key: 0.2 for key in self.video_keys},
+        )
 
     def video_path(self, episode_index: int, video_key: str) -> Path:
         self.video_path_calls.append((episode_index, video_key))
@@ -50,6 +61,7 @@ def install_fake_rerun(monkeypatch, fail_missing_video: bool = False):
             self.logged_paths: list[str] = []
             self.logged_values: list[object] = []
             self.column_paths: list[str] = []
+            self.column_calls: list[tuple[str, dict]] = []
             self.blueprints: list[object] = []
             streams.append(self)
 
@@ -60,8 +72,9 @@ def install_fake_rerun(monkeypatch, fail_missing_video: bool = False):
             self.logged_paths.append(path)
             self.logged_values.append(_value)
 
-        def send_columns(self, path: str, **_kwargs) -> None:
+        def send_columns(self, path: str, **kwargs) -> None:
             self.column_paths.append(path)
+            self.column_calls.append((path, kwargs))
 
         def send_blueprint(self, blueprint: object) -> None:
             self.blueprints.append(blueprint)
@@ -75,13 +88,11 @@ def install_fake_rerun(monkeypatch, fail_missing_video: bool = False):
                 raise FileNotFoundError(path)
             self.path = path
 
-        def read_frame_timestamps_nanos(self) -> list[int]:
-            return [0, 20_000_000]
-
     rr = ModuleType("rerun")
     rr.RecordingStream = FakeRecordingStream
     rr.AssetVideo = FakeAssetVideo
     rr.Scalars = lambda value: ("scalars", value)
+    rr.SeriesLines = lambda **kwargs: ("series-lines", kwargs)
     rr.TextDocument = lambda text, media_type=None: ("text-document", text, media_type)
     rr.TextLog = lambda text, level=None: ("text-log", text, level)
     rr.TextLogLevel = SimpleNamespace(INFO="INFO")
@@ -144,6 +155,8 @@ def test_create_episode_recording_logs_every_video_key(monkeypatch, tmp_path: Pa
         "action",
         "observation/state",
         "action",
+        "observation/state",
+        "action",
         "observation/videos/cam_high",
         "observation/videos/cam_left_wrist",
         "observation/videos/cam_low",
@@ -160,6 +173,34 @@ def test_create_episode_recording_logs_every_video_key(monkeypatch, tmp_path: Pa
     assert "text-document-view" in names
     assert "state-timeline-view" not in names
     assert "text-log-view" not in names
+
+
+def test_create_episode_recording_offsets_video_frames_by_episode_start(monkeypatch, tmp_path: Path) -> None:
+    streams = install_fake_rerun(monkeypatch)
+    reader = FakeReader()
+    video_key = "observation.images.cam_high"
+    reader.video_keys = [video_key]
+    video_path = tmp_path / "cam_high.mp4"
+    video_path.write_bytes(b"fake video")
+    reader.video_path = lambda episode_index, key: video_path
+    # 该集在 LeRobot v3 的共享 mp4 里从 50.8 秒开始
+    reader.episode = lambda episode_index: SimpleNamespace(
+        tasks=["Clear the desktop"],
+        subtasks=[],
+        video_start_seconds={video_key: 50.8},
+        video_end_seconds={video_key: 53.74},
+    )
+
+    create_episode_recording(reader, episode_index=7, output_path=tmp_path / "episode.rrd")
+
+    path, kwargs = streams[0].column_calls[0]
+    assert path == "observation/videos/cam_high"
+    # episode_time 用集内时间(0.0 / 0.02 秒),和曲线同域
+    assert kwargs["indexes"][0][2]["duration"] == [0.0, 0.02]
+    # 帧引用要加上本集在共享 mp4 里的起始偏移 50.8 秒。
+    # 走的是兜底分支: 这里的假 mp4 转不了码, browser_playable_video 退回原文件、
+    # 偏移原样保留。真视频裁切成功时偏移是 0.0(片段起点即集内 0), 别照这个断言推。
+    assert kwargs["columns"][1] == [50_800_000_000, 50_820_000_000]
 
 
 def test_create_episode_recording_logs_task_and_subtask_annotations(monkeypatch, tmp_path: Path) -> None:
@@ -189,6 +230,8 @@ def test_create_episode_recording_logs_task_and_subtask_annotations(monkeypatch,
                 is_mistake=False,
             ),
         ],
+        video_start_seconds={key: 0.0 for key in reader.video_keys},
+        video_end_seconds={key: 0.2 for key in reader.video_keys},
     )
 
     create_episode_recording(reader, episode_index=7, output_path=tmp_path / "episode.rrd")
@@ -219,3 +262,98 @@ def test_create_episode_recording_skips_missing_video_assets(monkeypatch, tmp_pa
     recording = streams[0]
     assert "observation/videos/top_head" not in recording.logged_paths
     assert "annotations/task" in recording.logged_paths
+
+
+def series_line_names(recording) -> dict[str, list[str]]:
+    return {
+        path: value[1]["names"]
+        for path, value in zip(recording.logged_paths, recording.logged_values)
+        if value[0] == "series-lines"
+    }
+
+
+def series_lines(recording) -> dict[str, dict]:
+    return {
+        path: value[1]
+        for path, value in zip(recording.logged_paths, recording.logged_values)
+        if value[0] == "series-lines"
+    }
+
+
+def test_create_episode_recording_labels_series_with_feature_names(monkeypatch, tmp_path: Path) -> None:
+    """图例写维度名,而不是 action[0]/state[0] 这种下标。
+
+    套一层的 [[...]]、一个维度一个单元组的 [[...], [...]]、分组的 {"motors": [...]}
+    都要能拆出来。
+    """
+    streams = install_fake_rerun(monkeypatch)
+    reader = FakeReader()
+    reader.video_keys = []
+    reader.metadata = lambda: SimpleNamespace(
+        video_keys=[],
+        features={
+            "observation.state": {"names": [["left_x"], ["left_y"]]},
+            "action": {"names": {"motors": ["left_q1", "left_q2"]}},
+        },
+    )
+
+    create_episode_recording(reader, episode_index=7, output_path=tmp_path / "episode.rrd")
+
+    assert series_line_names(streams[0]) == {
+        "observation/state": ["left_x", "left_y"],
+        "action": ["left_q1", "left_q2"],
+    }
+
+
+def test_create_episode_recording_keeps_indices_when_names_mismatch_dimension(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """名字数量对不上维度就整个丢掉,否则名字会错位贴到别的曲线上。"""
+    streams = install_fake_rerun(monkeypatch)
+    reader = FakeReader()
+    reader.video_keys = []
+    reader.metadata = lambda: SimpleNamespace(
+        video_keys=[],
+        features={
+            "observation.state": {"names": [["left_x"]]},
+            "action": {"names": None},
+        },
+    )
+
+    create_episode_recording(reader, episode_index=7, output_path=tmp_path / "episode.rrd")
+
+    assert series_line_names(streams[0]) == {}
+
+
+def test_create_episode_recording_colors_left_arm_warm_and_right_arm_cool(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """16 条线用默认配色分不出"这是哪只手臂",靠冷暖先把左右臂分成两组。"""
+    streams = install_fake_rerun(monkeypatch)
+    reader = FakeReader()
+    reader.video_keys = []
+    names = [f"left_j{index}" for index in range(7)] + ["left_gripper"]
+    names += [f"right_j{index}" for index in range(7)] + ["right_gripper"]
+    reader.metadata = lambda: SimpleNamespace(
+        video_keys=[],
+        features={
+            "observation.state": {"names": [names]},
+            "action": {"names": [names]},
+        },
+    )
+    vector = [float(index) for index in range(16)]
+    reader.read_episode_frames = lambda episode_index: [
+        FakeFrame(timestamp=0.0, observation_state=list(vector), action=list(vector)),
+    ]
+
+    create_episode_recording(reader, episode_index=7, output_path=tmp_path / "episode.rrd")
+
+    lines = series_lines(streams[0])
+    assert set(lines) == {"observation/state", "action"}
+    for kwargs in lines.values():
+        colors = kwargs["colors"]
+        # 颜色条数必须和维度数一致,否则 Rerun 会把颜色按错位的顺序贴上去
+        assert len(kwargs["names"]) == len(colors) == 16
+        assert len(set(colors)) == 16
+        assert all(red > blue for red, _green, blue in colors[:8])  # 左臂暖
+        assert all(blue > red for red, _green, blue in colors[8:])  # 右臂冷

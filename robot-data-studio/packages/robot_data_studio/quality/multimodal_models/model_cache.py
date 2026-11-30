@@ -167,17 +167,33 @@ class ModelCache:
         return target
 
     def remove(self, model_id: str) -> None:
-        """删除本地缓存的模型"""
+        """删除本地缓存的模型。
+
+        ``model_id`` 是从 URL 里来的, 而 ``get_path`` 只是把它拼成 ``cache_dir/f"{id}.onnx"``
+        —— 不校验的话 ``../../x`` 就是一个能删缓存目录外任意文件的原语(跟 download 一样,
+        先要求它是个已注册的模型, 而不是「一个能拼成路径的字符串」)。
+        """
+        if model_id not in _MODEL_REGISTRY:
+            raise ValueError(f"未知模型: {model_id}")
         target = self.get_path(model_id)
         if target.exists():
             target.unlink()
             logger.info("已删除模型: %s", model_id)
 
     def clear(self) -> list[str]:
-        """清空所有本地缓存的模型，返回被删除的模型 ID 列表"""
-        removed = self.list_cached()
-        for model_id in removed:
-            self.remove(model_id)
+        """清空所有本地缓存的模型，返回被删除的模型 ID 列表。
+
+        缓存目录里可能有手工放进去的 .onnx, 它们不在注册表里、``remove`` 会拒掉 —— 这里
+        跳过而不是让整个 clear 挂掉。
+        """
+        removed: list[str] = []
+        for model_id in self.list_cached():
+            try:
+                self.remove(model_id)
+            except ValueError:
+                logger.warning("skip unregistered cached file: %s", model_id)
+                continue
+            removed.append(model_id)
         return removed
 
 

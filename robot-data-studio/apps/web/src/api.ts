@@ -57,6 +57,33 @@ export type QualityFinding = {
   message: string;
 };
 
+export type ReviewStage = "pending" | "verified" | "approved" | "rejected";
+export type ReviewAction = "verify" | "approve" | "reject";
+
+export type Actor = {
+  uuid: string | null;
+  name: string | null;
+  email: string | null;
+  role: string | null;
+  anonymous: boolean;
+};
+
+export type StageDecision = {
+  action: ReviewAction;
+  actor: Actor;
+  at: string;
+  note: string | null;
+};
+
+/** 两段式留痕。manual 是老接口的直接裁决 —— 它没有经过核验, 界面上要说清这一点。 */
+export type EpisodeReview = {
+  verification: StageDecision | null;
+  approval: StageDecision | null;
+  manual: StageDecision | null;
+  stage: ReviewStage;
+  rejected_at: "verification" | "approval" | "manual" | null;
+};
+
 export type EpisodeQualityResult = {
   episode_index: number;
   score: number | null;
@@ -67,6 +94,7 @@ export type EpisodeQualityResult = {
   per_attribute_scores: Record<string, number>;
   findings: QualityFinding[];
   review_note: string | null;
+  review: EpisodeReview | null;
   updated_at: string;
 };
 
@@ -93,6 +121,30 @@ export type CleaningRun = {
   run_id: string;
   status: "queued" | "running" | "succeeded" | "failed";
   summary: CleaningSummary;
+};
+
+export type TrainImpact = "A" | "B" | "C" | "D";
+export type Fixability = "auto" | "manual" | "external";
+
+export type BenefitRow = {
+  code: string;
+  train_impact: TrainImpact;
+  fixability: Fixability;
+  repair_cost: number;
+  severity: QualityFinding["severity"];
+  affected_episodes: number;
+  prevalence: number;
+  priority: number;
+  known: boolean;
+  note: string;
+  sample_messages: string[];
+};
+
+export type BenefitReport = {
+  total_episodes: number;
+  scored_episodes: number;
+  rows: BenefitRow[];
+  unknown_codes: string[];
 };
 
 export type ExportResult = {
@@ -278,6 +330,69 @@ export type CleaningRuleConfig = {
   quality_weights: Record<string, number>;
 };
 
+export type ScannedDataset = {
+  path: string;
+  name: string;
+  /** unmapped_hdf5 = 认得出是 HDF5 但没有可用的适配器, 正需要一份字段映射。 */
+  kind: "dataset" | "unmapped_hdf5";
+  format: string | null;
+  format_label: string | null;
+  size_bytes: number;
+  total_episodes: number | null;
+  total_frames: number | null;
+  fps: number | null;
+  duration_seconds: number | null;
+  video_keys: string[];
+  scalar_keys: string[];
+  robot_type: string | null;
+  has_fieldmap: boolean;
+  error: string | null;
+};
+
+export type ScanResult = {
+  root: string;
+  scanned_at: string;
+  total_size_bytes: number;
+  dataset_count: number;
+  unmapped_count: number;
+  truncated: boolean;
+  datasets: ScannedDataset[];
+};
+
+export type HDF5Node = {
+  path: string;
+  kind: "group" | "dataset";
+  shape: number[] | null;
+  dtype: string | null;
+  attrs: Record<string, string>;
+};
+
+export type HDF5FieldMapping = {
+  version: number;
+  /** 一文件一集时用, 多个模式逗号分隔 */
+  episode_glob: string;
+  /** 一文件多集时用, 如 data/demo_* */
+  episode_group: string | null;
+  action_dataset: string;
+  state_dataset: string | null;
+  timestamp_dataset: string | null;
+  image_dataset: string | null;
+  fps: number;
+  robot_type: string;
+};
+
+export type HDF5Structure = {
+  path: string;
+  inspected_file: string | null;
+  file_count: number;
+  truncated: boolean;
+  nodes: HDF5Node[];
+  suggestions: Record<string, string | null>;
+  suggested_fieldmap: HDF5FieldMapping;
+  fieldmap_path: string;
+  existing_fieldmap: HDF5FieldMapping | null;
+};
+
 function normalizeFilesystemPath(path: string) {
   return path.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
 }
@@ -460,6 +575,13 @@ export function warmRecording(projectId: string, episodeIndex: number) {
   );
 }
 
+export function createMontage(projectId: string, episodeIndex: number) {
+  return request<{ montage_url: string }>(
+    `/api/projects/${projectId}/episodes/${episodeIndex}/montage`,
+    { method: "POST" },
+  );
+}
+
 export function exportDataset(projectId: string, episodeIndexes: number[], format: string, outputDir = "") {
   const normalizedOutputDir = normalizeFilesystemPath(outputDir);
   return request<ExportResult>(`/api/projects/${projectId}/exports`, {
@@ -470,6 +592,77 @@ export function exportDataset(projectId: string, episodeIndexes: number[], forma
       options: normalizedOutputDir ? { output_dir: normalizedOutputDir } : {},
     }),
   });
+}
+
+export type MissionOption = { uuid: string; name: string };
+
+/** 归档的结局。skipped = 结果没变过, 不必重传。 */
+export type ArchiveItemStatus = "archived" | "failed" | "skipped";
+
+export type ArchiveItem = {
+  episode_index: number;
+  status: ArchiveItemStatus;
+  filename: string;
+  file_uuid: string | null;
+  error: string | null;
+};
+
+/** 落盘的那一份。字段比 ArchiveItem 多, 因为它是「上次传的到底是哪个文件」的凭据。 */
+export type ArchiveEntry = {
+  episode_index: number;
+  status: "archived" | "failed";
+  filename: string;
+  mission_uuid: string | null;
+  file_uuid: string | null;
+  md5: string | null;
+  source_updated_at: string | null;
+  archived_at: string | null;
+  error: string | null;
+};
+
+export type ArchiveState = {
+  mission_uuid: string | null;
+  dataset_name: string;
+  items: ArchiveEntry[];
+  summary: { archived: number; failed: number; passed: number };
+};
+
+export function listProjectMissions(projectId: string, projectUuid?: string | null) {
+  const query = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
+  return request<{ project_uuid: string | null; missions: MissionOption[] }>(
+    `/api/projects/${projectId}/missions${query}`,
+  );
+}
+
+export function getArchiveState(projectId: string) {
+  return request<ArchiveState>(`/api/projects/${projectId}/archive`);
+}
+
+export function setArchiveMission(projectId: string, missionUuid: string) {
+  return request<{ mission_uuid: string; dataset_name: string }>(
+    `/api/projects/${projectId}/archive/config`,
+    { method: "PUT", body: JSON.stringify({ mission_uuid: missionUuid }) },
+  );
+}
+
+export function archiveEpisodes(
+  projectId: string,
+  episodeIndexes: number[],
+  missionUuid: string,
+  options: { projectUuid?: string | null; force?: boolean } = {},
+) {
+  return request<{ mission_uuid: string; results: ArchiveItem[] }>(
+    `/api/projects/${projectId}/archive`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        episode_indexes: episodeIndexes,
+        mission_uuid: missionUuid,
+        ...(options.projectUuid ? { project_uuid: options.projectUuid } : {}),
+        ...(options.force ? { force: true } : {}),
+      }),
+    },
+  );
 }
 
 export function runCleaning(
@@ -488,6 +681,10 @@ export function runCleaning(
       ...(episodeIndexes ? { episode_indexes: episodeIndexes } : {}),
     }),
   });
+}
+
+export function fetchBenefitReport(projectId: string) {
+  return request<BenefitReport>(`/api/projects/${projectId}/benefit`);
 }
 
 export function saveVlmSettings(projectId: string, settings: VlmSettings) {
@@ -509,13 +706,15 @@ function writableVlmSettings(settings: VlmSettings) {
 export function updateEpisodeDecision(
   projectId: string,
   episodeIndex: number,
-  status: Exclude<CleaningStatus, "unscored">,
+  decision:
+    | { action: ReviewAction; note?: string }
+    | { status: Exclude<CleaningStatus, "unscored">; note?: string },
 ) {
   return request<EpisodeQualityResult>(
     `/api/projects/${projectId}/episodes/${episodeIndex}/decision`,
     {
       method: "PATCH",
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(decision),
     },
   );
 }
@@ -644,4 +843,169 @@ export async function uploadKinematicsUrdf(projectId: string, file: File) {
     throw new Error(body.detail ?? "Request failed");
   }
   return response.json() as Promise<{ filename: string; path: string }>;
+}
+
+export function scanDatasets(path: string, limit = 500) {
+  return request<ScanResult>("/api/datasets/scan", {
+    method: "POST",
+    body: JSON.stringify({ path: normalizeFilesystemPath(path), limit }),
+  });
+}
+
+export function inspectDataset(path: string) {
+  return request<HDF5Structure>(
+    `/api/datasets/inspect?path=${encodeURIComponent(normalizeFilesystemPath(path))}`,
+  );
+}
+
+export function readFieldMap(path: string) {
+  return request<HDF5FieldMapping>(
+    `/api/datasets/fieldmap?path=${encodeURIComponent(normalizeFilesystemPath(path))}`,
+  );
+}
+
+export function saveFieldMap(path: string, mapping: HDF5FieldMapping) {
+  return request<{ fieldmap_path: string; episode_count: number }>("/api/datasets/fieldmap", {
+    method: "PUT",
+    body: JSON.stringify({ path: normalizeFilesystemPath(path), mapping }),
+  });
+}
+
+export type FsEntry = {
+  name: string;
+  path: string;
+  kind: "dir" | "hdf5";
+  size_bytes: number;
+  has_fieldmap: boolean;
+};
+
+export type FsListing = {
+  path: string;
+  parent: string | null;
+  entries: FsEntry[];
+  truncated: boolean;
+};
+
+/** 传空路径时后端从 samples 目录开始列。 */
+export function listDirectory(path: string) {
+  const cleaned = normalizeFilesystemPath(path);
+  const query = cleaned ? `?path=${encodeURIComponent(cleaned)}` : "";
+  return request<FsListing>(`/api/fs/list${query}`);
+}
+
+// ── 训练 ──────────────────────────────────────────────────────────────
+//
+// 训练跨整个语料, 所以走顶层的 /api/training/*, 不挂在某个 project 下面。
+
+export type TrainingState =
+  | "pending"
+  | "launching"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "stopped"
+  | "lost";
+
+export type GpuInfo = {
+  index: number;
+  uuid: string;
+  name: string;
+  memory_total_mb: number;
+  memory_used_mb: number;
+  memory_free_mb: number;
+  utilization: number | null;
+  processes: string[];
+  reserved_by: string | null;
+  eligible: boolean;
+  reason: string | null;
+};
+
+export type TrainingConfigInfo = {
+  config_id: string;
+  path: string;
+};
+
+export type TrainingCheckpoint = {
+  step: number;
+  path: string;
+  has_hf_ckpt: boolean;
+  created_at: string | null;
+};
+
+export type TrainingSpec = {
+  config_id: string;
+  run_name: string;
+  gpu_indexes: number[];
+  max_steps: number;
+  resume_from: string | null;
+};
+
+export type TrainingJob = {
+  id: string;
+  spec: TrainingSpec;
+  project_ids: string[];
+  state: TrainingState;
+  run_dir: string;
+  pid: number | null;
+  pgid: number | null;
+  boot_id: string | null;
+  exit_code: number | null;
+  log_offset: number;
+  last_step: number | null;
+  last_loss: number | null;
+  checkpoints: TrainingCheckpoint[];
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CreateTrainingJobRequest = {
+  config_id: string;
+  run_name: string;
+  gpu_count: number;
+  max_steps: number;
+  project_ids?: string[];
+};
+
+export type TrainingLogChunk = {
+  text: string;
+  offset: number;
+};
+
+export function listTrainingGpus() {
+  return request<GpuInfo[]>("/api/training/gpus");
+}
+
+export function listTrainingConfigs() {
+  return request<TrainingConfigInfo[]>("/api/training/configs");
+}
+
+export function listTrainingJobs() {
+  return request<TrainingJob[]>("/api/training/jobs");
+}
+
+export function createTrainingJob(body: CreateTrainingJobRequest) {
+  return request<TrainingJob>("/api/training/jobs", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function stopTrainingJob(jobId: string) {
+  return request<TrainingJob>(`/api/training/jobs/${jobId}/stop`, { method: "POST" });
+}
+
+/** 204 无正文, 所以不能走 request() —— 它一定会去 parse json。 */
+export async function deleteTrainingJob(jobId: string): Promise<void> {
+  const response = await fetchWithAuth(apiUrl(`/api/training/jobs/${jobId}`), {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ detail: response.statusText }));
+    throw new Error(body.detail ?? "Request failed");
+  }
+}
+
+export function getTrainingLogs(jobId: string, offset = 0) {
+  return request<TrainingLogChunk>(`/api/training/jobs/${jobId}/logs?offset=${offset}`);
 }

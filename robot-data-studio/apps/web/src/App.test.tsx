@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import App from "./App";
+import type { EpisodeReview } from "./api";
 
 vi.mock("@rerun-io/web-viewer", () => ({
   WebViewer: class {
@@ -33,8 +34,29 @@ function installMemoryStorage() {
 }
 
 function renderApp() {
+  // App 挂载时会无条件拉 /api/formats 和 /api/dataset-paths(datasetPathsQuery 没有 enabled)。
+  // 后者只是导入页的下拉列表,和被测流程无关,却会白吃掉 mock 队列里的一格,让整套用例错位。
+  // 这里预置进 query cache(配合 staleTime 60s 不会重取),队列就只剩用例真正关心的请求。
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(["dataset-paths"], []);
+  // 导入之后归档面板与归档徽标各会拉一次(/archive 与 /missions)。它们同样和被测流程无关,
+  // 但 queryKey 里带着导入后才知道的 projectId, 没法像 dataset-paths 那样直接塞缓存 ——
+  // 改用 query defaults: 键前缀匹配上就生效, 给一份空数据 + staleTime 无限, 永远不去打 mock 队列。
+  queryClient.setQueryDefaults(["archive"], {
+    staleTime: Infinity,
+    initialData: {
+      mission_uuid: null,
+      dataset_name: "",
+      items: [],
+      summary: { archived: 0, failed: 0, passed: 0 },
+    },
+  });
+  queryClient.setQueryDefaults(["missions"], {
+    staleTime: Infinity,
+    initialData: { project_uuid: null, missions: [] },
+  });
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queryClient}>
       <App />
     </QueryClientProvider>,
   );
@@ -51,11 +73,15 @@ test("episode list fills the remaining sidebar height instead of ending early", 
   expect(stylesCss).toContain(".episode-list { min-height: 0; overflow: auto;");
   expect(stylesCss).not.toContain(".episode-list { height: 620px;");
   expect(stylesCss).toContain("flex-direction: column;");
-  expect(stylesCss).toContain(".viewer-stage { flex: 0 0 530px; min-height: 0; height: 530px;");
+  expect(stylesCss).toContain(
+    ".viewer-stage { flex: 0 0 auto; min-height: 0; height: clamp(530px, 72vh, 900px);",
+  );
   expect(stylesCss).toContain("margin-top: auto;");
 });
 
 async function importDatasetForTest(user: ReturnType<typeof userEvent.setup>, path = "/tmp/pusht") {
+  // 导入表单只在「导入 dataset」这一页上；有的用例先去了 VLM 页，所以这里先切回来。
+  await user.click(screen.getByRole("tab", { name: "Import dataset" }));
   fireEvent.change(screen.getByLabelText("Dataset path"), { target: { value: path } });
   await user.click(screen.getByRole("button", { name: "Import dataset" }));
 }
@@ -69,6 +95,7 @@ async function clearDefaultSidebarFilters(user: ReturnType<typeof userEvent.setu
   await user.click(filters.getByLabelText("Sudden change"));
   await user.click(filters.getByLabelText("Extreme value"));
   await user.click(filters.getByLabelText("Metadata completeness"));
+  await user.click(filters.getByLabelText("Multi-modal alignment"));
 }
 
 beforeEach(() => {
@@ -76,6 +103,10 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   installMemoryStorage();
   window.localStorage.clear();
+  // 用例是按「导入页为默认 + 英文文案」写的,而 App 现在的默认页是「数据集质检」、
+  // 默认语言是 zh(readStoredLanguage 为空时回退 "zh")。真实产品里这些也由主站 iframe
+  // 用 URL 参数传进来,所以这里显式钉住,而不是去改 60 多个用例的定位文案。
+  window.history.replaceState({}, "", "/?page=import&lang=en");
 });
 
 test("starts with an empty dataset path and prompts for a local dataset", async () => {
@@ -106,15 +137,72 @@ test("defaults to English and switches fixed UI copy to Chinese while preserving
   );
   renderApp();
 
-  expect(await screen.findByRole("button", { name: "Import dataset" })).toBeInTheDocument();
+  // 空态文案属于「数据集质检」页、导入表单按钮属于「导入 dataset」页，两者不再同屏。
+  await user.click(await screen.findByRole("tab", { name: "Dataset QC" }));
   expect(screen.getByText("Open a robot dataset")).toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "中文" }));
 
-  expect(screen.getByRole("button", { name: "导入 dataset" })).toBeInTheDocument();
   expect(screen.getByText("打开 robot dataset")).toBeInTheDocument();
   expect(screen.getByText("输入本地 dataset 路径后，即可检查并清洗 robot episodes。")).toBeInTheDocument();
   expect(window.localStorage.getItem("robot-data-studio-language")).toBe("zh");
+
+  await user.click(screen.getByRole("tab", { name: "导入 dataset" }));
+  expect(screen.getByRole("button", { name: "导入 dataset" })).toBeInTheDocument();
+});
+
+test("hands an unmapped HDF5 folder from the batch scan over to the field map editor", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => formatsResponse(),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          root: "/data/robot",
+          scanned_at: "2026-09-22 12:00:00",
+          total_size_bytes: 1024,
+          dataset_count: 0,
+          unmapped_count: 1,
+          truncated: false,
+          datasets: [
+            {
+              path: "/data/robot/legacy",
+              name: "legacy",
+              kind: "unmapped_hdf5",
+              format: null,
+              format_label: null,
+              size_bytes: 1024,
+              total_episodes: null,
+              total_frames: null,
+              fps: null,
+              duration_seconds: null,
+              video_keys: [],
+              scalar_keys: [],
+              robot_type: null,
+              has_fieldmap: false,
+              error: "UnsupportedDatasetFormat: no adapter",
+            },
+          ],
+        }),
+      }),
+  );
+  renderApp();
+
+  await user.click(await screen.findByRole("tab", { name: "Batch scan" }));
+  fireEvent.change(screen.getByLabelText("Root path"), { target: { value: "/data/robot" } });
+  await user.click(screen.getByRole("button", { name: "Scan" }));
+
+  await user.click(await screen.findByRole("button", { name: "Configure field map" }));
+
+  // 扫描页认不出的目录一键落到字段映射页并带上路径 —— 这就是私有格式的接入入口。
+  expect(screen.getByText("HDF5 field map")).toBeInTheDocument();
+  expect(screen.getByLabelText("Dataset path")).toHaveValue("/data/robot/legacy");
 });
 
 test("imports a dataset and renders its episodes", async () => {
@@ -420,6 +508,45 @@ test("shows export errors in the viewer instead of failing silently", async () =
   expect(await screen.findByText("Export output directory must be a directory")).toBeInTheDocument();
 });
 
+test("builds a montage video for the selected episode and plays it inline", async () => {
+  const user = userEvent.setup();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => formatsResponse() })
+    .mockResolvedValueOnce({ ok: true, json: async () => projectResponse() })
+    .mockResolvedValueOnce({ ok: true, json: async () => episodesResponse() })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ montage_url: "/api/artifacts/project-1-episode-000000-montage-abcd.mp4" }),
+    });
+  vi.stubGlobal("fetch", fetch);
+  renderApp();
+
+  await importDatasetForTest(user);
+  await user.click(await screen.findByRole("button", { name: "Export montage video" }));
+
+  expect(fetch).toHaveBeenLastCalledWith(
+    "/api/projects/project-1/episodes/0/montage",
+    expect.objectContaining({ method: "POST" }),
+  );
+  // 视频源必须过 apiUrl(): 根绝对的 /api/ 在子应用里会打到 NestJS 上。
+  const video = await screen.findByLabelText("Montage video");
+  expect(video.tagName).toBe("VIDEO");
+  expect(video).toHaveAttribute(
+    "src",
+    "/api/artifacts/project-1-episode-000000-montage-abcd.mp4",
+  );
+  // 预览要贴着生成它的按钮, 不能被甩到页面最下面去。
+  const panel = video.closest(".export-panel");
+  const preview = video.closest(".montage-preview");
+  expect(panel).not.toBeNull();
+  expect(preview).not.toBeNull();
+  const children = Array.from(panel!.children);
+  const actions = children.findIndex((child) => child.classList.contains("export-montage"));
+  expect(actions).toBeGreaterThanOrEqual(0);
+  expect(children.indexOf(preview!)).toBe(actions + 1);
+});
+
 test("resizes the quality report panel by dragging the workspace separator", async () => {
   const user = userEvent.setup();
   const fetch = vi
@@ -580,7 +707,7 @@ test("exports the current filtered episode list", async () => {
   vi.stubGlobal("fetch", fetch);
   renderApp();
 
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
   await user.click(screen.getByLabelText("Enable VLM"));
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
@@ -762,7 +889,7 @@ test("filtering episodes from the sidebar does not change enabled cleaning rules
     "/api/projects/project-1/pipeline/runs/stream",
     expect.objectContaining({
       method: "POST",
-      body: expect.stringContaining('"enabled_filter_stages":["visual_quality","sudden_change","state_action_alignment","extreme_value","metadata_completeness"]'),
+      body: expect.stringContaining('"enabled_filter_stages":["visual_quality","sudden_change","state_action_alignment","extreme_value","metadata_completeness","multimodal_alignment"]'),
     }),
   );
 });
@@ -883,7 +1010,7 @@ test("opens a compact dataset cleaning report after a full pipeline run", async 
   await user.click(screen.getByRole("button", { name: "Inspect episodes" }));
   expect(await screen.findByRole("heading", { name: "Episode 000000" })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Cleaning summary" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "View report" }));
+  await user.click(screen.getByRole("button", { name: "View cleaning report" }));
   expect(await screen.findByRole("heading", { name: "Cleaning Report" })).toBeInTheDocument();
 
   statusStrip = document.querySelector(".report-status-strip");
@@ -891,8 +1018,64 @@ test("opens a compact dataset cleaning report after a full pipeline run", async 
   await user.click(within(statusStrip as HTMLElement).getByRole("button", { name: /#000000/ }));
   expect(await screen.findByRole("heading", { name: "Episode 000000" })).toBeInTheDocument();
   expect(await screen.findByRole("heading", { name: "Rerun replay is ready to build" })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "View report" }));
+  await user.click(screen.getByRole("button", { name: "View cleaning report" }));
   expect(await screen.findByRole("heading", { name: "Cleaning Report" })).toBeInTheDocument();
+});
+
+test("replay in Rerun leaves the cleaning report and opens the viewer", async () => {
+  window.history.replaceState({}, "", "/?page=import&lang=en");
+  const user = userEvent.setup();
+  const fetchMock = installRouteFetch();
+  renderApp();
+
+  await runPipelineIntoReportMode(user);
+  await user.click(screen.getByRole("button", { name: "Replay in Rerun" }));
+
+  await waitFor(() => expect(document.querySelector(".rerun-shell")).not.toBeNull());
+  expect(document.querySelector(".cleaning-report-dashboard")).toBeNull();
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining("/api/projects/project-1/episodes/0/recording"),
+    expect.objectContaining({ method: "POST" }),
+  );
+
+  await user.click(screen.getByRole("button", { name: "View cleaning report" }));
+  expect(await screen.findByRole("heading", { name: "Cleaning Report" })).toBeInTheDocument();
+  expect(document.querySelector(".rerun-shell")).toBeNull();
+});
+
+test("the cleaning report entry point is hidden while the report is already open", async () => {
+  window.history.replaceState({}, "", "/?page=import&lang=en");
+  const user = userEvent.setup();
+  installRouteFetch();
+  renderApp();
+
+  // 整库跑完会自动进报告页
+  await runPipelineIntoReportMode(user);
+  expect(document.querySelector(".cleaning-report-dashboard")).not.toBeNull();
+  // 报告已经打开了还留着入口按钮的话，点了只会重渲染同一页 —— 看起来就是"没反应"。
+  expect(screen.queryByRole("button", { name: "View cleaning report" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Inspect episodes" }));
+  await waitFor(() => expect(document.querySelector(".cleaning-report-dashboard")).toBeNull());
+
+  await user.click(screen.getByRole("button", { name: "View cleaning report" }));
+  expect(await screen.findByRole("heading", { name: "Cleaning Report" })).toBeInTheDocument();
+});
+
+test("opening a sidebar filter leaves the cleaning report", async () => {
+  window.history.replaceState({}, "", "/?page=import&lang=en");
+  const user = userEvent.setup();
+  installRouteFetch();
+  renderApp();
+
+  await runPipelineIntoReportMode(user);
+
+  const episodePanel = document.querySelector(".episode-panel");
+  expect(episodePanel).not.toBeNull();
+  await user.click(within(episodePanel as HTMLElement).getByRole("button", { name: "Visual quality" }));
+
+  await waitFor(() => expect(document.querySelector(".filter-detail-shell")).not.toBeNull());
+  expect(document.querySelector(".cleaning-report-dashboard")).toBeNull();
 });
 
 test("loads report signals and switches the gripper episode", async () => {
@@ -1188,7 +1371,7 @@ test("checks visible episodes in a cleaning status folder for export", async () 
   );
 });
 
-test("marks a review episode as passed", async () => {
+test("records a verification that does not yet change the episode status", async () => {
   const user = userEvent.setup();
   const fetch = vi
     .fn()
@@ -1209,9 +1392,15 @@ test("marks a review episode as passed", async () => {
       ok: true,
       json: async () => ({
         ...cleaningSummary().results[0],
-        status: "passed",
-        source: "manual",
-        review_note: "Looks good",
+        review: reviewTrail({
+          verification: {
+            action: "verify",
+            actor: { uuid: null, name: null, email: null, role: null, anonymous: true },
+            at: "2026-09-22T12:00:00Z",
+            note: null,
+          },
+          stage: "verified",
+        }),
       }),
     });
   vi.stubGlobal("fetch", fetch);
@@ -1219,13 +1408,79 @@ test("marks a review episode as passed", async () => {
 
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
-  await user.click(await screen.findByRole("button", { name: "Pass" }));
+  await user.click(await screen.findByRole("button", { name: "Verify" }));
 
   expect(fetch).toHaveBeenLastCalledWith(
     "/api/projects/project-1/episodes/0/decision",
     expect.objectContaining({
       method: "PATCH",
-      body: JSON.stringify({ status: "passed" }),
+      body: JSON.stringify({ action: "verify" }),
+    }),
+  );
+});
+
+test("approving is only offered after the episode has been verified", async () => {
+  const user = userEvent.setup();
+  const approved = {
+    ...cleaningSummary().results[0],
+    status: "passed",
+    source: "manual",
+    review: reviewTrail({
+      verification: {
+        action: "verify",
+        actor: { uuid: null, name: null, email: null, role: null, anonymous: true },
+        at: "2026-09-22T12:00:00Z",
+        note: null,
+      },
+      approval: {
+        action: "approve",
+        actor: { uuid: null, name: null, email: null, role: null, anonymous: true },
+        at: "2026-09-22T12:05:00Z",
+        note: null,
+      },
+      stage: "approved",
+    }),
+  };
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => formatsResponse() })
+    .mockResolvedValueOnce({ ok: true, json: async () => projectResponse() })
+    .mockResolvedValueOnce({ ok: true, json: async () => episodesResponse() })
+    .mockResolvedValueOnce(pipelineJsonResponse())
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ...cleaningSummary().results[0],
+        review: reviewTrail({
+          verification: {
+            action: "verify",
+            actor: { uuid: null, name: null, email: null, role: null, anonymous: true },
+            at: "2026-09-22T12:00:00Z",
+            note: null,
+          },
+          stage: "verified",
+        }),
+      }),
+    })
+    .mockResolvedValueOnce({ ok: true, json: async () => approved });
+  vi.stubGlobal("fetch", fetch);
+  renderApp();
+
+  await importDatasetForTest(user);
+  await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
+
+  // 先核验: 这一步只留痕, 不该出现「批准」。
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole("button", { name: "Verify" }));
+
+  // 核验后停在原集, 直接给出「批准」—— 跳走的话用户还得自己找回来。
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+  expect(fetch).toHaveBeenLastCalledWith(
+    "/api/projects/project-1/episodes/0/decision",
+    expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ action: "approve" }),
     }),
   );
 });
@@ -1259,6 +1514,21 @@ test("advances to the next review episode after a manual decision", async () => 
       ok: true,
       json: async () => ({
         ...summary.results[0],
+        review: reviewTrail({
+          verification: {
+            action: "verify",
+            actor: { uuid: null, name: null, email: null, role: null, anonymous: true },
+            at: "2026-09-22T12:00:00Z",
+            note: null,
+          },
+          stage: "verified",
+        }),
+      }),
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        ...summary.results[0],
         status: "passed",
         source: "manual",
       }),
@@ -1274,7 +1544,8 @@ test("advances to the next review episode after a manual decision", async () => 
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
   await user.click(await screen.findByRole("button", { name: "Replay in Rerun" }));
-  await user.click(await screen.findByRole("button", { name: "Pass" }));
+  await user.click(await screen.findByRole("button", { name: "Verify" }));
+  await user.click(await screen.findByRole("button", { name: "Approve" }));
 
   expect(await screen.findByRole("heading", { name: "Episode 000001" })).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith(
@@ -1283,7 +1554,7 @@ test("advances to the next review episode after a manual decision", async () => 
   );
 });
 
-test("advances to the next passed episode after excluding from the pass folder", async () => {
+test("advances to the next passed episode after rejecting one from the pass folder", async () => {
   const user = userEvent.setup();
   const summary = cleaningSummary();
   summary.passed_count = 2;
@@ -1318,7 +1589,7 @@ test("advances to the next passed episode after excluding from the pass folder",
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
   await user.click(await screen.findByRole("button", { name: "Inspect episodes" }));
   await user.click(await screen.findByRole("button", { name: "Replay in Rerun" }));
-  await user.click(await screen.findByRole("button", { name: "Exclude" }));
+  await user.click(await screen.findByRole("button", { name: "Reject" }));
 
   expect(await screen.findByRole("heading", { name: "Episode 000001" })).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith(
@@ -1360,7 +1631,7 @@ test("stays on the current episode when its status folder is emptied by the deci
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
   await user.click(await screen.findByRole("button", { name: "Inspect episodes" }));
   await user.click(await screen.findByRole("button", { name: "Replay in Rerun" }));
-  await user.click(await screen.findByRole("button", { name: "Exclude" }));
+  await user.click(await screen.findByRole("button", { name: "Reject" }));
 
   await waitFor(() =>
     expect(fetch).toHaveBeenLastCalledWith(
@@ -1401,7 +1672,7 @@ test("filters cleaning results by search and finding type", async () => {
   );
   renderApp();
 
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
   await user.click(screen.getByLabelText("Enable VLM"));
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
@@ -1627,7 +1898,9 @@ test("switches between issue details for the selected episode", async () => {
   expect(await screen.findByRole("tab", { name: "Visual quality", selected: true })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Sudden change", selected: false })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Time sync", selected: false })).toBeInTheDocument();
-  expect(screen.getAllByRole("tab")).toHaveLength(3);
+  // 顶栏导航也是 role="tab"，这里只数「本集问题」那一组。
+  const issueTabs = document.querySelector(".episode-issue-tabs") as HTMLElement;
+  expect(within(issueTabs).getAllByRole("tab")).toHaveLength(3);
 
   await user.click(screen.getByRole("tab", { name: "Time sync" }));
 
@@ -1668,12 +1941,13 @@ test("hides manual decision buttons in filter detail before cleaning has run", a
   expect(await screen.findByRole("heading", { name: "Visual quality" })).toBeInTheDocument();
   const qualityPanel = document.querySelector(".quality-panel");
   expect(qualityPanel).not.toBeNull();
-  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Pass" })).not.toBeInTheDocument();
-  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Exclude" })).not.toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
   expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Rerun this episode" })).toBeInTheDocument();
 });
 
-test("marks the selected episode as passed from the filter detail quality panel", async () => {
+test("records a verification from the filter detail quality panel", async () => {
   const user = userEvent.setup();
   const fetch = vi
     .fn()
@@ -1711,13 +1985,13 @@ test("marks the selected episode as passed from the filter detail quality panel"
 
   const qualityPanel = document.querySelector(".quality-panel");
   expect(qualityPanel).not.toBeNull();
-  await user.click(within(qualityPanel as HTMLElement).getByRole("button", { name: "Pass" }));
+  await user.click(within(qualityPanel as HTMLElement).getByRole("button", { name: "Verify" }));
 
   expect(fetch).toHaveBeenLastCalledWith(
     "/api/projects/project-1/episodes/0/decision",
     expect.objectContaining({
       method: "PATCH",
-      body: JSON.stringify({ status: "passed" }),
+      body: JSON.stringify({ action: "verify" }),
     }),
   );
 });
@@ -1880,7 +2154,7 @@ test("sends VLM settings when running cleaning", async () => {
   vi.stubGlobal("fetch", fetch);
   renderApp();
 
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
   await user.click(screen.getByLabelText("Enable VLM"));
   await user.clear(screen.getByLabelText("VLM API Base URL"));
   await user.type(screen.getByLabelText("VLM API Base URL"), "http://localhost:11434/v1");
@@ -1906,6 +2180,7 @@ test("sends VLM settings when running cleaning", async () => {
           "state_action_alignment",
           "extreme_value",
           "metadata_completeness",
+          "multimodal_alignment",
         ],
         quality_weights: {
           visual_quality: 1.5,
@@ -1913,6 +2188,7 @@ test("sends VLM settings when running cleaning", async () => {
           state_action_alignment: 1.5,
           extreme_value: 2,
           metadata_completeness: 1,
+          multimodal_alignment: 1.5,
           task_success: 2,
         },
         vlm: {
@@ -2000,7 +2276,7 @@ test("shows all eight principles and keeps configurable checks off until configu
     "/api/projects/project-1/pipeline/runs/stream",
     expect.objectContaining({
       method: "POST",
-      body: expect.stringContaining('"enabled_filter_stages":["visual_quality","sudden_change","state_action_alignment","extreme_value","metadata_completeness"]'),
+      body: expect.stringContaining('"enabled_filter_stages":["visual_quality","sudden_change","state_action_alignment","extreme_value","metadata_completeness","multimodal_alignment"]'),
     }),
   );
   const body = JSON.parse(fetch.mock.calls.at(-1)?.[1]?.body as string);
@@ -2054,6 +2330,7 @@ test("sends selected cleaning rules and slider weights when running cleaning", a
           "state_action_alignment",
           "extreme_value",
           "metadata_completeness",
+          "multimodal_alignment",
         ],
         quality_weights: {
           visual_quality: 1.5,
@@ -2061,6 +2338,7 @@ test("sends selected cleaning rules and slider weights when running cleaning", a
           state_action_alignment: 2.5,
           extreme_value: 2,
           metadata_completeness: 1,
+          multimodal_alignment: 1.5,
         },
       }),
     }),
@@ -2133,7 +2411,7 @@ test("syncs VLM settings from the panel after a project is open", async () => {
   renderApp();
 
   await importDatasetForTest(user);
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
   await user.click(screen.getByLabelText("Enable VLM"));
   await user.clear(screen.getByLabelText("VLM API Base URL"));
   await user.type(screen.getByLabelText("VLM API Base URL"), "http://localhost:11434/v1");
@@ -2179,7 +2457,7 @@ test("loads saved VLM settings into the panel without exposing the API key", asy
   renderApp();
 
   await importDatasetForTest(user);
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
 
   expect(await screen.findByDisplayValue("qwen-vl-max")).toBeInTheDocument();
   expect(screen.getByDisplayValue("https://dashscope.aliyuncs.com/compatible-mode/v1")).toBeInTheDocument();
@@ -2222,7 +2500,7 @@ test("reloads saved VLM settings after a local edit has been saved", async () =>
   renderApp();
 
   await importDatasetForTest(user);
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
   expect(await screen.findByDisplayValue("initial-model")).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("VLM model"), { target: { value: "edited-model" } });
@@ -2236,8 +2514,8 @@ test("reloads saved VLM settings after a local edit has been saved", async () =>
     ),
   );
 
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
-  await user.click(screen.getByRole("button", { name: "VLM settings" }));
+  await user.click(screen.getByRole("tab", { name: "Dataset QC" }));
+  await user.click(screen.getByRole("tab", { name: "VLM settings" }));
 
   expect(await screen.findByDisplayValue("server-reloaded-model")).toBeInTheDocument();
 });
@@ -2402,7 +2680,7 @@ test("warms the recording for the selected episode in the background without bui
   );
 });
 
-test("shows only valid manual decisions for passed and excluded episodes", async () => {
+test("offers verification for every episode regardless of its automatic status", async () => {
   const user = userEvent.setup();
   vi.stubGlobal(
     "fetch",
@@ -2420,25 +2698,47 @@ test("shows only valid manual decisions for passed and excluded episodes", async
         ok: true,
         json: async () => episodesResponse(),
       })
-      .mockResolvedValueOnce(pipelineJsonResponse()),
+      .mockResolvedValueOnce(pipelineJsonResponse())
+      // 选中一集就会去预热 replay; 不给回应的话 mutation 直接抛错, 界面会在点击
+      // 尚未收尾时重渲染, 把按钮从脚下抽走。
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "warmed" }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "warmed" }) }),
   );
   renderApp();
 
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
-  await user.click((await screen.findAllByRole("button", { name: /#000002/ }))[0]);
+  // 选集会让整份列表重渲染, user-event 的指针序列追不上换掉的节点; 这里用同步点击。
+  fireEvent.click((await screen.findAllByRole("button", { name: /#000002/ }))[0]);
 
-  expect(screen.queryByRole("button", { name: "Pass" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Exclude" })).toBeInTheDocument();
+  // 自动通过也一样要人核验: 审核阶段看的是留痕, 不是 score。
+  expect(screen.getByRole("button", { name: "Verify" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 
-  await user.click(screen.getAllByRole("button", { name: /#000001/ })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: /#000001/ })[0]);
 
-  expect(screen.getByRole("button", { name: "Pass" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Exclude" })).not.toBeInTheDocument();
+  // 自动剔除的集也留一条核验入口 —— 人可能不同意自动判定。
+  expect(screen.getByRole("button", { name: "Verify" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 });
 
-test("shows only valid manual decisions in the filter detail quality panel", async () => {
+test("gates the filter detail quality panel on the review stage", async () => {
   const user = userEvent.setup();
+  const summary = cleaningSummary();
+  // 第 2 集已经过核验, 所以它的面板该给「批准」而不是「核验」。
+  summary.results[2] = {
+    ...summary.results[2],
+    review: reviewTrail({
+      verification: {
+        action: "verify",
+        actor: { uuid: null, name: null, email: null, role: null, anonymous: true },
+        at: "2026-09-22T12:00:00Z",
+        note: null,
+      },
+      stage: "verified",
+    }),
+  };
   const fetch = vi
     .fn()
     .mockResolvedValueOnce({
@@ -2453,7 +2753,7 @@ test("shows only valid manual decisions in the filter detail quality panel", asy
       ok: true,
       json: async () => episodesResponse(),
     })
-    .mockResolvedValueOnce(pipelineJsonResponse())
+    .mockResolvedValueOnce(pipelineJsonResponse(summary))
     .mockResolvedValueOnce({
       ok: true,
       json: async () => filterDetailResponse("visual_quality"),
@@ -2472,16 +2772,19 @@ test("shows only valid manual decisions in the filter detail quality panel", asy
 
   let qualityPanel = document.querySelector(".quality-panel");
   expect(qualityPanel).not.toBeNull();
-  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Pass" })).toBeInTheDocument();
-  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Exclude" })).toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Verify" })).toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Reject" })).toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
 
   await user.click(screen.getAllByRole("button", { name: /#000002/ })[0]);
   await user.click(await screen.findByRole("button", { name: "Visual quality" }));
 
+  // 核验过的那一集, 面板上不该再出现「核验」。
   qualityPanel = document.querySelector(".quality-panel");
   expect(qualityPanel).not.toBeNull();
-  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Pass" })).not.toBeInTheDocument();
-  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Exclude" })).toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).queryByRole("button", { name: "Verify" })).not.toBeInTheDocument();
+  expect(within(qualityPanel as HTMLElement).getByRole("button", { name: "Reject" })).toBeInTheDocument();
 });
 
 test("renders a progress line on the Run cleaning Pipeline button while streaming", async () => {
@@ -2554,6 +2857,8 @@ test("disables importing another dataset while cleaning is running", async () =>
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
 
+  // 导入成功后页面会跳到「数据集质检」，导入表单要切回去才看得到。
+  await user.click(screen.getByRole("tab", { name: "Import dataset" }));
   expect(screen.getByRole("button", { name: "Import dataset" })).toBeDisabled();
 });
 
@@ -2616,6 +2921,101 @@ test("uses the right panel as the only selected episode cleaning entry point whi
   expect(await screen.findByRole("button", { name: "Cleaning selected..." })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Run cleaning Pipeline" })).toBeDisabled();
 });
+
+/** 这些用例自带 URL 参数与按 URL 分发的 fetch:App 的默认页是「数据集质检」、默认语言是
+ * zh,而本文件多数用例假定「导入页为默认 + 英文文案」,直接复用会踩到那批既有红灯。 */
+function jsonResponse(data: unknown) {
+  return { ok: true, status: 200, json: async () => data };
+}
+
+const SAMPLES_DIR = "/home/ubuntu/rslstudio-data.bak/datasets";
+
+test("the import page picks a dataset path from the server folder browser", async () => {
+  const user = userEvent.setup();
+  installRouteFetch();
+  renderApp();
+
+  await user.click(screen.getByRole("button", { name: "Browse server folders" }));
+
+  // 一级: 数据目录下的数据集, 目录点进去而不是被选中。
+  const samples = await screen.findByRole("list", { name: "Browse server folders" });
+  await user.click(within(samples).getByRole("button", { name: /private_arm_demo/ }));
+  expect(screen.getByLabelText("Dataset path")).toHaveValue("");
+
+  // 二级: 文件本身就是可用的数据集根, 点一下直接选中并收起面板。
+  const inside = await screen.findByRole("list", { name: "Browse server folders" });
+  await user.click(within(inside).getByRole("button", { name: /traj_000\.hdf5/ }));
+
+  expect(screen.getByLabelText("Dataset path")).toHaveValue(`${SAMPLES_DIR}/private_arm_demo/traj_000.hdf5`);
+  expect(screen.queryByRole("list", { name: "Browse server folders" })).not.toBeInTheDocument();
+});
+
+function installRouteFetch() {
+  const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? "GET").toUpperCase();
+    if (url.includes("/api/formats")) return jsonResponse(formatsResponse());
+    if (url.includes("/api/dataset-paths")) return jsonResponse([]);
+    if (url.includes("/api/fs/list")) {
+      if (url.includes("private_arm_demo")) {
+        return jsonResponse({
+          path: `${SAMPLES_DIR}/private_arm_demo`,
+          parent: SAMPLES_DIR,
+          entries: [
+            {
+              name: "traj_000.hdf5",
+              path: `${SAMPLES_DIR}/private_arm_demo/traj_000.hdf5`,
+              kind: "hdf5",
+              size_bytes: 13408,
+              has_fieldmap: false,
+            },
+          ],
+          truncated: false,
+        });
+      }
+      return jsonResponse({
+        path: SAMPLES_DIR,
+        parent: "/home/ubuntu/rslstudio-data.bak",
+        entries: [
+          {
+            name: "private_arm_demo",
+            path: `${SAMPLES_DIR}/private_arm_demo`,
+            kind: "dir",
+            size_bytes: 0,
+            has_fieldmap: false,
+          },
+        ],
+        truncated: false,
+      });
+    }
+    if (url.includes("/pipeline/runs/stream")) {
+      return jsonResponse({
+        cleaning: { run_id: "run-1", status: "succeeded", summary: cleaningSummary() },
+        filters: filterRunResponse(),
+      });
+    }
+    if (url.includes("/report-signals")) return jsonResponse(reportSignalsResponse(0, "left_gripper"));
+    if (/\/filters\/[a-z_]+\/episodes\/\d+$/.test(url)) return jsonResponse(filterDetailResponse("visual_quality"));
+    if (/\/episodes\/\d+\/recording\/warm$/.test(url)) return jsonResponse({ status: "warmed" });
+    if (/\/episodes\/\d+\/recording$/.test(url) && method === "POST") {
+      return jsonResponse({ recording_url: "/api/artifacts/episode-000000.rrd" });
+    }
+    if (url.includes("/vlm-settings")) return jsonResponse(savedVlmSettingsResponse());
+    if (/\/episodes\?/.test(url)) return jsonResponse(episodesResponse());
+    if (url.endsWith("/api/projects") && method === "POST") {
+      return jsonResponse(projectResponse({ total_episodes: 3 }));
+    }
+    return jsonResponse({});
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+async function runPipelineIntoReportMode(user: ReturnType<typeof userEvent.setup>) {
+  await importDatasetForTest(user);
+  await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
+  expect(await screen.findByRole("heading", { name: "Cleaning Report" })).toBeInTheDocument();
+}
 
 function projectResponse(
   overrides: Partial<{
@@ -2712,6 +3112,61 @@ function savedVlmSettingsResponse(overrides: Partial<{ model: string }> = {}) {
     sample_frames: 8,
   };
 }
+
+test("model training is its own topbar tab and ?page=training routes to it", async () => {
+  // 页签是四处改动的合成结果: RdsPage 联合类型、RDS_PAGES 白名单、nav 按钮、渲染链。
+  // 少改一处都不会报错, 只是点了没反应 —— 所以这里从 URL 参数一路验到页面内容。
+  window.history.replaceState({}, "", "/?page=training&lang=en");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL) => {
+      const path = String(url).split("?")[0];
+      const body = path.endsWith("/api/training/gpus")
+        ? [
+            {
+              index: 1,
+              uuid: "GPU-bbbb",
+              name: "NVIDIA GeForce RTX 5090",
+              memory_total_mb: 32607,
+              memory_used_mb: 3012,
+              memory_free_mb: 29595,
+              utilization: 0,
+              processes: [],
+              reserved_by: null,
+              eligible: true,
+              reason: null,
+            },
+          ]
+        : path.endsWith("/api/training/configs")
+          ? [{ config_id: "robotwin_local_lora50", path: "/repo/configs/x.yaml" }]
+          : path.endsWith("/api/training/jobs")
+            ? []
+            : formatsResponse();
+      return { ok: true, status: 200, statusText: "OK", json: async () => body } as Response;
+    }),
+  );
+  renderApp();
+
+  const tab = await screen.findByRole("tab", { name: "Model training" });
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText("GPU1")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Start training" })).toBeInTheDocument();
+  expect(screen.getByText("No training job has been created yet.")).toBeInTheDocument();
+});
+
+test("an unknown ?page= still falls back to the QC page", async () => {
+  window.history.replaceState({}, "", "/?page=training-typo&lang=en");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => formatsResponse() }),
+  );
+  renderApp();
+
+  expect(await screen.findByRole("tab", { name: "Dataset QC" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
 
 function formatsResponse() {
   return [
@@ -2821,6 +3276,7 @@ function cleaningSummary() {
           { code: "action_jump", severity: "warn", message: "Action has a jump near the start." },
         ],
         review_note: null,
+        review: null as EpisodeReview | null,
         updated_at: "2026-06-24T00:00:00Z",
       },
       {
@@ -2837,6 +3293,7 @@ function cleaningSummary() {
           { code: "vlm_failed", severity: "warn", message: "VLM semantic check failed." },
         ],
         review_note: null,
+        review: null as EpisodeReview | null,
         updated_at: "2026-06-24T00:00:00Z",
       },
       {
@@ -2849,9 +3306,22 @@ function cleaningSummary() {
         per_attribute_scores: { smoothness: 0.96 },
         findings: [],
         review_note: null,
+        review: null as EpisodeReview | null,
         updated_at: "2026-06-24T00:00:00Z",
       },
     ],
+  };
+}
+
+/** 两段式审核的留痕对象。用来构造「已核验」「已批准」这些中间状态。 */
+function reviewTrail(overrides: Partial<EpisodeReview> = {}): EpisodeReview {
+  return {
+    verification: null,
+    approval: null,
+    manual: null,
+    stage: "pending",
+    rejected_at: null,
+    ...overrides,
   };
 }
 

@@ -101,6 +101,35 @@ def test_reports_missing_named_gripper_dimensions_without_losing_durations() -> 
     assert len(signals.episode_durations) == 2
 
 
+def test_gripper_indices_are_full_vector_positions_for_wrapped_names() -> None:
+    """RoboTwin 写的 `[[16 个名字]]` 套了一层, 以前解析不出名字 ⇒ 报表报"没有命名维度"。
+
+    下标必须是全量位置(左 7 右 15), 拿它去索引 action 才是那条曲线。
+    """
+    names = [f"left_j{index}" for index in range(7)] + ["left_gripper"]
+    names += [f"right_j{index}" for index in range(7)] + ["right_gripper"]
+    action = [float(index) for index in range(16)]
+    adapter = MemoryAdapter(
+        features={
+            "action": {
+                "dtype": "float32",
+                "shape": [16],
+                "names": [names],
+            }
+        },
+        frames=[_frame(0, 0.0, action)],
+    )
+
+    signals = build_report_signals(adapter, episode_index=0)
+
+    assert signals.gripper_unavailable_reason is None
+    assert [(series.label, series.dimension_index) for series in signals.gripper_series] == [
+        ("left_gripper", 7),
+        ("right_gripper", 15),
+    ]
+    assert [series.points[0].value for series in signals.gripper_series] == [7.0, 15.0]
+
+
 def test_reports_empty_gripper_samples_and_omits_non_finite_points() -> None:
     features = {
         "action": {

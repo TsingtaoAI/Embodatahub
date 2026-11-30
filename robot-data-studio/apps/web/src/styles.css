@@ -183,6 +183,22 @@ button { cursor: pointer; }
 }
 .import-bar input:focus { border-color: #f57c00; box-shadow: 0 0 0 3px #e3f2fd40; }
 .import-bar select:focus { border-color: #f57c00; box-shadow: 0 0 0 3px #e3f2fd40; outline: none; }
+/* 导入页复用的 PathPicker: 输入框直接吃上面 .import-bar input 的样式,
+   这里只补它自己没有的那部分(栅格外壳 + 次要按钮)。 */
+.import-bar .path-picker { display: grid; gap: 7px; color: #868e96; font-size: 11px; font-weight: 700; }
+.import-bar .path-picker-row { display: flex; gap: 8px; align-items: stretch; }
+.import-bar .path-picker-toggle {
+  padding: 0 14px;
+  color: #495057;
+  background: #f0f2f5;
+  border: 1px solid #ced4da;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.import-bar .path-picker-toggle:hover { border-color: #1976d2; color: #42a5f5; filter: none; }
 button {
   padding: 11px 16px;
   color: white;
@@ -855,7 +871,9 @@ button:disabled { cursor: wait; opacity: .55; }
   pointer-events: none;
   transition: left 120ms linear;
 }
-.viewer-stage { flex: 0 0 530px; min-height: 0; height: 530px; background: #f0f2f5; }
+/* 曲线图例是竖排的, 每条曲线 16 个名字 —— 530px 高时右栏每格只剩 ~106px, 只露 4~5 个。
+   放大到随视口走 (上限 900px), 配合后端的 row_shares 让曲线占 7/8。 */
+.viewer-stage { flex: 0 0 auto; min-height: 0; height: clamp(530px, 72vh, 900px); background: #f0f2f5; }
 .viewer-stage-scroll { overflow-x: hidden; overflow-y: auto; }
 .viewer-stage .cleaning-report-dashboard {
   min-width: 0;
@@ -917,6 +935,68 @@ button:disabled { cursor: wait; opacity: .55; }
 .export-count span { font-weight: 850; text-transform: uppercase; }
 .export-count strong { color: #212529; text-align: right; font-size: 15px; }
 .export-count small { grid-column: 1 / -1; color: #868e96; }
+/* 归档面板与导出面板同排同高 —— 都是「把这一集送出去」, 只是目的地不同。 */
+.archive-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  padding: 12px 18px;
+  border-bottom: 1px solid #dee2e6;
+  background: #eef2f7;
+}
+.archive-panel > * { min-width: 0; }
+.archive-panel label {
+  flex: 1 1 180px;
+  display: grid;
+  gap: 6px;
+  color: #868e96;
+  font-size: 11px;
+  font-weight: 850;
+}
+.archive-panel select {
+  width: 100%;
+  padding: 9px 10px;
+  color: #212529;
+  background: #f8f9fa;
+  border: 1px solid #ced4da;
+  border-radius: 7px;
+  outline: none;
+}
+.archive-panel button {
+  flex: 0 0 auto;
+  min-width: 148px;
+  padding-right: 12px;
+  padding-left: 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.archive-status {
+  flex: 1 1 240px;
+  display: grid;
+  gap: 2px;
+  color: #868e96;
+  font-size: 11px;
+}
+.archive-status small { color: #495057; }
+.archive-errors {
+  flex: 1 1 100%;
+  margin: 0;
+  padding-left: 18px;
+  color: #c92a2a;
+  font-size: 11px;
+}
+.archive-badge {
+  flex: 0 0 auto;
+  margin-right: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 850;
+}
+.archive-badge.archived { color: #1b5e20; background: #c8e6c9; }
+.archive-badge.failed { color: #b71c1c; background: #ffcdd2; }
 .cleaning-summary-view {
   min-height: 100%;
   display: grid;
@@ -1606,6 +1686,13 @@ button.visual-evidence-image {
 }
 .success { padding: 10px 18px; color: #2e7d32; background: #e8f5e9; border-top: 1px solid #a5d6a7; font-size: 12px; }
 
+.export-montage { display: flex; align-items: center; gap: 8px; }
+.export-montage small { color: #6c757d; }
+.montage-preview { flex: 1 1 100%; padding: 10px 12px; background: #fff; border: 1px solid #dee2e6; border-radius: 7px; font-size: 12px; }
+.montage-preview > span { display: block; margin-bottom: 6px; color: #495057; font-weight: 600; }
+.montage-preview video { display: block; width: 100%; max-width: 720px; margin-bottom: 6px; background: #000; }
+.montage-preview a { color: #1971c2; }
+
 .quality-panel {
   min-width: 0;
   background: #f5f6f8;
@@ -1666,3 +1753,10 @@ button.visual-evidence-image {
 .review-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .span-all { grid-column: 1 / -1; }
 .danger { color: #ef9a9a; border-color: #e57373; background: #ffebee; }
+.review-trail { margin-bottom: 10px; }
+.review-trail h3 { margin: 0 0 6px; font-size: 12px; color: #868e96; text-transform: uppercase; letter-spacing: 0.04em; }
+.review-trail p { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 0 0 4px; color: #dce5ee; font-size: 12px; }
+.review-trail p small { color: #868e96; }
+.review-trail p em { color: #adb5bd; font-style: normal; }
+.review-stage { font-size: 12px; color: #868e96; text-align: center; }
+.review-hint { display: block; margin-top: 4px; color: #868e96; font-size: 11px; }
