@@ -14,6 +14,7 @@ module.exports = function (options, webpackOptions) {
             ? path.resolve(__dirname, 'src/main.ts')
             : ['webpack/hot/poll?100', path.resolve(__dirname, 'src/main.ts')],
         externals: [
+            isProd && { bcrypt: 'commonjs bcrypt' },
             !isProd &&
                 nodeExternals({
                     allowlist: [

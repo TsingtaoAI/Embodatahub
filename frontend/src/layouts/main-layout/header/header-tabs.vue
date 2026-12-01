@@ -1,5 +1,5 @@
 <template>
-    <q-tabs inline-label class="height-xxl">
+    <q-tabs inline-label align="left" class="height-xxl header-tabs">
         <!-- Mobile menu button -->
         <q-route-tab
             v-show="$q.screen.lt.lg"
@@ -138,7 +138,15 @@ function openExternal(url?: string): void {
 </script>
 
 <style scoped>
+.header-tabs :deep(.q-tabs__content) {
+    gap: 4px;
+}
+.header-tabs :deep(.q-tab) {
+    flex: 0 0 auto;
+}
 .header-dropdown-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
     border-radius: 0;
     min-height: 48px;
     text-transform: none;
@@ -146,6 +154,9 @@ function openExternal(url?: string): void {
     font-weight: 500;
     position: relative;
     transition: color 0.2s;
+}
+.header-dropdown-btn :deep(.q-btn__content) {
+    flex-wrap: nowrap;
 }
 .header-dropdown-btn:hover {
     color: #1976d2;

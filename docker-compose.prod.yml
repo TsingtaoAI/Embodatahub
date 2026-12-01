@@ -5,6 +5,7 @@ services:
         build:
             context: .
             dockerfile: docker/base.Dockerfile
+            target: build
 
     api-server:
         image: rslethz/kleinkram:api-server-latest
@@ -100,6 +101,11 @@ services:
         ports:
             - '8003:80'
 
+        depends_on:
+            - api-server
+            - rds-backend
+            - rds-frontend
+
         networks:
             - webnet
 
@@ -110,6 +116,29 @@ services:
             - '6379:6379'
         networks:
             - privatenet
+
+    rds-backend:
+        image: tsintaorsl-rds-backend
+        build:
+            context: .
+            dockerfile: docker/rds-backend.Dockerfile
+            target: production
+        environment:
+            RDS_ARTIFACT_DIR: /data/artifacts
+            RDS_SAMPLES_DIR: /data/samples
+        volumes:
+            - rds_data:/data
+        networks:
+            - webnet
+
+    rds-frontend:
+        image: tsintaorsl-rds-frontend
+        build:
+            context: .
+            dockerfile: docker/rds-frontend.Dockerfile
+            target: production
+        networks:
+            - webnet
 
     queue-consumer:
         image: rslethz/kleinkram:queue-consumer-latest
@@ -138,7 +167,7 @@ services:
         volumes:
             # mount docker socket to access docker from within the container
             - /var/run/docker.sock:/var/run/docker.sock
-            - ./google-service-account.json:/app/queueConsumer/google-service-account.json:ro
+            # Mount google-service-account.json here when Google Drive credentials are available.
         # Add docker group to allow access to docker socket
         group_add:
             - ${DOCKER_GID:-999}
@@ -219,6 +248,7 @@ services:
             dockerfile: Dockerfile
 
 volumes:
+    rds_data:
     postgres_db_data:
     seaweedfs_data:
     logging-prometheus-storage:

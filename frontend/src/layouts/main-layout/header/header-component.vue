@@ -11,12 +11,10 @@
 
             <q-separator vertical />
 
-            <header-tabs :main-menu="mainMenu" class="q-ml-lg" />
-
-            <q-space />
+            <header-tabs :main-menu="mainMenu" class="q-ml-lg header-navigation" />
 
             <Suspense>
-                <header-right-menu />
+                <header-right-menu class="header-actions" />
             </Suspense>
         </q-toolbar>
         <bread-crumbs-navigation />
@@ -199,3 +197,13 @@ const navigateBackToHome = async (): Promise<void> => {
     await $router.push('/');
 };
 </script>
+
+<style scoped>
+.header-navigation {
+    flex: 1 1 0;
+    min-width: 0;
+}
+.header-actions {
+    flex: 0 0 auto;
+}
+</style>

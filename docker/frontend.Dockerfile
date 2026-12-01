@@ -8,7 +8,9 @@ CMD ["pnpm", "start:dev"]
 FROM node:22-slim AS build
 
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
+RUN pnpm config set registry https://registry.npmmirror.com \
+    && pnpm config set fetch-timeout 300000
 
 ARG BACKEND_URL
 ENV BACKEND_URL=$BACKEND_URL
@@ -28,17 +30,17 @@ COPY pnpm-lock.yaml ./
 RUN pnpm fetch
 
 COPY . .
-RUN pnpm install -r
+RUN pnpm install -r --config.confirmModulesPurge=false
 
 # Generate build info explicitly to ensure it captures build-time ARGs
 WORKDIR /app/frontend
 RUN sh ./create_build_info.sh
 WORKDIR /app
 
-RUN pnpm --filter @tsintaorsl/shared build
-RUN pnpm --filter @tsintaorsl/validation build
-RUN pnpm --filter @tsintaorsl/api-dto build
-RUN pnpm --filter tsintaorsl-frontend build
+RUN pnpm --filter ./packages/shared build
+RUN pnpm --filter ./packages/validation build
+RUN pnpm --filter ./packages/api-dto build
+RUN pnpm --filter ./frontend build
 
 FROM debian:bookworm-slim AS nginx-base
 RUN apt-get update && \
@@ -57,7 +59,7 @@ RUN sed -i 's/user www-data;//g' /etc/nginx/nginx.conf && \
     chmod -R 777 /var/lib/nginx /var/log/nginx
 
 
-FROM mirror.baidubce.com/gcr/distroless/base-debian12 AS production
+FROM gcr.m.daocloud.io/distroless/base-debian12 AS production
 
 # Copy nginx binary and config
 COPY --from=nginx-base /usr/sbin/nginx /usr/sbin/nginx

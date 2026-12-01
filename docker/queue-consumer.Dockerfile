@@ -17,7 +17,10 @@ CMD ["pnpm", "start:dev"]
 
 FROM node:22-slim AS build
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
+RUN pnpm config set registry https://registry.npmmirror.com \
+    && pnpm config set fetch-timeout 300000
 
 WORKDIR /app
 
@@ -25,14 +28,14 @@ COPY pnpm-lock.yaml ./
 RUN pnpm fetch
 
 COPY . .
-RUN pnpm install -r
+RUN pnpm install -r --config.confirmModulesPurge=false
 
-RUN pnpm --filter @tsintaorsl/shared build
-RUN pnpm --filter @tsintaorsl/validation build
-RUN pnpm --filter @tsintaorsl/api-dto build
-RUN pnpm --filter @tsintaorsl/backend-common build
-RUN NODE_ENV=production pnpm --filter tsintaorsl-queue-consumer build
-RUN pnpm deploy --filter=tsintaorsl-queue-consumer --prod --legacy /prod/queueConsumer
+RUN pnpm --filter ./packages/shared build
+RUN pnpm --filter ./packages/validation build
+RUN pnpm --filter ./packages/api-dto build
+RUN pnpm --filter ./packages/backend-common build
+RUN NODE_ENV=production pnpm --filter ./queueConsumer build
+RUN pnpm deploy --filter=./queueConsumer --prod --legacy /prod/queueConsumer
 
 FROM node:22-slim AS production
 

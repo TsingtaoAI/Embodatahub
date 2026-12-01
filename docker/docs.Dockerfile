@@ -2,7 +2,9 @@ FROM node:22-slim AS base
 
 WORKDIR /app
 
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
+RUN pnpm config set registry https://registry.npmmirror.com \
+    && pnpm config set fetch-timeout 300000
 
 # Copy root configs
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json tsconfig.json ./
@@ -99,7 +101,7 @@ RUN mkdir -p /var/lib/nginx/body /var/lib/nginx/fastcgi /var/lib/nginx/proxy /va
 RUN chmod -R 777 /var/lib/nginx /var/log/nginx
 
 # Production Stage
-FROM gcr.io/distroless/base-debian12 AS production
+FROM gcr.m.daocloud.io/distroless/base-debian12 AS production
 
 # Copy nginx binary and config
 COPY --from=nginx-base /usr/sbin/nginx /usr/sbin/nginx

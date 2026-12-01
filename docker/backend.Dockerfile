@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ln -s /usr/bin/python3 /usr/bin/python
 
 # corepack 使用国内镜像安装pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
 # 强制写入pnpm国内镜像配置，双重兜底
 RUN pnpm config set registry https://registry.npmmirror.com \
     && pnpm config set disturl https://npmmirror.com \
@@ -35,20 +35,21 @@ RUN pnpm config set registry https://registry.npmmirror.com \
 COPY pnpm-lock.yaml ./
 RUN pnpm fetch
 COPY . .
-RUN pnpm install -r
+RUN pnpm install -r --config.confirmModulesPurge=false
 
 # Build packages and backend
-RUN pnpm --filter @tsintaorsl/shared build
-RUN pnpm --filter @tsintaorsl/validation build
-RUN pnpm --filter @tsintaorsl/api-dto build
-RUN pnpm --filter @tsintaorsl/backend-common build
-RUN NODE_ENV=production pnpm --filter tsintaorsl-backend build
-RUN pnpm deploy --filter=tsintaorsl-backend --prod --legacy /prod/backend
+RUN pnpm --filter ./packages/shared build
+RUN pnpm --filter ./packages/validation build
+RUN pnpm --filter ./packages/api-dto build
+RUN pnpm --filter ./packages/backend-common build
+RUN NODE_ENV=production pnpm --filter ./backend build
+RUN pnpm deploy --filter=./backend --prod --legacy /prod/backend
 
 # 替换国内百度镜像，解决gcr.io境外地址超时
-FROM mirror.baidubce.com/gcr/distroless/nodejs22-debian12 AS production
+FROM gcr.m.daocloud.io/distroless/nodejs22-debian12 AS production
 WORKDIR /app
 COPY --from=build /app/backend/dist/main.js ./backend/dist/main.js
+COPY --from=build /prod/backend/node_modules ./backend/node_modules
 COPY --from=build /app/backend/package.json ./backend/package.json
 COPY --from=build /app/backend/assets/favicon.png ./backend/assets/favicon.png
 WORKDIR /app/backend

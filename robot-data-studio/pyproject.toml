@@ -18,6 +18,7 @@ dependencies = [
   "pillow>=10.1,<13",
   "pin>=4,<5",
   "pydantic>=2.10,<3",
+  "python-multipart>=0.0.20,<1",
   "pyarrow>=18,<20",
   "rerun-sdk>=0.33,<0.34",
   "uvicorn[standard]>=0.34,<1",
