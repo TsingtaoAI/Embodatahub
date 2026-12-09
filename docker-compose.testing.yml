@@ -1,3 +1,4 @@
+name: rslstudio-test
 # this file is used in CI to run test cases
 services:
     base:
@@ -56,7 +57,9 @@ services:
             - webnet
 
     database:
-        image: postgres:17
+        extends:
+            file: docker-compose.base.yml
+            service: postgres
         container_name: rslstudio-postgres-test
         ports:
             - '5432:5432'
@@ -72,7 +75,9 @@ services:
             - ./docker/testing-pg_hba.conf:/etc/postgresql/pg_hba.conf
 
     seaweedfs:
-        image: chrislusf/seaweedfs:latest
+        extends:
+            file: docker-compose.base.yml
+            service: seaweedfs
         container_name: rslstudio-seaweedfs-test
 
         command: server -dir=/data -s3 -s3.port=9000
@@ -80,15 +85,6 @@ services:
         volumes:
             - seaweedfs_data_test:/data
             - ./docker/seaweedfs-entrypoint.sh:/docker-entrypoint.sh:ro
-
-        environment:
-            S3_DATA_BUCKET_NAME: ${S3_DATA_BUCKET_NAME}
-            S3_DB_BUCKET_NAME: ${S3_DB_BUCKET_NAME}
-            S3_ARTIFACTS_BUCKET_NAME: ${S3_ARTIFACTS_BUCKET_NAME}
-            S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-            S3_SECRET_KEY: ${S3_SECRET_KEY}
-
-        entrypoint: ['/docker-entrypoint.sh']
 
         ports:
             - '127.0.0.1:9000:9000'
@@ -120,7 +116,9 @@ services:
             - webnet
 
     redis:
-        image: redis:latest
+        extends:
+            file: docker-compose.base.yml
+            service: redis
         container_name: rslstudio-redis-test
         ports:
             - '6379:6379'

@@ -98,3 +98,12 @@ End-to-end testing is currently not implemented. We are planning to implement en
 End-to-end tests are not implemented yet. We are planning to use [Cypress](https://www.cypress.io/) for end-to-end
 testing.
 :::
+# Compose 环境与数据
+
+开发使用 `docker-compose.yml`，生产使用 `docker-compose.prod.yml`，测试使用
+`docker-compose.testing.yml`。三者通过 `docker-compose.base.yml` 复用数据库、Redis
+和 SeaweedFS 的公共设置；基础文件是模板，不单独启动。
+
+测试配置默认使用 `rslstudio-test` 项目名及独立数据卷。旧测试卷不会自动迁移；
+指定 `-p` 或 `COMPOSE_PROJECT_NAME` 会覆盖该名称，使用时请保持测试项目独立。
+测试保留 CI 使用的端口，若与其他环境冲突，请先停止占用相同端口的服务。

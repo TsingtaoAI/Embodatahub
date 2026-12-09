@@ -112,7 +112,9 @@ services:
             - ./docs:/app/docs
 
     database:
-        image: postgres:17
+        extends:
+            file: docker-compose.base.yml
+            service: postgres
 
         container_name: rslstudio-postgres
 
@@ -124,16 +126,13 @@ services:
         networks:
             - private-network
 
-        environment:
-            POSTGRES_DB: ${DB_DATABASE}
-            POSTGRES_USER: ${DB_USER}
-            POSTGRES_PASSWORD: ${DB_PASSWORD}
-
         volumes:
             - db_data:/var/lib/postgresql/data
 
     seaweedfs:
-        image: chrislusf/seaweedfs:latest
+        extends:
+            file: docker-compose.base.yml
+            service: seaweedfs
 
         container_name: rslstudio-seaweedfs
 
@@ -142,15 +141,6 @@ services:
         volumes:
             - seaweedfs_data:/data
             - ./docker/seaweedfs-entrypoint.sh:/docker-entrypoint.sh:ro
-
-        environment:
-            S3_DATA_BUCKET_NAME: ${S3_DATA_BUCKET_NAME}
-            S3_DB_BUCKET_NAME: ${S3_DB_BUCKET_NAME}
-            S3_ARTIFACTS_BUCKET_NAME: ${S3_ARTIFACTS_BUCKET_NAME}
-            S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-            S3_SECRET_KEY: ${S3_SECRET_KEY}
-
-        entrypoint: ['/docker-entrypoint.sh']
 
         ports:
             - '127.0.0.1:9000:9000'
@@ -246,7 +236,9 @@ services:
             - public-network
 
     redis:
-        image: redis:latest
+        extends:
+            file: docker-compose.base.yml
+            service: redis
 
         container_name: rslstudio-redis
 
@@ -484,9 +476,14 @@ services:
 
         volumes:
             - ./robot-data-studio:/app/robot-data-studio
+            - ${RDS_HOST_DATASETS_DIR:-./rslstudio-data/datasets}:/data/samples
+            - rds_dev_artifacts:/data/artifacts
 
         environment:
             RDS_CORS_ORIGIN: ${RDS_CORS_ORIGIN:-http://localhost:8003}
+            RDS_SAMPLES_DIR: /data/samples
+            RDS_ARTIFACT_DIR: /data/artifacts
+            RSLSTUDIO_API_URL: http://api-server:3000
 
         networks:
             - public-network
@@ -561,6 +558,7 @@ volumes:
     backend_node_modules:
     frontend_node_modules:
     queue_consumer_node_modules:
+    rds_dev_artifacts:
 
 networks:
     public-network:

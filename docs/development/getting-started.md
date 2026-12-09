@@ -62,7 +62,16 @@ In principle the setup works similar to running the project locally, however, th
 ### Setting Up the Development Environment
 
 1. Clone the repository
-2. Run the following command to start the development server
+2. Create a local configuration from the template and replace the example secrets:
+
+    ```bash
+    cp .env.example .env
+    ```
+
+    `.env` is local and ignored by Git. Set `RDS_HOST_DATASETS_DIR` in it if your
+    datasets are stored outside `./rslstudio-data/datasets`.
+
+3. Run the following command to start the development server
 
     ```bash
     docker compose up --build --watch

@@ -6,9 +6,8 @@
  * 是把本地文件上传上去, 对只想扫元信息的场景没意义。
  */
 
-import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { listDirectory, type FsEntry } from "./api";
+import DirectoryPickerDialog from "./DirectoryPickerDialog";
 import type { Translation } from "./i18n";
 
 interface Props {
@@ -39,32 +38,6 @@ export default function PathPicker({
   const picker = copy.pathPicker;
   const host = variant === "host";
   const [open, setOpen] = useState(false);
-  /** 面板自己所在的位置, 和输入框解耦: 逛到别处不该顺手改掉已经填好的路径。 */
-  const [browsePath, setBrowsePath] = useState("");
-
-  const listing = useQuery({
-    queryKey: ["fs-list", browsePath],
-    queryFn: () => listDirectory(browsePath),
-    enabled: open,
-    retry: false,
-  });
-
-  function toggle() {
-    if (!open) setBrowsePath(value.trim());
-    setOpen((current) => !current);
-  }
-
-  function choose(entry: FsEntry) {
-    if (entry.kind === "dir") {
-      setBrowsePath(entry.path);
-      return;
-    }
-    // HDF5 文件本身就是可用的数据集根, 直接选走不用再点一次。
-    onChange(entry.path);
-    setOpen(false);
-  }
-
-  const segments = breadcrumb(listing.data?.path ?? browsePath);
 
   return (
     <div className={host ? "path-picker" : undefined} style={host ? undefined : { ...labelStyle, ...style }}>
@@ -83,91 +56,17 @@ export default function PathPicker({
         <button
           type="button"
           aria-expanded={open}
-          onClick={toggle}
+          onClick={() => setOpen(true)}
           className={host ? "path-picker-toggle" : undefined}
           style={host ? undefined : secondaryBtn}
         >
-          {open ? picker.hide : picker.browse}
+          {picker.browse}
         </button>
       </div>
 
-      {open && (
-        <div style={panelStyle}>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-            <button
-              type="button"
-              onClick={() => setBrowsePath(listing.data?.parent ?? browsePath)}
-              disabled={!listing.data?.parent}
-              style={secondaryBtn}
-            >
-              {picker.up}
-            </button>
-            <div style={breadcrumbStyle}>
-              <button type="button" onClick={() => setBrowsePath("/")} style={crumbBtn}>
-                {picker.root}
-              </button>
-              {segments.map((segment) => (
-                <button
-                  key={segment.path}
-                  type="button"
-                  onClick={() => setBrowsePath(segment.path)}
-                  style={crumbBtn}
-                >
-                  {segment.name}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                onChange(listing.data?.path ?? browsePath);
-                setOpen(false);
-              }}
-              style={{ ...primaryBtn, marginLeft: "auto" }}
-            >
-              {picker.choose}
-            </button>
-          </div>
-
-          {listing.isPending && (
-            <div style={{ ...hintStyle, color: "#94A3B8" }}>{label}</div>
-          )}
-          {listing.error && (
-            <div style={{ ...hintStyle, color: "#DC2626" }}>{(listing.error as Error).message}</div>
-          )}
-          {listing.data && listing.data.entries.length === 0 && (
-            <div style={{ ...hintStyle, color: "#94A3B8" }}>{picker.empty}</div>
-          )}
-
-          <ul aria-label={picker.browse} style={entryListStyle}>
-            {(listing.data?.entries ?? []).map((entry) => (
-              <li key={entry.path}>
-                <button type="button" onClick={() => choose(entry)} style={entryBtn}>
-                  <span>{entry.kind === "dir" ? "📁" : "🧩"} {entry.name}</span>
-                  {entry.has_fieldmap && <span style={mapBadge}>{picker.hasFieldmap}</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-
-          {listing.data?.truncated && (
-            <div style={{ ...hintStyle, color: "#92400E" }}>{picker.truncated}</div>
-          )}
-        </div>
-      )}
+      {open && <DirectoryPickerDialog copy={copy} initialPath={value} onClose={() => setOpen(false)} onSelect={(selected) => { onChange(selected); setOpen(false); }} />}
     </div>
   );
-}
-
-function breadcrumb(path: string): Array<{ name: string; path: string }> {
-  const parts = path.split("/").filter(Boolean);
-  const segments: Array<{ name: string; path: string }> = [];
-  let accumulated = "";
-  for (const part of parts) {
-    accumulated += `/${part}`;
-    segments.push({ name: part, path: accumulated });
-  }
-  return segments;
 }
 
 const labelStyle: React.CSSProperties = {
@@ -196,77 +95,4 @@ const secondaryBtn: React.CSSProperties = {
   fontWeight: 600,
   fontSize: "0.82rem",
   whiteSpace: "nowrap",
-};
-
-const primaryBtn: React.CSSProperties = {
-  padding: "0.4rem 0.9rem",
-  background: "#2563EB",
-  color: "white",
-  border: "none",
-  borderRadius: "6px",
-  cursor: "pointer",
-  fontWeight: 600,
-  fontSize: "0.82rem",
-  whiteSpace: "nowrap",
-};
-
-const panelStyle: React.CSSProperties = {
-  marginTop: "0.4rem",
-  padding: "0.6rem",
-  border: "1px solid #E2E8F0",
-  borderRadius: "8px",
-  background: "#F8FAFC",
-};
-
-const breadcrumbStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "0.15rem",
-  flexWrap: "wrap",
-  fontSize: "0.78rem",
-};
-
-const crumbBtn: React.CSSProperties = {
-  padding: "0.15rem 0.3rem",
-  background: "none",
-  border: "none",
-  color: "#2563EB",
-  cursor: "pointer",
-  fontSize: "0.78rem",
-};
-
-const entryListStyle: React.CSSProperties = {
-  listStyle: "none",
-  margin: "0.5rem 0 0",
-  padding: 0,
-  maxHeight: "13rem",
-  overflow: "auto",
-};
-
-const entryBtn: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "0.4rem",
-  width: "100%",
-  padding: "0.3rem 0.4rem",
-  background: "none",
-  border: "none",
-  borderRadius: "4px",
-  cursor: "pointer",
-  fontSize: "0.82rem",
-  textAlign: "left",
-  color: "#0F172A",
-};
-
-const mapBadge: React.CSSProperties = {
-  fontSize: "0.7rem",
-  padding: "0.05rem 0.35rem",
-  borderRadius: "4px",
-  background: "#DCFCE7",
-  color: "#166534",
-};
-
-const hintStyle: React.CSSProperties = {
-  fontSize: "0.8rem",
-  marginTop: "0.4rem",
 };

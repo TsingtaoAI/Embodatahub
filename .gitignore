@@ -2,6 +2,7 @@
 CLI/.idea
 CLI/dist
 **/__pycache__
+local/**
 
 **/node_modules/**
 **/venv/**

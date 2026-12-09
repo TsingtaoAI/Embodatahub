@@ -331,3 +331,8 @@ VLM 通过分析视频帧，利用大模型判断机器人操作任务是否成�
 ```
 
 通过 `.env` 文件中的 `RDS_SAMPLES_DIR` 和 `RDS_ARTIFACT_DIR` 配置。
+
+使用开发配置 `docker-compose.yml` 时，在宿主机的 `.env` 中设置
+`RDS_HOST_DATASETS_DIR` 指向数据集目录。未设置时使用项目目录下的
+`./rslstudio-data/datasets`；容器内统一通过 `/data/samples` 访问。开发环境的
+RDS 产物保存在单独的 `rds_dev_artifacts` Docker 卷中。

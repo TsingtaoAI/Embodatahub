@@ -1,0 +1,19 @@
+# 共享服务模板，由各环境通过 extends 引用；不直接启动本文件。
+services:
+    postgres:
+        image: postgres:17
+        environment:
+            POSTGRES_DB: ${DB_DATABASE}
+            POSTGRES_USER: ${DB_USER}
+            POSTGRES_PASSWORD: ${DB_PASSWORD}
+    redis:
+        image: redis:latest
+    seaweedfs:
+        image: chrislusf/seaweedfs:latest
+        environment:
+            S3_DATA_BUCKET_NAME: ${S3_DATA_BUCKET_NAME}
+            S3_DB_BUCKET_NAME: ${S3_DB_BUCKET_NAME}
+            S3_ARTIFACTS_BUCKET_NAME: ${S3_ARTIFACTS_BUCKET_NAME}
+            S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+            S3_SECRET_KEY: ${S3_SECRET_KEY}
+        entrypoint: ['/docker-entrypoint.sh']

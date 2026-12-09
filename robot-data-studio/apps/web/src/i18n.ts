@@ -502,6 +502,9 @@ export const translations = {
     pathPicker: {
       browse: "Browse server folders",
       hide: "Hide browser",
+      cancel: "Cancel",
+      location: "Current folder",
+      loading: "Loading folders…",
       choose: "Use this folder",
       up: "Up one level",
       root: "Root",
@@ -1020,6 +1023,9 @@ export const translations = {
     pathPicker: {
       browse: "浏览服务器目录",
       hide: "收起目录浏览",
+      cancel: "取消",
+      location: "当前目录",
+      loading: "正在加载目录…",
       choose: "选此目录",
       up: "上级目录",
       root: "根目录",
