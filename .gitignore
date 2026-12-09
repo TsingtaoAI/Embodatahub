@@ -3,7 +3,7 @@ CLI/.idea
 CLI/dist
 **/__pycache__
 local/**
-
+openspec/**
 **/node_modules/**
 **/venv/**
 backend/migration/.env
