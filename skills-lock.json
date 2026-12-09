@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "antdv-next": {
+      "commit": "ec0edf6bc60ab975e34989dd23dc55d3109544c6",
+      "computedHash": "ec0e16abe5b3d1594d261a82b676d8f266d9c71a71fbd0f0e52e47650ccaca3a",
+      "skillPath": "skills/antdv-next/SKILL.md",
+      "source": "antdv-next/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
