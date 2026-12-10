@@ -32,8 +32,6 @@ const { locale } = useI18n();
 const loading = ref(true);
 const loadError = ref(false);
 const rdsIframeRef = ref<HTMLIFrameElement | null>(null);
-// postMessage 的 targetOrigin 必须是纯 origin(带路径会抛 SyntaxError)
-const rdsOrigin = new URL(environment.RDS_FRONTEND_URL).origin;
 let loadTimer: ReturnType<typeof setTimeout> | null = null;
 
 const RDS_LOAD_TIMEOUT_MS = 30_000; // 30 秒超时
@@ -62,7 +60,10 @@ const loadingText = computed(() => {
  * 构建 RDS iframe URL，传递查询参数
  */
 const rdsUrl = computed(() => {
-    let url = environment.RDS_FRONTEND_URL;
+    const isReactVersion = $route.path.endsWith('/react');
+    let url = isReactVersion
+        ? environment.RDS_REACT_FRONTEND_URL
+        : environment.RDS_FRONTEND_URL;
 
     // 传递查询参数
     const params = new URLSearchParams();
@@ -95,6 +96,8 @@ const rdsUrl = computed(() => {
     return url;
 });
 
+const rdsOrigin = computed(() => new URL(rdsUrl.value).origin);
+
 /**
  * iframe 加载完成后的回调
  * 通过 postMessage 发送认证信息到 RDS
@@ -115,7 +118,7 @@ const onIframeLoaded = (): void => {
                     referrer: document.referrer,
                 },
             },
-            rdsOrigin,
+            rdsOrigin.value,
         );
     }
 };
@@ -125,7 +128,7 @@ const onIframeLoaded = (): void => {
  */
 const handleMessage = (event: MessageEvent): void => {
     // 只接受来自 RDS 源的消息
-    if (event.origin !== rdsOrigin) return;
+    if (event.origin !== rdsOrigin.value) return;
 
     const { type } = event.data || {};
 
@@ -141,7 +144,7 @@ const handleMessage = (event: MessageEvent): void => {
                         source: 'rsl-studio',
                     },
                 },
-                rdsOrigin,
+                rdsOrigin.value,
             );
         }
     }

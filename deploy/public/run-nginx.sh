@@ -9,13 +9,18 @@
 #    父目录 inode 不变,bind mount 不会被换掉,重建后无需 docker restart。
 set -euo pipefail
 ROOT=/data/mashideng/rslstudio
+RDS_WEB_APP=${RDS_WEB_APP:-web}
+case "$RDS_WEB_APP" in
+  web|web-vue) RDS_WEB_DIST=dist ;;
+  *) echo "Unsupported RDS_WEB_APP: $RDS_WEB_APP" >&2; exit 1 ;;
+esac
 
 docker rm -f rslstudio-public 2>/dev/null || true
 docker run -d --name rslstudio-public \
   --network host \
   --restart unless-stopped \
   -v "$ROOT/frontend/dist:/usr/share/nginx/html:ro" \
-  -v "$ROOT/robot-data-studio/apps/web/dist:/srv/rds-holder:ro" \
+  -v "$ROOT/robot-data-studio/apps/$RDS_WEB_APP/$RDS_WEB_DIST:/srv/rds-holder:ro" \
   -v "$ROOT/certs:/etc/nginx/certs:ro" \
   -v "$ROOT/deploy/public/default.conf:/etc/nginx/conf.d/default.conf:ro" \
   nginx:alpine

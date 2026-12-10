@@ -1,0 +1,422 @@
+export * from './types'
+export * from './client'
+export * from './datasets'
+export * from './filesystem'
+export * from './training'
+
+import { apiUrl, fetchWithAuth, normalizeFilesystemPath, request } from './client'
+import type {
+  Project,
+  FormatInfo,
+  Episode,
+  CleaningStatus,
+  ReviewAction,
+  EpisodeQualityResult,
+  CleaningRun,
+  BenefitReport,
+  ExportResult,
+  ReportSignals,
+  VlmSettings,
+  FilterStageId,
+  FilterDetail,
+  FilterRun,
+  FilterConfig,
+  CleaningRuleConfig,
+} from './types'
+
+export function listFormats() {
+  return request<FormatInfo[]>("/api/formats");
+}
+
+export function listDatasetPaths() {
+  return request<string[]>("/api/dataset-paths");
+}
+
+export type DatasetUploadResult = {
+  path: string;
+  filename: string;
+  extracted: boolean;
+  format_hint: string | null;
+};
+
+export async function uploadDataset(
+  file: File,
+  onProgress?: (pct: number) => void,
+): Promise<DatasetUploadResult> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", apiUrl("/api/datasets/upload"));
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText));
+      } else {
+        try {
+          const body = JSON.parse(xhr.responseText);
+          reject(new Error(body.detail ?? "上传失败"));
+        } catch {
+          reject(new Error(`上传失败 (${xhr.status})`));
+        }
+      }
+    });
+    xhr.addEventListener("error", () => reject(new Error("网络错误，上传失败")));
+    xhr.send(formData);
+  });
+}
+
+export type FolderUploadResult = {
+  path: string;
+  filename: string;
+  folder: boolean;
+  files_saved: number;
+  errors: string[] | null;
+};
+
+export async function uploadFolder(
+  files: File[],
+  folderName: string,
+  onProgress?: (pct: number) => void,
+): Promise<FolderUploadResult> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    let totalSize = 0;
+    for (const file of files) {
+      totalSize += file.size;
+      // webkitRelativePath 形如 "topFolder/subdir/file.txt"
+      const relPath = file.webkitRelativePath || `${folderName}/${file.name}`;
+      formData.append("files", file, relPath);
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", apiUrl("/api/datasets/upload-folder"));
+    let uploaded = 0;
+    xhr.upload.addEventListener("progress", (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    });
+    xhr.addEventListener("load", () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText));
+      } else {
+        try {
+          const body = JSON.parse(xhr.responseText);
+          reject(new Error(body.detail ?? "上传失败"));
+        } catch {
+          reject(new Error(`上传失败 (${xhr.status})`));
+        }
+      }
+    });
+    xhr.addEventListener("error", () => reject(new Error("网络错误，上传失败")));
+    xhr.send(formData);
+  });
+}
+
+export function importDataset(path: string, formatHint?: string, projectUuid?: string) {
+  const normalizedPath = normalizeFilesystemPath(path);
+  const body = formatHint && formatHint !== "auto" ? { path: normalizedPath, format_hint: formatHint } : { path: normalizedPath };
+  const queryParams = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
+  return request<Project>(`/api/projects${queryParams}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function listEpisodes(projectId: string) {
+  return request<Episode[]>(`/api/projects/${projectId}/episodes?limit=500`);
+}
+
+export function getReportSignals(projectId: string, episodeIndex: number) {
+  return request<ReportSignals>(
+    `/api/projects/${projectId}/report-signals?episode_index=${episodeIndex}`,
+  );
+}
+
+export function createRecording(projectId: string, episodeIndex: number) {
+  return request<{ recording_url: string }>(
+    `/api/projects/${projectId}/episodes/${episodeIndex}/recording`,
+    { method: "POST" },
+  );
+}
+
+export function warmRecording(projectId: string, episodeIndex: number) {
+  return request<{ status: "warmed" }>(
+    `/api/projects/${projectId}/episodes/${episodeIndex}/recording/warm`,
+    { method: "POST" },
+  );
+}
+
+export function createMontage(projectId: string, episodeIndex: number) {
+  return request<{ montage_url: string }>(
+    `/api/projects/${projectId}/episodes/${episodeIndex}/montage`,
+    { method: "POST" },
+  );
+}
+
+export function exportDataset(projectId: string, episodeIndexes: number[], format: string, outputDir = "") {
+  const normalizedOutputDir = normalizeFilesystemPath(outputDir);
+  return request<ExportResult>(`/api/projects/${projectId}/exports`, {
+    method: "POST",
+    body: JSON.stringify({
+      episode_indexes: episodeIndexes,
+      format,
+      options: normalizedOutputDir ? { output_dir: normalizedOutputDir } : {},
+    }),
+  });
+}
+
+export type MissionOption = { uuid: string; name: string };
+
+/** 归档的结局。skipped = 结果没变过, 不必重传。 */
+export type ArchiveItemStatus = "archived" | "failed" | "skipped";
+
+export type ArchiveItem = {
+  episode_index: number;
+  status: ArchiveItemStatus;
+  filename: string;
+  file_uuid: string | null;
+  error: string | null;
+};
+
+/** 落盘的那一份。字段比 ArchiveItem 多, 因为它是「上次传的到底是哪个文件」的凭据。 */
+export type ArchiveEntry = {
+  episode_index: number;
+  status: "archived" | "failed";
+  filename: string;
+  mission_uuid: string | null;
+  file_uuid: string | null;
+  md5: string | null;
+  source_updated_at: string | null;
+  archived_at: string | null;
+  error: string | null;
+};
+
+export type ArchiveState = {
+  mission_uuid: string | null;
+  dataset_name: string;
+  items: ArchiveEntry[];
+  summary: { archived: number; failed: number; passed: number };
+};
+
+export function listProjectMissions(projectId: string, projectUuid?: string | null) {
+  const query = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
+  return request<{ project_uuid: string | null; missions: MissionOption[] }>(
+    `/api/projects/${projectId}/missions${query}`,
+  );
+}
+
+export function getArchiveState(projectId: string) {
+  return request<ArchiveState>(`/api/projects/${projectId}/archive`);
+}
+
+export function setArchiveMission(projectId: string, missionUuid: string) {
+  return request<{ mission_uuid: string; dataset_name: string }>(
+    `/api/projects/${projectId}/archive/config`,
+    { method: "PUT", body: JSON.stringify({ mission_uuid: missionUuid }) },
+  );
+}
+
+export function archiveEpisodes(
+  projectId: string,
+  episodeIndexes: number[],
+  missionUuid: string,
+  options: { projectUuid?: string | null; force?: boolean } = {},
+) {
+  return request<{ mission_uuid: string; results: ArchiveItem[] }>(
+    `/api/projects/${projectId}/archive`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        episode_indexes: episodeIndexes,
+        mission_uuid: missionUuid,
+        ...(options.projectUuid ? { project_uuid: options.projectUuid } : {}),
+        ...(options.force ? { force: true } : {}),
+      }),
+    },
+  );
+}
+
+export function runCleaning(
+  projectId: string,
+  vlm?: VlmSettings,
+  episodeIndexes?: number[],
+  ruleConfig?: CleaningRuleConfig,
+) {
+  return request<CleaningRun>(`/api/projects/${projectId}/cleaning/runs`, {
+    method: "POST",
+    body: JSON.stringify({
+      pass_threshold: 0.8,
+      review_threshold: 0.6,
+      ...(ruleConfig ?? {}),
+      ...(vlm ? { vlm: writableVlmSettings(vlm) } : {}),
+      ...(episodeIndexes ? { episode_indexes: episodeIndexes } : {}),
+    }),
+  });
+}
+
+export function fetchBenefitReport(projectId: string) {
+  return request<BenefitReport>(`/api/projects/${projectId}/benefit`);
+}
+
+export function saveVlmSettings(projectId: string, settings: VlmSettings) {
+  return request<VlmSettings>(`/api/projects/${projectId}/vlm-settings`, {
+    method: "PATCH",
+    body: JSON.stringify(writableVlmSettings(settings)),
+  });
+}
+
+export function getVlmSettings(projectId: string) {
+  return request<VlmSettings>(`/api/projects/${projectId}/vlm-settings`);
+}
+
+function writableVlmSettings(settings: VlmSettings) {
+  const { api_key_configured: _apiKeyConfigured, ...writable } = settings;
+  return writable;
+}
+
+export function updateEpisodeDecision(
+  projectId: string,
+  episodeIndex: number,
+  decision:
+    | { action: ReviewAction; note?: string }
+    | { status: Exclude<CleaningStatus, "unscored">; note?: string },
+) {
+  return request<EpisodeQualityResult>(
+    `/api/projects/${projectId}/episodes/${episodeIndex}/decision`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(decision),
+    },
+  );
+}
+
+export function runFilters(projectId: string) {
+  return request<FilterRun>(`/api/projects/${projectId}/filters/runs`, { method: "POST" });
+}
+
+export type PipelineProgress = {
+  phase: "cleaning" | "filters";
+  completed: number;
+  total: number;
+};
+
+export type PipelineRunResult = {
+  cleaning: CleaningRun;
+  filters: FilterRun;
+};
+
+export async function runPipelineStream(
+  projectId: string,
+  vlm: VlmSettings | undefined,
+  episodeIndexes: number[] | undefined,
+  ruleConfig: CleaningRuleConfig | undefined,
+  onProgress: (progress: PipelineProgress) => void,
+): Promise<PipelineRunResult> {
+  const response = await fetchWithAuth(apiUrl(`/api/projects/${projectId}/pipeline/runs/stream`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pass_threshold: 0.8,
+      review_threshold: 0.6,
+      ...(ruleConfig ?? {}),
+      ...(vlm ? { vlm: writableVlmSettings(vlm) } : {}),
+      ...(episodeIndexes ? { episode_indexes: episodeIndexes } : {}),
+    }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ detail: response.statusText }));
+    throw new Error(body.detail ?? "Pipeline stream failed");
+  }
+  if (!response.body) {
+    return (await response.json()) as PipelineRunResult;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let result: PipelineRunResult | null = null;
+  let errorMessage: string | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let frameEnd = buffer.indexOf("\n\n");
+    while (frameEnd !== -1) {
+      const frame = buffer.slice(0, frameEnd);
+      buffer = buffer.slice(frameEnd + 2);
+      const event = parseSseFrame(frame);
+      if (event) {
+        if (event.name === "progress") {
+          onProgress({
+            phase: event.data.phase as "cleaning" | "filters",
+            completed: Number(event.data.completed),
+            total: Number(event.data.total),
+          });
+        } else if (event.name === "done") {
+          result = {
+            cleaning: event.data.cleaning as CleaningRun,
+            filters: event.data.filters as FilterRun,
+          };
+        } else if (event.name === "error") {
+          errorMessage = String(event.data.message ?? "Pipeline failed");
+        }
+      }
+      frameEnd = buffer.indexOf("\n\n");
+    }
+  }
+
+  if (errorMessage) throw new Error(errorMessage);
+  if (!result) throw new Error("Pipeline stream ended without result");
+  return result;
+}
+
+function parseSseFrame(frame: string): { name: string; data: Record<string, unknown> } | null {
+  let name = "message";
+  let dataLine = "";
+  for (const line of frame.split("\n")) {
+    if (line.startsWith("event:")) {
+      name = line.slice(6).trim();
+    } else if (line.startsWith("data:")) {
+      dataLine += line.slice(5).trim();
+    }
+  }
+  if (!dataLine) return null;
+  try {
+    return { name, data: JSON.parse(dataLine) as Record<string, unknown> };
+  } catch {
+    return null;
+  }
+}
+
+export function getFilterDetail(projectId: string, stageId: FilterStageId, episodeIndex: number) {
+  return request<FilterDetail>(`/api/projects/${projectId}/filters/${stageId}/episodes/${episodeIndex}`);
+}
+
+export function saveFilterConfig(projectId: string, config: Partial<FilterConfig>) {
+  return request<FilterConfig>(`/api/projects/${projectId}/filters/config`, {
+    method: "PATCH",
+    body: JSON.stringify(config),
+  });
+}
+
+export async function uploadKinematicsUrdf(projectId: string, file: File) {
+  const response = await fetchWithAuth(
+    apiUrl(`/api/projects/${projectId}/filters/kinematics/urdf?filename=${encodeURIComponent(file.name)}`),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: await file.arrayBuffer(),
+    },
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({ detail: response.statusText }));
+    throw new Error(body.detail ?? "Request failed");
+  }
+  return response.json() as Promise<{ filename: string; path: string }>;
+}

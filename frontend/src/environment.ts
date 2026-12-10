@@ -133,11 +133,11 @@ export default {
 
     /**
      * @returns URL of the Robot Data Studio frontend
-     * @example http://localhost:5173
+     * @example http://localhost:15174/rds-app/
      */
     get RDS_FRONTEND_URL(): string {
         if (typeof window !== 'undefined') {
-            // 生产:子应用由主站 nginx 挂在同源 /rds/ 下;dev:RDS 独立跑在 :5173
+            // 生产:子应用由主站 nginx 挂在同源 /rds/ 下;dev:Vue RDS 独立跑在 :15174/rds-app/
             if (!import.meta.env.DEV) return `${window.location.origin}/rds-app/`;
             const protocol = window.location.protocol;
             const hostname = window.location.hostname;
@@ -145,10 +145,26 @@ export default {
             const host = (hostname === 'localhost' || hostname === '127.0.0.1')
                 ? 'localhost'
                 : hostname;
-            return `${protocol}//${host}:5173`;
+            return `${protocol}//${host}:15174/rds-app/`;
         }
         return asString(
-            import.meta.env.VITE_RDS_FRONTEND_URL ?? 'https://localhost:5173',
+            import.meta.env.VITE_RDS_FRONTEND_URL ?? 'http://localhost:15174/rds-app/',
+        );
+    },
+
+    /** @returns URL of the legacy React Robot Data Studio frontend */
+    get RDS_REACT_FRONTEND_URL(): string {
+        if (typeof window !== 'undefined') {
+            if (!import.meta.env.DEV) return `${window.location.origin}/rds-react/`;
+            const protocol = window.location.protocol;
+            const hostname = window.location.hostname;
+            const host = (hostname === 'localhost' || hostname === '127.0.0.1')
+                ? 'localhost'
+                : hostname;
+            return `${protocol}//${host}:5173/rds-app/`;
+        }
+        return asString(
+            import.meta.env.VITE_RDS_REACT_FRONTEND_URL ?? 'http://localhost:5173/rds-app/',
         );
     },
 

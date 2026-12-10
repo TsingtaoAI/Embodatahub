@@ -1,0 +1,34 @@
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+
+export default defineConfig(({ command }) => {
+  const buildBase = process.env.RDS_WEB_BASE || '/rds-vue-preview/'
+  if (!['/rds-vue-preview/', '/rds-app/'].includes(buildBase)) {
+    throw new Error(`Unsupported RDS_WEB_BASE: ${buildBase}`)
+  }
+  return {
+    plugins: [vue()],
+    base: command === 'build' ? buildBase : '/',
+    server: {
+      port: 15174,
+      strictPort: true,
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+      },
+      proxy: {
+        '/api': {
+          target: process.env.RDS_BACKEND_URL || 'http://127.0.0.1:8000',
+          configure(proxy) {
+            proxy.on('proxyRes', (response) => {
+              response.headers['Cross-Origin-Resource-Policy'] = 'cross-origin'
+            })
+          },
+        },
+      },
+    },
+    build: {
+      outDir: process.env.RDS_WEB_OUT_DIR || `dist/${buildBase.slice(1, -1)}`,
+    },
+  }
+})

@@ -13,6 +13,8 @@ export const MESSAGES: Record<string, MessagePair> = {
     // ---------- 一级菜单 ----------
     'header.dashboard': ['仪表盘', 'Dashboard'],
     'header.datasetQuality': ['数据集质检', 'Dataset Quality'],
+    'header.datasetQualityReact': ['React 版', 'React version'],
+    'header.datasetQualityVue': ['Vue 版', 'Vue version'],
     'header.sceneVisualization': ['3D场景可视化', '3D Visualization'],
     'header.projectMgmt': ['项目管理', 'Project Management'],
     'header.dataTable': ['数据表', 'Data Table'],

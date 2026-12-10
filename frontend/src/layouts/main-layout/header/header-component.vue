@@ -105,16 +105,24 @@ const mainMenu = computed<MainMenu[]>(() => {
         {
             title: t('header.datasetQuality'),
             icon: 'sym_o_checklist',
-            to: ROUTES.ROBOT_DATA_STUDIO.path,
+            to: ROUTES.ROBOT_DATA_STUDIO_VUE.path,
             subpageNames: [
                 ROUTES.ROBOT_DATA_STUDIO.name,
+                ROUTES.ROBOT_DATA_STUDIO_REACT.name,
+                ROUTES.ROBOT_DATA_STUDIO_VUE.name,
                 ROUTES.ROBOT_DATA_STUDIO_VLM.name,
                 ROUTES.ROBOT_DATA_STUDIO_IMPORT.name,
             ],
             children: [
+                ...(import.meta.env.DEV
+                    ? [{
+                        title: t('header.datasetQualityReact'),
+                        to: ROUTES.ROBOT_DATA_STUDIO_REACT.path,
+                    }]
+                    : []),
                 {
-                    title: t('header.datasetQuality'),
-                    to: ROUTES.ROBOT_DATA_STUDIO.path,
+                    title: t('header.datasetQualityVue'),
+                    to: ROUTES.ROBOT_DATA_STUDIO_VUE.path,
                 },
                 {
                     title: t('header.vlmSettings'),

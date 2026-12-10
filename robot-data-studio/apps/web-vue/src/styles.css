@@ -1,0 +1,145 @@
+:root {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #212529;
+  background: #ffffff;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  min-width: 320px;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100vh;
+  min-width: 1100px;
+  background: #ffffff;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+
+.app-shell {
+  width: 100%;
+  min-height: 100vh;
+  padding: 0 28px 28px;
+  overflow-x: hidden;
+}
+
+.page-layout {
+  min-height: calc(100vh - 28px);
+  background: #ffffff;
+}
+
+.topbar {
+  display: flex;
+  height: 86px;
+  padding: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid #dee2e6;
+  background: #ffffff;
+}
+
+.brand {
+  flex: 0 0 220px;
+  align-items: flex-start;
+}
+
+.brand h1 {
+  margin: 2px 0 0;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.3;
+}
+
+.eyebrow {
+  color: #868e96;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.rds-nav {
+  flex: 1 1 auto;
+  margin: 0 20px;
+  min-width: 0;
+}
+
+.rds-nav .ant-tabs-nav {
+  margin: 0;
+}
+
+.language-toggle {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #ced4da;
+  border-radius: 8px;
+  background: #f0f2f5;
+}
+
+.language-toggle button {
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.status-dot {
+  flex: 0 0 auto;
+  color: #1976d2;
+  font-size: 12px;
+}
+
+.topbar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.page-content {
+  min-width: 0;
+  background: #ffffff;
+}
+
+section {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    min-width: 1100px;
+  }
+}

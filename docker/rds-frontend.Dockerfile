@@ -1,5 +1,6 @@
 # -------------------------- build 构建阶段 ---------------------------
 FROM node:22-slim AS build
+ARG RDS_WEB_APP=web
 
 # 国内镜像
 ENV COREPACK_REGISTRY=https://registry.npmmirror.com
@@ -18,6 +19,7 @@ RUN pnpm config set registry https://registry.npmmirror.com
 # 复制依赖文件
 COPY robot-data-studio/package.json robot-data-studio/pnpm-workspace.yaml ./
 COPY robot-data-studio/apps/web/package.json apps/web/
+COPY robot-data-studio/apps/web-vue/package.json apps/web-vue/
 COPY robot-data-studio/pnpm-lock.yaml ./
 
 # 安装依赖
@@ -29,11 +31,18 @@ COPY robot-data-studio/ .
 # 构建（CI=true 防止 TTY 交互提示）
 ENV CI=true
 RUN pnpm install --offline && \
-    pnpm build:web
+    if [ "$RDS_WEB_APP" = "web" ]; then \
+      pnpm build:web; \
+    elif [ "$RDS_WEB_APP" = "web-vue" ]; then \
+      RDS_WEB_BASE=/rds-app/ pnpm --filter @robot-data-studio/web-vue build; \
+    else \
+      echo "Unsupported RDS_WEB_APP: $RDS_WEB_APP" >&2; exit 1; \
+    fi
 
 
 # -------------------------- production 生产阶段 ---------------------------
 FROM debian:bookworm-slim AS production
+ARG RDS_WEB_APP=web
 
 # 安装 nginx
 RUN apt-get update && \
@@ -49,7 +58,7 @@ RUN apt-get update && \
     chmod -R 777 /var/lib/nginx /var/log/nginx
 
 # 复制构建产物
-COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+COPY --from=build /app/apps/${RDS_WEB_APP}/dist /usr/share/nginx/html
 
 # nginx 配置
 RUN echo 'server { \

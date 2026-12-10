@@ -330,6 +330,22 @@ const ROUTES = {
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
+    ROBOT_DATA_STUDIO_REACT: routeWithLayout({
+        name: 'RobotDataStudioReactPage',
+        path: '/robot-data-studio/react',
+        breadcrumbs: [{ displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' }],
+        component: () => import('pages/robot-data-studio-page.vue'),
+        layout: () => import('layouts/main-layout/main-layout.vue'),
+    }),
+
+    ROBOT_DATA_STUDIO_VUE: routeWithLayout({
+        name: 'RobotDataStudioVuePage',
+        path: '/robot-data-studio/vue',
+        breadcrumbs: [{ displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' }],
+        component: () => import('pages/robot-data-studio-page.vue'),
+        layout: () => import('layouts/main-layout/main-layout.vue'),
+    }),
+
     ROBOT_DATA_STUDIO_VLM: routeWithLayout({
         name: 'RobotDataStudioVlmPage',
         path: '/robot-data-studio/vlm',

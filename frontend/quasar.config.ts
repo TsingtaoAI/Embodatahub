@@ -166,15 +166,12 @@ export default defineConfig((/* ctx */) => {
 
         // Full list of options: https://v2.quasar.dev/quasar-cli-vite/quasar-config-js#devServer
         devServer: {
-            https: {
-                key: '../certs/key.pem',
-                cert: '../certs/cert.pem',
-            },
+            https: false,
             open: false, // Don't auto-open browser in Docker
             host: '0.0.0.0', // Bind to all interfaces for Docker
             hmr: {
                 // Use the client host for HMR WebSocket connection
-                clientPort: 8880,
+                clientPort: 8003,
             },
             proxy: {
                 // 将同源 API 请求代理转发到本地后端
