@@ -1,5 +1,7 @@
-# This file describes the local dev environment for RSL Studio
+# Embodatahub local development environment.
 # It is intended to be run using docker compose up --build --watch
+name: embodatahub
+
 services:
     base:
         image: rslstudio-base
@@ -12,7 +14,7 @@ services:
                 GROUP_ID: ${GROUP_ID:-1000}
 
     api-server:
-        container_name: rslstudio-api-server
+        container_name: embodatahub-api-server
 
         build:
             context: .
@@ -116,7 +118,7 @@ services:
             file: docker-compose.base.yml
             service: postgres
 
-        container_name: rslstudio-postgres
+        container_name: embodatahub-postgres
 
         command: postgres -c log_min_messages=ERROR -c log_min_error_statement=ERROR
 
@@ -134,7 +136,7 @@ services:
             file: docker-compose.base.yml
             service: seaweedfs
 
-        container_name: rslstudio-seaweedfs
+        container_name: embodatahub-seaweedfs
 
         command: server -dir=/data -s3 -s3.port=9000 -metricsPort=9324
 
@@ -158,7 +160,9 @@ services:
             - private-network
 
     frontend:
-        container_name: rslstudio-frontend
+        container_name: embodatahub-frontend
+
+        command: sh -c "sh ./create_build_info.sh && pnpm exec quasar dev -p 8003"
 
         build:
             context: .
@@ -185,6 +189,8 @@ services:
 
         environment:
             BACKEND_URL: ${BACKEND_URL}
+            API_PROXY_TARGET: http://api-server:3000
+            OAUTH_PROXY_TARGET: http://fake-oauth:5000
 
         develop:
             watch:
@@ -240,7 +246,7 @@ services:
             file: docker-compose.base.yml
             service: redis
 
-        container_name: rslstudio-redis
+        container_name: embodatahub-redis
 
         command: redis-server --loglevel warning
 
@@ -251,7 +257,7 @@ services:
             - private-network
 
     queue-consumer:
-        container_name: rslstudio-queue-consumer
+        container_name: embodatahub-queue-consumer-service
 
         build:
             context: .
@@ -343,7 +349,7 @@ services:
 
     prometheus:
         image: prom/prometheus
-        container_name: rslstudio-prometheus
+        container_name: embodatahub-prometheus
         volumes:
             - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
             - logging-prometheus-storage:/prometheus
@@ -363,7 +369,7 @@ services:
     tempo:
         user: '0:0'
         image: grafana/tempo:latest
-        container_name: rslstudio-tempo
+        container_name: embodatahub-tempo
         command: ['-config.file=/etc/tempo/tempo.yml']
         volumes:
             - ./observability/tempo/tempo.yml:/etc/tempo/tempo.yml
@@ -378,7 +384,7 @@ services:
 
     loki:
         image: grafana/loki
-        container_name: rslstudio-loki
+        container_name: embodatahub-loki
         ports:
             - '3100:3100'
         command:
@@ -392,7 +398,7 @@ services:
 
     grafana:
         image: grafana/grafana
-        container_name: rslstudio-grafana
+        container_name: embodatahub-grafana
         volumes:
             - logging-grafana-storage:/var/lib/grafana
             - ./observability/grafana/provisioning:/etc/grafana/provisioning
@@ -412,7 +418,7 @@ services:
             - public-network
 
     docs:
-        container_name: rslstudio-docs
+        container_name: embodatahub-docs
         depends_on:
             - api-server
         build:
@@ -434,7 +440,7 @@ services:
         command: sh -c "ln -sf /app/docs/scripts /app/scripts && npm run docs:dev /app/docs"
 
     artifact-uploader:
-        container_name: rslstudio-artifact-uploader
+        container_name: embodatahub-artifact-uploader
         image: rslethz/kleinkram:artifact-uploader-latest
         build:
             context: queueConsumer/src/artifactUpload
@@ -444,7 +450,7 @@ services:
 
     postgres-exporter:
         image: prometheuscommunity/postgres-exporter
-        container_name: rslstudio-postgres-exporter
+        container_name: embodatahub-postgres-exporter
         ports:
             - '9187:9187'
         env_file:
@@ -464,7 +470,7 @@ services:
             - public-network
 
     rds-backend:
-        container_name: rslstudio-rds-backend
+        container_name: embodatahub-rds-backend
 
         build:
             context: .
@@ -483,6 +489,7 @@ services:
             RDS_CORS_ORIGIN: ${RDS_CORS_ORIGIN:-http://localhost:8003}
             RDS_SAMPLES_DIR: /data/samples
             RDS_ARTIFACT_DIR: /data/artifacts
+            RDS_S3_ENDPOINT: http://seaweedfs:9000
             RSLSTUDIO_API_URL: http://api-server:3000
 
         networks:
@@ -490,7 +497,7 @@ services:
             - private-network
 
     rds-frontend:
-        container_name: rslstudio-rds-frontend
+        container_name: embodatahub-rds-frontend
 
         build:
             context: .
@@ -510,7 +517,7 @@ services:
             - rds-backend
 
     rds-frontend-vue:
-        container_name: rslstudio-rds-frontend-vue
+        container_name: embodatahub-rds-frontend-vue
         image: node:22-slim
         working_dir: /app
         command: >-
@@ -530,6 +537,7 @@ services:
         environment:
             RDS_WEB_BASE: /rds-app/
             RDS_BACKEND_URL: http://rds-backend:8000
+            RSLSTUDIO_API_URL: http://api-server:3000
             PNPM_CONFIG_REGISTRY: https://registry.npmmirror.com
 
         networks:
@@ -540,7 +548,7 @@ services:
 
     # ── Spark Studio 3D 可视化 ────────────────────────────
     spark-backend:
-        container_name: rslstudio-spark-backend
+        container_name: embodatahub-spark-backend
 
         build:
             context: .
@@ -563,7 +571,7 @@ services:
             - private-network
 
     spark-frontend:
-        container_name: rslstudio-spark-frontend
+        container_name: embodatahub-spark-frontend
 
         build:
             context: .
@@ -581,19 +589,33 @@ services:
 
 volumes:
     db_data:
+        name: zhilian_db_data
     seaweedfs_data:
+        name: zhilian_seaweedfs_data
     logging-prometheus-storage:
+        name: zhilian_logging-prometheus-storage
     logging-grafana-storage:
+        name: zhilian_logging-grafana-storage
     logging-tempo-data:
+        name: zhilian_logging-tempo-data
     vitepress_dist:
+        name: zhilian_vitepress_dist
     node_modules:
+        name: zhilian_node_modules
     backend_node_modules:
+        name: zhilian_backend_node_modules
     frontend_node_modules:
+        name: zhilian_frontend_node_modules
     queue_consumer_node_modules:
+        name: zhilian_queue_consumer_node_modules
     rds_dev_artifacts:
+        name: zhilian_rds_dev_artifacts
     rds_vue_root_modules:
+        name: zhilian_rds_vue_root_modules
     rds_vue_web_modules:
+        name: zhilian_rds_vue_web_modules
     rds_vue_modules:
+        name: zhilian_rds_vue_modules
 
 networks:
     public-network:

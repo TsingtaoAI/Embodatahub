@@ -4,6 +4,7 @@ import hashlib
 import re
 import threading
 from pathlib import Path
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from robot_data_studio.archive_client import (
@@ -141,6 +142,32 @@ class VideoArchiveService:
                 )
                 self.store.update_archive(item_id, completed)
                 return completed
+            except HTTPError as error:
+                if error.code == 401:
+                    if file_uuid:
+                        try:
+                            cancel_upload([file_uuid], mission_uuid, token)
+                        except Exception:
+                            pass
+                    failed = record.model_copy(
+                        update={
+                            "status": "failed",
+                            "error": "主站登录已过期，请重试",
+                            "updated_at": utc_now(),
+                        }
+                    )
+                    self.store.update_archive(item_id, failed)
+                    raise
+                if file_uuid:
+                    try:
+                        cancel_upload([file_uuid], mission_uuid, token)
+                    except Exception:
+                        pass
+                failed = record.model_copy(
+                    update={"status": "failed", "error": str(error)[:1000], "updated_at": utc_now()}
+                )
+                self.store.update_archive(item_id, failed)
+                return failed
             except Exception as error:
                 if file_uuid:
                     try:

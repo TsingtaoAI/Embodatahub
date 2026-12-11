@@ -554,9 +554,7 @@ function closeBatch() {
           </div>
         </div>
 
-        <Alert class="workflow-hint" type="info" :show-icon="false">
-          {{ copy.video.workflowHint }}
-        </Alert>
+        <Alert class="workflow-hint" type="info" :show-icon="false" :title="copy.video.workflowHint" />
         <Alert
           v-if="activeBatch.error.value"
           type="error"

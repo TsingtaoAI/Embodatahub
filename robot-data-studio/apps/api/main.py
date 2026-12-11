@@ -785,7 +785,15 @@ def create_app(
             from robot_data_studio.archive_client import list_projects
 
             return {"projects": list_projects(token)}
-        except (HTTPError, URLError, OSError) as error:
+        except HTTPError as error:
+            if error.code == 401:
+                raise HTTPException(
+                    status_code=401, detail="主站登录已过期，请重试"
+                ) from error
+            raise HTTPException(
+                status_code=502, detail=f"主站项目列表拉取失败: {error}"
+            ) from error
+        except (URLError, OSError) as error:
             raise HTTPException(status_code=502, detail=f"主站项目列表拉取失败: {error}") from error
 
     @app.get("/api/video-archive/projects/{project_uuid}/missions")
@@ -797,7 +805,15 @@ def create_app(
             from robot_data_studio.archive_client import list_missions
 
             return {"missions": list_missions(project_uuid, token)}
-        except (HTTPError, URLError, OSError) as error:
+        except HTTPError as error:
+            if error.code == 401:
+                raise HTTPException(
+                    status_code=401, detail="主站登录已过期，请重试"
+                ) from error
+            raise HTTPException(
+                status_code=502, detail=f"主站任务列表拉取失败: {error}"
+            ) from error
+        except (URLError, OSError) as error:
             raise HTTPException(status_code=502, detail=f"主站任务列表拉取失败: {error}") from error
 
     @app.post("/api/video-archive")
@@ -809,7 +825,15 @@ def create_app(
             outcomes = video_archive.archive_bound_items(request.item_ids, token=token)
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
-        except (HTTPError, URLError, OSError) as error:
+        except HTTPError as error:
+            if error.code == 401:
+                raise HTTPException(
+                    status_code=401, detail="主站登录已过期，请重试"
+                ) from error
+            raise HTTPException(
+                status_code=502, detail=f"主站归档服务不可用: {error}"
+            ) from error
+        except (URLError, OSError) as error:
             raise HTTPException(status_code=502, detail=f"主站归档服务不可用: {error}") from error
         results = [
             ({"item_id": item.item_id, **item.model_dump(mode="json")}

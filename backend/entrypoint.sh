@@ -2,7 +2,9 @@
 if [ "$DEVBUILD" = "true" ]; then
   echo "Development Build"
   npm run gen:docs /app/docs/development/api/generated &
-  pnpm start:dev &
+  # start:dev is intentionally blocked in package.json on the release host.
+  # The dev container must invoke Nest directly so the API actually listens.
+  pnpm exec nest start --watch &
   sleep 10
 
   # Only try to access packages/seed in development where the volume is mounted

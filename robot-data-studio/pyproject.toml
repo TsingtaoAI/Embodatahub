@@ -9,6 +9,7 @@ description = "Local-first robot dataset inspection and cleaning."
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
+  "boto3>=1.35,<2",
   "fastapi>=0.115,<1",
   "h5py>=3.12,<4",
   "imageio-ffmpeg>=0.5,<1",

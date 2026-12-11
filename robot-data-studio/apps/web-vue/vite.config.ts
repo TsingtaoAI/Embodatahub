@@ -17,6 +17,9 @@ export default defineConfig(({ command }) => {
         'Cross-Origin-Embedder-Policy': 'credentialless',
       },
       proxy: {
+        '/auth/refresh-token': {
+          target: process.env.RSLSTUDIO_API_URL || 'http://127.0.0.1:3000',
+        },
         '/rds-app/api': {
           target: process.env.RDS_BACKEND_URL || 'http://127.0.0.1:8000',
           rewrite: (path) => path.replace(/^\/rds-app\/api/, '/api'),

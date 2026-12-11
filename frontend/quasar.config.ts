@@ -179,7 +179,7 @@ export default defineConfig((/* ctx */) => {
                 // bypass: 浏览器页面导航（Accept: text/html）返回 index.html，
                 //         避免刷新页面时缺少版本头导致 426 错误
                 '^/(api|auth|graphql|swagger|\.well-known|user|files|projects|oldProject|mission|missions|topic|tag|category|actions|worker|templates|hooks|triggers|integrations|access|rds|metrics)(/|\\?|$)': {
-                    target: 'http://localhost:3000',
+                    target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000',
                     changeOrigin: false,
                     bypass(req) {
                         const accept = req.headers.accept || '';
@@ -190,7 +190,7 @@ export default defineConfig((/* ctx */) => {
                 },
                 // 将 Fake OAuth 代理转发（仅 oauth 路径，login 由前端路由处理）
                 '^/oauth': {
-                    target: 'http://localhost:5000',
+                    target: process.env.OAUTH_PROXY_TARGET ?? 'http://localhost:5000',
                     changeOrigin: true,
                 },
             },

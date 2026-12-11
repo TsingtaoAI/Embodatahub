@@ -64,13 +64,19 @@ def resolve_s3_endpoint() -> str:
     """RDS 自己得知道 S3 端点该连哪。
 
     ``S3_ENDPOINT`` 是发给浏览器的地址(公网/内网), 服务端不能用; 这里只认内部端点。
-    RDS 跑在宿主机上, 所以 SeaweedFS 的 ``127.0.0.1:9000`` 直接可达。
+    宿主机运行时用 localhost; Docker 容器内改用 SeaweedFS 服务名。
     """
     raw = (
         os.environ.get("RDS_S3_ENDPOINT")
         or os.environ.get("S3_ENDPOINT_INTERNAL")
-        or DEFAULT_S3_ENDPOINT
+        or ""
     ).strip()
+    if not raw:
+        raw = (
+            "http://seaweedfs:9000"
+            if Path("/.dockerenv").exists()
+            else DEFAULT_S3_ENDPOINT
+        )
     scheme, separator, rest = raw.partition("://")
     if not separator:
         scheme, rest = "http", raw
