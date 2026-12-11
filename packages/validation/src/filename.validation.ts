@@ -4,7 +4,15 @@ const validTypes = Object.values(FileType).filter(
     (type) => type !== FileType.ALL,
 );
 const extensionsGroup = [
-    ...validTypes.map((type) => type.toLowerCase()),
+    ...validTypes
+        .filter((type) => type !== FileType.VIDEO)
+        .map((type) => type.toLowerCase()),
+    'mp4',
+    'mov',
+    'mkv',
+    'avi',
+    'webm',
+    'm4v',
     'yml',
 ].join('|');
 

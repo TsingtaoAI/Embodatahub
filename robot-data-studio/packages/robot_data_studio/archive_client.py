@@ -140,6 +140,21 @@ def list_missions(project_uuid: str, token: str) -> list[dict[str, str]]:
     ]
 
 
+def list_projects(token: str, *, take: int = 200) -> list[dict[str, str]]:
+    """Projects visible to the authenticated user for destination selection."""
+    payload = nestjs_request("GET", f"/projects?take={max(1, min(take, 500))}&skip=0", token=token)
+    if not isinstance(payload, dict):
+        return []
+    data = payload.get("data")
+    if not isinstance(data, list):
+        return []
+    return [
+        {"uuid": str(item["uuid"]), "name": str(item.get("name") or "")}
+        for item in data
+        if isinstance(item, dict) and item.get("uuid")
+    ]
+
+
 def request_temporary_access(
     filenames: list[str],
     mission_uuid: str,

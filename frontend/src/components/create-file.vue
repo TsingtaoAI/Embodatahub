@@ -144,8 +144,14 @@ const selectedMission = computed((): FlatMissionDto | undefined => {
 const acceptedFileTypes = computed(() => {
     return [
         ...Object.values(FileType)
-            .filter((type) => type !== FileType.ALL)
+            .filter((type) => type !== FileType.ALL && type !== FileType.VIDEO)
             .map((type) => `.${type.toLowerCase()}`),
+        '.mp4',
+        '.mov',
+        '.mkv',
+        '.avi',
+        '.webm',
+        '.m4v',
         '.yml',
     ] // ymal files could have both .yml and .yaml as extension
         .join(',');

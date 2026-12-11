@@ -3,6 +3,7 @@ export * from './client'
 export * from './datasets'
 export * from './filesystem'
 export * from './training'
+export * from './videoInspection'
 
 import { apiUrl, fetchWithAuth, normalizeFilesystemPath, request } from './client'
 import type {

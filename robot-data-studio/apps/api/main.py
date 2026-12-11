@@ -19,6 +19,7 @@ from fastapi import (
     Depends,
     FastAPI,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -58,6 +59,12 @@ from robot_data_studio.projects.models import (
     Project,
 )
 from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
+from robot_data_studio.video_inspection import (
+    VideoArchiveRequest,
+    VideoArchiveService,
+    VideoInspectionService,
+    VideoItemView,
+)
 from robot_data_studio.quality import (
     BenefitReport,
     CleaningRun,
@@ -234,6 +241,20 @@ async def _reconcile_forever(reconciler: TrainingReconciler) -> None:
         await asyncio.sleep(reconciler.interval)
 
 
+async def _resume_pending_video_inspections(service: VideoInspectionService) -> None:
+    """Requeue inspections that were interrupted by an API process restart."""
+    try:
+        pending = await asyncio.to_thread(service.recover_pending_inspections)
+        for item_id, run_id in pending:
+            await asyncio.to_thread(service.inspect, item_id, run_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - recovery should not prevent the API from starting
+        logging.getLogger("robot_data_studio.video_inspection").exception(
+            "恢复待处理的视频质检失败"
+        )
+
+
 def create_app(
     artifact_root: str | Path = ".rds-artifacts",
     samples_dir: str | Path | None = None,
@@ -241,21 +262,28 @@ def create_app(
     # lifespan 必须建在 FastAPI() 之前, 而它要用的对账器得等 artifact_root 到手才能建。
     # 用一行可变容器把先后顺序解开, 而不是为了这个把整个 create_app 重排。
     training_runtime: dict[str, object] = {}
+    video_runtime: dict[str, VideoInspectionService] = {}
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         reconciler = training_runtime.get("reconciler")
         task: asyncio.Task | None = None
+        video_task: asyncio.Task | None = None
         if isinstance(reconciler, TrainingReconciler):
             # 先对一遍再进循环: 后端重启后用户第一次打开页面看到的必须是真状态,
             # 而不是重启前那份过期的 jobs.json(那上面可能写着「running」而进程早没了)。
             await asyncio.to_thread(reconciler.reconcile)
             task = asyncio.create_task(_reconcile_forever(reconciler))
+        video_service = video_runtime.get("service")
+        if video_service is not None:
+            video_task = asyncio.create_task(_resume_pending_video_inspections(video_service))
         try:
             yield
         finally:
             if task is not None:
                 task.cancel()
+            if video_task is not None:
+                video_task.cancel()
 
     app = FastAPI(title="Robot Data Studio API", lifespan=lifespan)
 
@@ -329,6 +357,9 @@ def create_app(
     )
     upload_dir = Path(samples_dir) / ".uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
+    video_inspection = VideoInspectionService(Path(artifact_root) / "video-inspection")
+    video_runtime["service"] = video_inspection
+    video_archive = VideoArchiveService(video_inspection.store, video_inspection.item_path)
 
     # 浏览端点的白名单: 见 fs_browse.FsRoots —— 不配 RDS_FS_ROOTS 时退回数据目录本身。
     fs_roots = roots_from_env(samples_dir, os.environ.get("RDS_ARTIFACT_DIR", ""))
@@ -522,6 +553,270 @@ def create_app(
             "extracted": False,
             "format_hint": None,
         }
+
+    def _schedule_video_inspection(background: BackgroundTasks, item_id: str) -> None:
+        run = video_inspection.queue_inspection(item_id)
+        background.add_task(video_inspection.inspect, item_id, run.id)
+
+    def _create_video_batch(display_name: str, request: Request):
+        actor = resolve_actor(token_from_cookies(request.cookies))
+        return video_inspection.create_batch(
+            display_name,
+            uploaded_by=actor.label,
+            uploader_uuid=actor.uuid,
+        )
+
+    async def _save_video_upload(
+        upload: UploadFile,
+        batch_id: str,
+        relative_path: str,
+        *,
+        archive_project_uuid: str | None = None,
+        archive_mission_uuid: str | None = None,
+    ):
+        filename = Path(relative_path).name
+        if Path(filename).suffix.lower() not in {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}:
+            video_inspection.record_file_issue(
+                batch_id, relative_path, "skipped", "不支持的视频格式"
+            )
+            return None
+        item_id, destination = video_inspection.new_item_path(filename)
+        digest = hashlib.sha256()
+        size = 0
+        try:
+            with destination.open("wb") as output:
+                while chunk := await upload.read(1024 * 1024):
+                    output.write(chunk)
+                    digest.update(chunk)
+                    size += len(chunk)
+        except OSError as error:
+            destination.unlink(missing_ok=True)
+            video_inspection.record_file_issue(batch_id, relative_path, "failed", str(error))
+            return None
+        finally:
+            await upload.close()
+        try:
+            if bool(archive_project_uuid) != bool(archive_mission_uuid):
+                raise ValueError("项目和任务必须同时指定")
+            return video_inspection.register_item(
+                batch_id=batch_id,
+                item_id=item_id,
+                display_name=filename,
+                relative_path=relative_path,
+                storage_path=destination,
+                size_bytes=size,
+                content_sha256=digest.hexdigest(),
+                archive_project_uuid=archive_project_uuid,
+                archive_mission_uuid=archive_mission_uuid,
+            )
+        except ValueError as error:
+            destination.unlink(missing_ok=True)
+            video_inspection.record_file_issue(batch_id, relative_path, "failed", str(error))
+            return None
+
+    @app.post("/api/videos/upload")
+    async def upload_video(
+        request: Request,
+        background: BackgroundTasks,
+        file: UploadFile = File(...),
+        archive_project_uuid: str = Form(...),
+        archive_mission_uuid: str = Form(...),
+    ):
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="未选择视频")
+        filename = _safe_upload_name(file.filename)
+        batch = _create_video_batch(filename, request)
+        state = await _save_video_upload(
+            file,
+            batch.id,
+            filename,
+            archive_project_uuid=archive_project_uuid,
+            archive_mission_uuid=archive_mission_uuid,
+        )
+        if state is None:
+            raise HTTPException(status_code=400, detail="文件不是受支持的视频格式")
+        _schedule_video_inspection(background, state.item.id)
+        saved_batch, _ = video_inspection.batch(batch.id)
+        return {
+            "batch": saved_batch,
+            "item": VideoItemView.from_state(video_inspection.item(state.item.id)),
+        }
+
+    @app.post("/api/video-batches")
+    def create_video_batch(
+        request: Request,
+        display_name: str = Query(default="video-batch"),
+    ):
+        return _create_video_batch(_safe_upload_name(display_name), request)
+
+    @app.post("/api/video-batches/{batch_id}/items")
+    async def upload_video_batch_item(
+        batch_id: str,
+        background: BackgroundTasks,
+        file: UploadFile = File(...),
+        relative_path: str = Query(default=""),
+        archive_project_uuid: str = Query(...),
+        archive_mission_uuid: str = Query(...),
+    ):
+        try:
+            video_inspection.store.get_batch(batch_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="未选择视频")
+        safe_relative = _safe_relative_path(relative_path or _safe_upload_name(file.filename))
+        state = await _save_video_upload(
+            file,
+            batch_id,
+            safe_relative,
+            archive_project_uuid=archive_project_uuid,
+            archive_mission_uuid=archive_mission_uuid,
+        )
+        if state is None:
+            raise HTTPException(status_code=400, detail="视频格式不支持或文件无法解码")
+        _schedule_video_inspection(background, state.item.id)
+        return VideoItemView.from_state(video_inspection.item(state.item.id))
+
+    @app.post("/api/videos/upload-folder")
+    async def upload_video_folder(
+        request: Request,
+        background: BackgroundTasks,
+        files: list[UploadFile] = File(...),
+        archive_project_uuid: str = Form(...),
+        archive_mission_uuid: str = Form(...),
+    ):
+        if not files:
+            raise HTTPException(status_code=400, detail="未选择文件夹")
+        first_name = (files[0].filename or "video-batch").replace("\\", "/")
+        batch_name = _safe_upload_name(first_name.split("/")[0])
+        batch = _create_video_batch(batch_name, request)
+        for upload in files:
+            raw_name = (upload.filename or "").replace("\\", "/")
+            parts = raw_name.split("/")
+            relative = "/".join(parts[1:]) if len(parts) > 1 and parts[0] == batch_name else raw_name
+            try:
+                relative = _safe_relative_path(relative)
+            except HTTPException as error:
+                video_inspection.record_file_issue(batch.id, raw_name, "failed", str(error.detail))
+                await upload.close()
+                continue
+            if not relative:
+                video_inspection.record_file_issue(batch.id, raw_name, "skipped", "空文件路径")
+                await upload.close()
+                continue
+            state = await _save_video_upload(
+                upload,
+                batch.id,
+                relative,
+                archive_project_uuid=archive_project_uuid,
+                archive_mission_uuid=archive_mission_uuid,
+            )
+            if state is not None:
+                _schedule_video_inspection(background, state.item.id)
+        saved_batch, states = video_inspection.batch(batch.id)
+        return {
+            "batch": saved_batch,
+            "items": [VideoItemView.from_state(state) for state in states],
+        }
+
+    @app.get("/api/video-batches/{batch_id}")
+    def get_video_batch(
+        batch_id: str,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+    ):
+        try:
+            batch, states = video_inspection.batch(batch_id, offset=offset, limit=limit)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return {
+            "batch": batch,
+            "items": [VideoItemView.from_state(state) for state in states],
+        }
+
+    @app.get("/api/video-batches")
+    def list_video_batches(
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+    ):
+        batches = video_inspection.list_batches(offset=offset, limit=limit)
+        summaries = []
+        for batch in batches:
+            counts = {"queued": 0, "running": 0, "completed": 0, "failed": 0}
+            outcomes = {"passed": 0, "review": 0, "excluded": 0}
+            item_offset = 0
+            while item_offset < len(batch.item_ids):
+                page = video_inspection.store.list_states(batch.id, offset=item_offset, limit=500)
+                if not page:
+                    break
+                for state in page:
+                    run = state.latest_run
+                    status = run.status if run else "queued"
+                    counts[status] += 1
+                    if run and run.outcome:
+                        outcomes[run.outcome] += 1
+                item_offset += len(page)
+            summaries.append({
+                "batch": batch,
+                "item_count": len(batch.item_ids),
+                "file_issue_count": len(batch.file_issues),
+                "inspection_counts": counts,
+                "outcome_counts": outcomes,
+            })
+        return {"batches": summaries}
+
+    @app.post("/api/video-items/{item_id}/inspections")
+    def inspect_video_item(item_id: str, background: BackgroundTasks):
+        try:
+            run = video_inspection.queue_inspection(item_id)
+            background.add_task(video_inspection.inspect, item_id, run.id)
+            return VideoItemView.from_state(video_inspection.item(item_id))
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.get("/api/video-archive/projects")
+    def video_archive_projects(http_request: Request):
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="缺少 authtoken cookie")
+        try:
+            from robot_data_studio.archive_client import list_projects
+
+            return {"projects": list_projects(token)}
+        except (HTTPError, URLError, OSError) as error:
+            raise HTTPException(status_code=502, detail=f"主站项目列表拉取失败: {error}") from error
+
+    @app.get("/api/video-archive/projects/{project_uuid}/missions")
+    def video_archive_missions(project_uuid: str, http_request: Request):
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="缺少 authtoken cookie")
+        try:
+            from robot_data_studio.archive_client import list_missions
+
+            return {"missions": list_missions(project_uuid, token)}
+        except (HTTPError, URLError, OSError) as error:
+            raise HTTPException(status_code=502, detail=f"主站任务列表拉取失败: {error}") from error
+
+    @app.post("/api/video-archive")
+    def archive_video_items(request: VideoArchiveRequest, http_request: Request):
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="缺少 authtoken cookie")
+        try:
+            outcomes = video_archive.archive_bound_items(request.item_ids, token=token)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        except (HTTPError, URLError, OSError) as error:
+            raise HTTPException(status_code=502, detail=f"主站归档服务不可用: {error}") from error
+        results = [
+            ({"item_id": item.item_id, **item.model_dump(mode="json")}
+             if hasattr(item, "model_dump") else item)
+            for item in outcomes
+        ]
+        return {"results": results}
 
     @app.post("/api/datasets/upload-folder")
     async def upload_folder(files: list[UploadFile] = File(...)):

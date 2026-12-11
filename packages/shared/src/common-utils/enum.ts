@@ -105,6 +105,7 @@ export enum FileType {
     TUM = 'TUM',
     DB3 = 'DB3',
     HDF5 = 'HDF5',
+    VIDEO = 'VIDEO',
     ALL = 'ALL',
 }
 

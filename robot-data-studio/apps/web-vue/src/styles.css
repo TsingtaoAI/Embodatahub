@@ -134,6 +134,37 @@ textarea {
   background: #ffffff;
 }
 
+/* In the main Embodatahub workspace, the host already provides the global
+   brand, language and navigation. Keep only the RDS sub-navigation compact. */
+.embedded-shell {
+  min-height: 100%;
+  padding: 0 20px 20px;
+}
+
+.embedded-shell .page-layout {
+  min-height: 100%;
+}
+
+.embedded-shell .topbar {
+  height: 52px;
+  gap: 0;
+  border-bottom-color: #e8ebef;
+}
+
+.embedded-shell .brand,
+.embedded-shell .topbar-actions {
+  display: none;
+}
+
+.embedded-shell .rds-nav {
+  margin: 0;
+}
+
+.embedded-shell .rds-nav .ant-tabs-tab {
+  padding: 12px 10px;
+  font-size: 14px;
+}
+
 section {
   min-width: 0;
 }

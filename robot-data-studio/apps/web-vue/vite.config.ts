@@ -8,7 +8,7 @@ export default defineConfig(({ command }) => {
   }
   return {
     plugins: [vue()],
-    base: command === 'build' ? buildBase : '/',
+    base: command === 'build' || process.env.RDS_WEB_BASE ? buildBase : '/',
     server: {
       port: 15174,
       strictPort: true,
@@ -17,6 +17,15 @@ export default defineConfig(({ command }) => {
         'Cross-Origin-Embedder-Policy': 'credentialless',
       },
       proxy: {
+        '/rds-app/api': {
+          target: process.env.RDS_BACKEND_URL || 'http://127.0.0.1:8000',
+          rewrite: (path) => path.replace(/^\/rds-app\/api/, '/api'),
+          configure(proxy) {
+            proxy.on('proxyRes', (response) => {
+              response.headers['Cross-Origin-Resource-Policy'] = 'cross-origin'
+            })
+          },
+        },
         '/api': {
           target: process.env.RDS_BACKEND_URL || 'http://127.0.0.1:8000',
           configure(proxy) {

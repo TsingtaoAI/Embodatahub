@@ -21,12 +21,14 @@ import VlmPage from './pages/VlmPage.vue'
 import BenefitPage from './pages/BenefitPage.vue'
 import TrainingPage from './pages/TrainingPage.vue'
 import AlignmentPage from './pages/AlignmentPage.vue'
+import VideoInspectionPage from './pages/VideoInspectionPage.vue'
 
-type Page = 'quality' | 'scan' | 'fieldmap' | 'import' | 'vlm' | 'benefit' | 'training' | 'alignment'
+type Page = 'quality' | 'scan' | 'fieldmap' | 'import' | 'vlm' | 'benefit' | 'training' | 'alignment' | 'video'
 
 const context = readHostContext(window.location.search)
+const embedded = window.self !== window.top
 const requestedPage = context.page
-const availablePages: Page[] = ['quality', 'scan', 'fieldmap', 'import', 'vlm', 'benefit', 'training', 'alignment']
+const availablePages: Page[] = ['quality', 'scan', 'fieldmap', 'import', 'vlm', 'benefit', 'training', 'alignment', 'video']
 const page = ref<Page>(
   availablePages.includes(requestedPage as Page) ? (requestedPage as Page) : 'quality',
 )
@@ -48,6 +50,7 @@ const navigation = computed(() => [
   { key: 'fieldmap', label: copy.value.topbar.fieldMap },
   { key: 'benefit', label: copy.value.topbar.benefit },
   { key: 'training', label: copy.value.topbar.training },
+  { key: 'video', label: copy.value.topbar.videoInspection },
 ])
 
 function changePage(value: string) {
@@ -72,7 +75,7 @@ function onImported(value: Project) {
 
 <template>
   <ConfigProvider>
-    <Layout class="app-shell page-layout">
+    <Layout class="app-shell page-layout" :class="{ 'embedded-shell': embedded }">
       <LayoutHeader class="topbar">
         <Space class="brand" direction="vertical" :size="0">
           <span class="eyebrow">{{ copy.topbar.eyebrow }}</span>
@@ -119,6 +122,12 @@ function onImported(value: Project) {
         <BenefitPage v-else-if="page === 'benefit'" :copy="copy" :project-id="project?.id ?? null" />
         <TrainingPage v-else-if="page === 'training'" :copy="copy" :project-id="project?.id ?? null" />
         <AlignmentPage v-else-if="page === 'alignment'" :copy="copy" />
+        <VideoInspectionPage
+          v-else-if="page === 'video'"
+          :copy="copy"
+          :project-uuid="projectUuid"
+          :project-name="projectName"
+        />
         <QualityPage
           v-show="page === 'quality'"
           :project="project"

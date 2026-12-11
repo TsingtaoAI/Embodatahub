@@ -109,6 +109,12 @@ const FILE_EXTENSION_TO_FILE_TYPE_MAP: ReadonlyMap<string, FileType> = new Map([
     ['.tum', FileType.TUM],
     ['.db3', FileType.DB3],
     ['.hdf5', FileType.HDF5],
+    ['.mp4', FileType.VIDEO],
+    ['.mov', FileType.VIDEO],
+    ['.mkv', FileType.VIDEO],
+    ['.avi', FileType.VIDEO],
+    ['.webm', FileType.VIDEO],
+    ['.m4v', FileType.VIDEO],
 ]);
 
 @Injectable()

@@ -5,6 +5,7 @@ CLI/dist
 local/**
 openspec/**
 **/node_modules/**
+robot-data-studio/.pnpm-store/
 **/venv/**
 backend/migration/.env
 
