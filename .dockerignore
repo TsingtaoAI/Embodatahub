@@ -1,6 +1,7 @@
 # Local dev files
 node_modules
 dist
+frontend/public/rerun
 .env*
 .git
 .gitignore

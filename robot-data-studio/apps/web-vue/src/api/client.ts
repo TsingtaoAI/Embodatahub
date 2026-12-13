@@ -2,19 +2,23 @@ export function normalizeFilesystemPath(path: string) {
   return path.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
 }
 
-/** 生产环境子应用挂在 /rds/ 下，API 要带同样前缀；dev 下 BASE_URL 为 "/" ⇒ 空前缀 */
-export const API_BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+/** Standalone RDS builds follow their Vite base; the host overrides this for embedded use. */
+let apiBase = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+/** Set by the host when RDS is mounted directly into the main Vue application. */
+export function configureApiBase(base: string) {
+  apiBase = base.replace(/\/$/, "");
+}
 
 export function apiUrl(path: string): string {
-  return `${API_BASE}${path}`;
+  return `${apiBase}${path}`;
 }
 
 let refreshInFlight: Promise<boolean> | null = null;
 
 /**
- * 子应用的 fetch 不会自动续期:主站的 axios 拦截器只在父页面自己发请求时才刷新,
- * 所以我们停在 iframe 里操作时,authtoken 一过期子应用就全线 401。
- * 这里主动向主站换一次新 token。并发的 401 共用同一个请求,避免打出一串 refresh-token。
+ * Refresh the shared same-origin host session once after a 401. Concurrent requests
+ * reuse the same refresh call before retrying their RDS API request.
  */
 function refreshSession(): Promise<boolean> {
   if (!refreshInFlight) {

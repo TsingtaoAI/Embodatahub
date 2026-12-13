@@ -161,8 +161,14 @@ services:
 
     frontend:
         container_name: embodatahub-frontend
+        user: root
 
-        command: sh -c "sh ./create_build_info.sh && pnpm exec quasar dev -p 8003"
+        command: >-
+            sh -c "mkdir -p ./node_modules/.q-cache &&
+            chown -R node:node ./node_modules/.q-cache &&
+            node ./scripts/link-rds-module.mjs &&
+            su node -s /bin/sh -c 'node ./scripts/copy-rds-assets.mjs &&
+            sh ./create_build_info.sh && pnpm exec quasar dev -p 8003'"
 
         build:
             context: .
@@ -180,6 +186,8 @@ services:
 
         volumes:
             - ./frontend:/app/frontend
+            - ./robot-data-studio/apps/web-vue/src:/app/robot-data-studio/apps/web-vue/src
+            - ./robot-data-studio/apps/web-vue/package.json:/app/robot-data-studio/apps/web-vue/package.json:ro
             - ./.git:/app/.git:ro
             - frontend_node_modules:/app/frontend/node_modules
             - ./packages:/app/packages
@@ -190,6 +198,7 @@ services:
         environment:
             BACKEND_URL: ${BACKEND_URL}
             API_PROXY_TARGET: http://api-server:3000
+            RDS_BACKEND_PROXY_TARGET: http://rds-backend:8000
             OAUTH_PROXY_TARGET: http://fake-oauth:5000
 
         develop:
@@ -206,8 +215,17 @@ services:
                   ignore:
                       - node_modules/
                       - dist/
+                - action: sync
+                  path: ./robot-data-studio/apps/web-vue/src
+                  target: /app/robot-data-studio/apps/web-vue/src
                 - action: rebuild
                   path: ./frontend/package.json
+                - action: rebuild
+                  path: ./robot-data-studio/apps/web-vue/package.json
+                - action: rebuild
+                  path: ./robot-data-studio/pnpm-lock.yaml
+                - action: rebuild
+                  path: ./pnpm-workspace.yaml
                 - action: rebuild
                   path: ./frontend/pnpm-lock.yaml
                 - action: rebuild
@@ -517,6 +535,7 @@ services:
             - rds-backend
 
     rds-frontend-vue:
+        profiles: ['rds-preview']
         container_name: embodatahub-rds-frontend-vue
         image: node:22-slim
         working_dir: /app

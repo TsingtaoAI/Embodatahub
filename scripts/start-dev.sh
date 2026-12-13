@@ -13,7 +13,6 @@ DEV_SERVICES=(
     frontend
     fake-oauth
     rds-backend
-    rds-frontend-vue
 )
 
 show_menu() {
@@ -73,7 +72,8 @@ start_development() {
     if [[ "${mode}" != "watch" ]]; then
         echo
         echo "主应用:       http://localhost:8003"
-        echo "RDS Vue 前端: http://localhost:15174"
+        echo "RDS Vue:      已集成在主应用中"
+        echo "独立预览:     docker compose --profile rds-preview up -d rds-frontend-vue"
         echo "查看日志:     docker compose -f docker-compose.yml logs -f"
     fi
 }

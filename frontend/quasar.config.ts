@@ -144,6 +144,7 @@ export default defineConfig((/* ctx */) => {
                 viteConfig.resolve = viteConfig.resolve ?? {};
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
                 viteConfig.resolve.alias = viteConfig.resolve.alias ?? {};
+                viteConfig.resolve.dedupe = ['vue', '@tanstack/vue-query'];
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
                 viteConfig.resolve.alias['@rslstudio/validation/frontend'] =
                     path.resolve(
@@ -169,11 +170,20 @@ export default defineConfig((/* ctx */) => {
             https: false,
             open: false, // Don't auto-open browser in Docker
             host: '0.0.0.0', // Bind to all interfaces for Docker
+            headers: {
+                'Cross-Origin-Opener-Policy': 'same-origin',
+                'Cross-Origin-Embedder-Policy': 'credentialless',
+            },
             hmr: {
                 // Use the client host for HMR WebSocket connection
                 clientPort: 8003,
             },
             proxy: {
+                '^/rds-api/': {
+                    target: process.env.RDS_BACKEND_PROXY_TARGET ?? 'http://localhost:8005',
+                    changeOrigin: false,
+                    rewrite: (path: string) => path.replace(/^\/rds-api/, ''),
+                },
                 // 将同源 API 请求代理转发到本地后端
                 // 覆盖所有后端 NestJS 路由
                 // bypass: 浏览器页面导航（Accept: text/html）返回 index.html，

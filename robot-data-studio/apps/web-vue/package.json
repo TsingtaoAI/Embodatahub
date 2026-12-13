@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "exports": {
+    "./embedded": "./src/embedded.ts"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
@@ -13,8 +16,10 @@
   "dependencies": {
     "@tanstack/vue-query": "^5.92.9",
     "antdv-next": "^1.8.5",
-    "vue": "^3.5.30",
     "@rerun-io/web-viewer": "0.33.1"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.30"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.0",
@@ -22,6 +27,7 @@
     "vite": "^7.3.1",
     "vue-tsc": "^3.2.2",
     "vitest": "^3.2.3",
-    "jsdom": "^26.1.0"
+    "jsdom": "^26.1.0",
+    "vue": "^3.5.30"
   }
 }

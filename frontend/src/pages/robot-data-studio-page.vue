@@ -1,6 +1,24 @@
 <template>
     <q-page class="rds-page">
+        <Suspense v-if="!isReactVersion">
+            <component
+                :is="RobotDataStudio"
+                :initial-page="rdsPage"
+                :dataset="queryString('dataset')"
+                :project-uuid="queryString('projectUuid')"
+                :project-name="queryString('projectName')"
+                :language="rdsLanguage"
+                api-base="/rds-api"
+            />
+            <template #fallback>
+                <div class="rds-loading-overlay">
+                    <q-spinner size="48px" color="primary" class="q-mb-md" />
+                    <div class="text-grey-7">{{ loadingText }}</div>
+                </div>
+            </template>
+        </Suspense>
         <iframe
+            v-else
             ref="rdsIframeRef"
             :src="rdsUrl"
             class="rds-iframe"
@@ -8,36 +26,36 @@
             allow="clipboard-read; clipboard-write"
             @load="onIframeLoaded"
         />
-        <div v-if="loading" class="rds-loading-overlay">
-            <q-spinner
-                size="48px"
-                color="primary"
-                class="q-mb-md"
-            />
+        <div v-if="isReactVersion && loading" class="rds-loading-overlay">
+            <q-spinner size="48px" color="primary" class="q-mb-md" />
             <div class="text-grey-7">{{ loadingText }}</div>
         </div>
     </q-page>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { defineAsyncComponent, ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import environment from 'src/environment';
 
-const { t } = useI18n();
-
+const RobotDataStudio = defineAsyncComponent(
+    () => import('@robot-data-studio/web-vue/embedded'),
+);
 const $route = useRoute();
-const { locale } = useI18n();
+const { t, locale } = useI18n();
 const loading = ref(true);
-const loadError = ref(false);
 const rdsIframeRef = ref<HTMLIFrameElement | null>(null);
 let loadTimer: ReturnType<typeof setTimeout> | null = null;
+const isReactVersion = computed(() => $route.path.endsWith('/react'));
+type RdsPage = 'quality' | 'vlm' | 'import' | 'alignment';
 
-const RDS_LOAD_TIMEOUT_MS = 30_000; // 30 秒超时
+const queryString = (key: string): string => {
+    const value = $route.query[key];
+    return Array.isArray(value) ? value[0] ?? '' : value ?? '';
+};
 
-/** 从路由路径中检测当前页面 */
-const rdsPage = computed(() => {
+const rdsPage = computed<RdsPage>(() => {
     const path = $route.path;
     if (path.endsWith('/vlm')) return 'vlm';
     if (path.endsWith('/import')) return 'import';
@@ -45,123 +63,58 @@ const rdsPage = computed(() => {
     return 'quality';
 });
 
+const rdsLanguage = computed(() => locale.value === 'zh-CN' ? 'zh' : 'en');
+
 const loadingText = computed(() => {
-    if (loadError.value) {
-        if (rdsPage.value === 'quality') return t('robotDataStudio.qcNotStarted');
-        return t('robotDataStudio.unavailable');
-    }
+    if (rdsPage.value === 'quality') return t('robotDataStudio.loadingQc');
     if (rdsPage.value === 'vlm') return t('robotDataStudio.loadingVlm');
     if (rdsPage.value === 'import') return t('robotDataStudio.loadingImport');
     if (rdsPage.value === 'alignment') return t('robotDataStudio.loadingAlignment');
-    return t('robotDataStudio.loadingQc');
+    return t('robotDataStudio.unavailable');
 });
 
-/**
- * 构建 RDS iframe URL，传递查询参数
- */
 const rdsUrl = computed(() => {
-    const isReactVersion = $route.path.endsWith('/react');
-    let url = isReactVersion
-        ? environment.RDS_REACT_FRONTEND_URL
-        : environment.RDS_FRONTEND_URL;
-
-    // 传递查询参数
-    const params = new URLSearchParams();
-    const datasetPath = $route.query.dataset as string | undefined;
-    if (datasetPath) {
-        params.set('dataset', datasetPath);
-    }
-    if (rdsPage.value !== 'quality') {
-        params.set('page', rdsPage.value);
-    }
-    // 传递项目上下文
-    const projectUuid = $route.query.projectUuid as string | undefined;
-    if (projectUuid) {
-        params.set('projectUuid', projectUuid);
-    }
-    const projectName = $route.query.projectName as string | undefined;
-    if (projectName) {
-        params.set('projectName', projectName);
-    }
-    // 同步语言到 RDS iframe
-    if (locale.value) {
-        params.set('lang', locale.value === 'zh-CN' ? 'zh' : 'en');
-    }
-
-    const queryString = params.toString();
-    if (queryString) {
-        url += (url.includes('?') ? '&' : '?') + queryString;
-    }
-
-    return url;
+    const url = new URL(environment.RDS_REACT_FRONTEND_URL);
+    const dataset = queryString('dataset');
+    const projectUuid = queryString('projectUuid');
+    const projectName = queryString('projectName');
+    if (dataset) url.searchParams.set('dataset', dataset);
+    if (projectUuid) url.searchParams.set('projectUuid', projectUuid);
+    if (projectName) url.searchParams.set('projectName', projectName);
+    if (locale.value) url.searchParams.set('lang', rdsLanguage.value);
+    return url.toString();
 });
 
 const rdsOrigin = computed(() => new URL(rdsUrl.value).origin);
 
-/**
- * iframe 加载完成后的回调
- * 通过 postMessage 发送认证信息到 RDS
- */
 const onIframeLoaded = (): void => {
     if (loadTimer) clearTimeout(loadTimer);
     loading.value = false;
-    loadError.value = false;
-
-    // 通知 RDS iframe 父窗口的源地址（用于 CORS 配置）
     const iframe = rdsIframeRef.value;
-    if (iframe?.contentWindow) {
-        iframe.contentWindow.postMessage(
-            {
-                type: 'rds-parent-origin',
-                payload: {
-                    origin: window.location.origin,
-                    referrer: document.referrer,
-                },
-            },
-            rdsOrigin.value,
-        );
-    }
+    iframe?.contentWindow?.postMessage(
+        {
+            type: 'rds-parent-origin',
+            payload: { origin: window.location.origin, referrer: document.referrer },
+        },
+        rdsOrigin.value,
+    );
 };
 
-/**
- * 监听来自 RDS iframe 的消息
- */
 const handleMessage = (event: MessageEvent): void => {
-    // 只接受来自 RDS 源的消息
-    if (event.origin !== rdsOrigin.value) return;
-
-    const { type } = event.data || {};
-
-    if (type === 'rds-ready') {
-        // RDS 已就绪，可以再次发送信息
-        const iframe = rdsIframeRef.value;
-        if (iframe?.contentWindow) {
-            iframe.contentWindow.postMessage(
-                {
-                    type: 'rds-set-token',
-                    payload: {
-                        // 当前无 token 场景，保留扩展
-                        source: 'rsl-studio',
-                    },
-                },
-                rdsOrigin.value,
-            );
-        }
-    }
-};
-
-// 超时处理：30 秒后仍未加载则显示错误提示
-const startLoadTimer = (): void => {
-    loadTimer = setTimeout(() => {
-        if (loading.value) {
-            loadError.value = true;
-        }
-    }, RDS_LOAD_TIMEOUT_MS);
+    if (event.origin !== rdsOrigin.value || event.data?.type !== 'rds-ready') return;
+    rdsIframeRef.value?.contentWindow?.postMessage(
+        { type: 'rds-set-token', payload: { source: 'rsl-studio' } },
+        rdsOrigin.value,
+    );
 };
 
 onMounted(() => {
     window.addEventListener('message', handleMessage);
-    startLoadTimer();
+    if (isReactVersion.value) {
+        loadTimer = setTimeout(() => {
+            loading.value = false;
+        }, 30_000);
+    }
 });
 
 onUnmounted(() => {
@@ -175,7 +128,13 @@ onUnmounted(() => {
     display: flex;
     flex-direction: column;
     height: 100%;
+    min-height: 0;
     position: relative;
+}
+
+.rds-page :deep(.rds-module) {
+    flex: 1;
+    min-height: 0;
 }
 
 .rds-iframe {

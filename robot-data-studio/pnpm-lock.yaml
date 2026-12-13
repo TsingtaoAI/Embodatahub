@@ -65,9 +65,6 @@ importers:
       antdv-next:
         specifier: ^1.8.5
         version: 1.8.5(vue@3.5.47(typescript@5.8.3))
-      vue:
-        specifier: ^3.5.30
-        version: 3.5.47(typescript@5.8.3)
     devDependencies:
       '@vitejs/plugin-vue':
         specifier: ^6.0.0
@@ -84,6 +81,9 @@ importers:
       vitest:
         specifier: ^3.2.3
         version: 3.2.6(jsdom@26.1.0)
+      vue:
+        specifier: ^3.5.30
+        version: 3.5.47(typescript@5.8.3)
       vue-tsc:
         specifier: ^3.2.2
         version: 3.4.1(typescript@5.8.3)

@@ -2,6 +2,7 @@ packages:
   - packages/*
   - backend
   - frontend
+  - robot-data-studio/apps/web-vue
   - queueConsumer
   - docs
 

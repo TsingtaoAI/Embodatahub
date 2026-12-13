@@ -53,8 +53,6 @@ const busy = ref(false)
 const selectedBatchId = ref<string | undefined>()
 const batchSearch = ref('')
 const missionsByProject = ref<Record<string, VideoMissionOption[]>>({})
-const drawerSize = computed(() => typeof window === 'undefined' ? 1440 : Math.min(1440, window.innerWidth - 24))
-
 const batchHistory = useQuery({
   queryKey: ['video-upload-batches'],
   queryFn: listVideoBatches,
@@ -535,7 +533,8 @@ function closeBatch() {
     <Drawer
       :open="Boolean(selectedBatchId)"
       :title="copy.video.resultsTitle"
-      :size="drawerSize"
+      size="large"
+      :z-index="3100"
       :destroy-on-hidden="false"
       @close="closeBatch"
     >

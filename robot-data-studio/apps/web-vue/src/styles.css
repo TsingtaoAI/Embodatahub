@@ -1,64 +1,53 @@
-:root {
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+.rds-module {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
   color: #212529;
   background: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-size: 14px;
-  line-height: 1.5;
 }
 
-*,
-*::before,
-*::after {
+.rds-module,
+.rds-module *,
+.rds-module *::before,
+.rds-module *::after {
   box-sizing: border-box;
 }
 
-html,
-body,
-#app {
-  width: 100%;
-  min-width: 320px;
-  min-height: 100%;
-  margin: 0;
-}
-
-body {
-  min-height: 100vh;
-  min-width: 1100px;
-  background: #ffffff;
-}
-
-button,
-input,
-select,
-textarea {
+.rds-module button,
+.rds-module input,
+.rds-module select,
+.rds-module textarea {
+  max-width: 100%;
   font: inherit;
 }
 
-button,
-input,
-select,
-textarea {
-  max-width: 100%;
+.rds-module.is-standalone {
+  min-height: 100vh;
 }
 
-.app-shell {
+.rds-module .app-shell {
   width: 100%;
-  min-height: 100vh;
+  min-height: 100%;
   padding: 0 28px 28px;
   overflow-x: hidden;
 }
 
-.page-layout {
-  min-height: calc(100vh - 28px);
+.rds-module .page-layout {
+  min-height: 100%;
   background: #ffffff;
 }
 
-.topbar {
+.rds-module .topbar {
   display: flex;
   height: 86px;
   padding: 0;
@@ -69,12 +58,12 @@ textarea {
   background: #ffffff;
 }
 
-.brand {
+.rds-module .brand {
   flex: 0 0 220px;
   align-items: flex-start;
 }
 
-.brand h1 {
+.rds-module .brand h1 {
   margin: 2px 0 0;
   font-size: 23px;
   font-weight: 600;
@@ -82,26 +71,26 @@ textarea {
   line-height: 1.3;
 }
 
-.eyebrow {
+.rds-module .eyebrow {
   color: #868e96;
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.18em;
 }
 
-.rds-nav {
+.rds-module .rds-nav {
   flex: 1 1 auto;
-  margin: 0 20px;
   min-width: 0;
+  margin: 0 20px;
 }
 
-.rds-nav .ant-tabs-nav {
+.rds-module .rds-nav .ant-tabs-nav {
   margin: 0;
 }
 
-.language-toggle {
-  flex: 0 0 auto;
+.rds-module .language-toggle {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 2px;
   padding: 3px;
@@ -110,67 +99,66 @@ textarea {
   background: #f0f2f5;
 }
 
-.language-toggle button {
+.rds-module .language-toggle button {
   padding: 6px 9px;
   border-radius: 6px;
   font-size: 11px;
 }
 
-.status-dot {
+.rds-module .status-dot {
   flex: 0 0 auto;
   color: #1976d2;
   font-size: 12px;
 }
 
-.topbar-actions {
+.rds-module .topbar-actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: 10px;
 }
 
-.page-content {
+.rds-module .page-content {
   min-width: 0;
   background: #ffffff;
 }
 
-/* In the main Embodatahub workspace, the host already provides the global
-   brand, language and navigation. Keep only the RDS sub-navigation compact. */
-.embedded-shell {
+/* The host supplies the global brand, language and primary navigation. */
+.rds-module .embedded-shell {
   min-height: 100%;
   padding: 0 20px 20px;
 }
 
-.embedded-shell .page-layout {
+.rds-module .embedded-shell .page-layout {
   min-height: 100%;
 }
 
-.embedded-shell .topbar {
+.rds-module .embedded-shell .topbar {
   height: 52px;
   gap: 0;
   border-bottom-color: #e8ebef;
 }
 
-.embedded-shell .brand,
-.embedded-shell .topbar-actions {
+.rds-module .embedded-shell .brand,
+.rds-module .embedded-shell .topbar-actions {
   display: none;
 }
 
-.embedded-shell .rds-nav {
+.rds-module .embedded-shell .rds-nav {
   margin: 0;
 }
 
-.embedded-shell .rds-nav .ant-tabs-tab {
+.rds-module .embedded-shell .rds-nav .ant-tabs-tab {
   padding: 12px 10px;
   font-size: 14px;
 }
 
-section {
+.rds-module section {
   min-width: 0;
 }
 
 @media (max-width: 760px) {
-  .topbar {
+  .rds-module .topbar {
     min-width: 1100px;
   }
 }
