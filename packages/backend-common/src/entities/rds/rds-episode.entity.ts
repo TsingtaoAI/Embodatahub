@@ -35,6 +35,18 @@ export class RdsEpisodeEntity extends BaseEntity {
     @Column({ default: '' })
     dataFile!: string;
 
+    /** 数据来源：real / synthetic / mixed；旧记录为 null，读取时表示为 unclassified */
+    @Column({ type: 'character varying', nullable: true })
+    origin!: string | null;
+
+    /** provenance 工件引用 */
+    @Column({ type: 'character varying', nullable: true })
+    provenanceRef!: string | null;
+
+    /** provenance 工件内容 SHA-256 */
+    @Column({ type: 'character varying', nullable: true })
+    provenanceSha256!: string | null;
+
     /** 视频文件映射 (camera_name → file_path, JSON 对象) */
     @Column({ type: 'simple-json', nullable: true })
     videoFiles!: Record<string, string> | null;

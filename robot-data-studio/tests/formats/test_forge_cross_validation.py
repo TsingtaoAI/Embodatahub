@@ -80,7 +80,12 @@ def test_api_export_result_is_forge_readable(tmp_path: Path) -> None:
 
     export_response = client.post(
         f"/api/projects/{project['id']}/exports",
-        json={"episode_indexes": [0], "format": "robomimic_hdf5", "options": {}},
+        # 样例没有 provenance ⇒ unclassified。v1 契约要求非 real-only 导出显式确认。
+        json={
+            "episode_indexes": [0],
+            "format": "robomimic_hdf5",
+            "options": {"confirm_non_real_export": True, "actor_id": "tester"},
+        },
     )
     export_response.raise_for_status()
     body = export_response.json()

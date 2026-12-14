@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from robot_data_studio.formats.hdf5 import (
@@ -114,15 +115,31 @@ class FormatRegistry:
         target_format: str,
         episode_indexes: list[int],
         output_root: Path,
+        provenance: Mapping[str, object] | None = None,
+        provenance_by_episode: Mapping[int, Mapping[str, object] | None] | None = None,
+        require_boolean_sim: bool = False,
     ) -> ExportResult:
         if not episode_indexes:
             raise UnsupportedDatasetFormat("Export at least one episode")
         output_root.parent.mkdir(parents=True, exist_ok=True)
         if target_format == "act_hdf5":
-            output_path = write_act_hdf5(adapter, episode_indexes, output_root)
+            output_path = write_act_hdf5(
+                adapter,
+                episode_indexes,
+                output_root,
+                provenance=provenance,
+                provenance_by_episode=provenance_by_episode,
+                require_boolean_sim=require_boolean_sim,
+            )
             mapping = {"observation.state": "observations/qpos", "action": "action"}
         elif target_format == "robomimic_hdf5":
-            output_path = write_robomimic_hdf5(adapter, episode_indexes, output_root)
+            output_path = write_robomimic_hdf5(
+                adapter,
+                episode_indexes,
+                output_root,
+                provenance_by_episode=provenance_by_episode,
+                require_boolean_sim=require_boolean_sim,
+            )
             mapping = {"observation.state": "data/demo_*/obs/qpos", "action": "data/demo_*/actions"}
         elif target_format == "umi_zarr":
             output_path = write_umi_zarr(adapter, episode_indexes, output_root)

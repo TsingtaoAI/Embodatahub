@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "dataset",
+  "asset_id": "ds-duplicate",
+  "source": "real",
+  "signals": [
+    {
+      "signal": "action",
+      "derivation": "recorded"
+    },
+    {
+      "signal": "action",
+      "derivation": "recorded"
+    }
+  ]
+}

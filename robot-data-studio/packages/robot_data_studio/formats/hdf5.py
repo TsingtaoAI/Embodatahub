@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 import json
 
 import h5py
 import numpy as np
 
+from robot_data_studio.formats.provenance_attrs import (
+    hdf5_dataset_provenance_attrs,
+    hdf5_provenance_attrs,
+)
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
 
 
@@ -243,22 +248,56 @@ class RobomimicHDF5DatasetAdapter:
         ]
 
 
-def write_act_hdf5(adapter: object, episode_indexes: list[int], output_root: Path) -> Path:
+def write_act_hdf5(
+    adapter: object,
+    episode_indexes: list[int],
+    output_root: Path,
+    *,
+    provenance: Mapping[str, object] | None = None,
+    provenance_by_episode: Mapping[int, Mapping[str, object] | None] | None = None,
+    require_boolean_sim: bool = False,
+) -> Path:
+    def record_for(episode_index: int) -> Mapping[str, object] | None:
+        if provenance_by_episode is None:
+            return provenance
+        return provenance_by_episode.get(episode_index, provenance)
+
     if len(episode_indexes) == 1:
         output = output_root.with_suffix(".hdf5")
-        _write_act_file(adapter, episode_indexes[0], output)
+        _write_act_file(
+            adapter,
+            episode_indexes[0],
+            output,
+            provenance=record_for(episode_indexes[0]),
+            require_boolean_sim=require_boolean_sim,
+        )
         return output
     output_root.mkdir(parents=True, exist_ok=True)
     for episode_index in episode_indexes:
-        _write_act_file(adapter, episode_index, output_root / f"episode_{episode_index:06d}.hdf5")
+        _write_act_file(
+            adapter,
+            episode_index,
+            output_root / f"episode_{episode_index:06d}.hdf5",
+            provenance=record_for(episode_index),
+            require_boolean_sim=require_boolean_sim,
+        )
     return output_root
 
 
-def _write_act_file(adapter: object, episode_index: int, output: Path) -> None:
+def _write_act_file(
+    adapter: object,
+    episode_index: int,
+    output: Path,
+    *,
+    provenance: Mapping[str, object] | None = None,
+    require_boolean_sim: bool = False,
+) -> None:
     frames = adapter.read_episode_frames(episode_index)
     output.parent.mkdir(parents=True, exist_ok=True)
+    attributes = hdf5_provenance_attrs(provenance, require_boolean_sim=require_boolean_sim)
     with h5py.File(output, "w") as file:
-        file.attrs["sim"] = True
+        for key, value in attributes.items():
+            file.attrs[key] = value
         file.attrs["source_format"] = adapter.metadata().format
         file.attrs["episode_index"] = episode_index
         file.create_dataset("action", data=np.asarray([frame.action for frame in frames], dtype=np.float32))
@@ -273,10 +312,27 @@ def _write_act_file(adapter: object, episode_index: int, output: Path) -> None:
         )
 
 
-def write_robomimic_hdf5(adapter: object, episode_indexes: list[int], output: Path) -> Path:
+def write_robomimic_hdf5(
+    adapter: object,
+    episode_indexes: list[int],
+    output: Path,
+    *,
+    provenance_by_episode: Mapping[int, Mapping[str, object] | None] | None = None,
+    require_boolean_sim: bool = False,
+) -> Path:
     output = output.with_suffix(".hdf5")
     output.parent.mkdir(parents=True, exist_ok=True)
+    records = [
+        provenance_by_episode.get(episode_index) if provenance_by_episode else None
+        for episode_index in episode_indexes
+    ]
     with h5py.File(output, "w") as file:
+        # 合并文件没有「单集 provenance」, 根属性写聚合来源; 每集的精确引用仍挂在
+        # 各自的 demo 组上, 不把一份工件冒充成整个数据集的。
+        for key, value in hdf5_dataset_provenance_attrs(
+            records, require_boolean_sim=require_boolean_sim
+        ).items():
+            file.attrs[key] = value
         data = file.create_group("data")
         data.attrs["total"] = 0
         for demo_index, episode_index in enumerate(episode_indexes):
@@ -291,5 +347,12 @@ def write_robomimic_hdf5(adapter: object, episode_indexes: list[int], output: Pa
             obs.create_dataset("robot0_joint_pos", data=states)
             demo.attrs["num_samples"] = len(frames)
             demo.attrs["source_episode_index"] = episode_index
+            attributes = hdf5_provenance_attrs(
+                records[demo_index], require_boolean_sim=require_boolean_sim
+            )
+            if "provenance_json" in attributes:
+                attributes["provenance_ref"] = f"#/data/demo_{demo_index}/attrs/provenance_json"
+            for key, value in attributes.items():
+                demo.attrs[key] = value
             data.attrs["total"] = int(data.attrs["total"]) + len(frames)
     return output

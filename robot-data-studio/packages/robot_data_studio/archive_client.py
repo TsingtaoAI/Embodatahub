@@ -24,8 +24,10 @@ import json
 import logging
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import quote
 
@@ -288,13 +290,23 @@ def put_object(local_path: Path, access: TemporaryAccess) -> str:
     return md5
 
 
-def confirm_upload(file_uuid: str, md5: str, token: str, *, source: str = "RDS") -> None:
-    nestjs_request(
-        "POST",
-        "/files/upload/confirm",
-        token=token,
-        body={"uuid": file_uuid, "md5": md5, "source": source},
-    )
+def confirm_upload(
+    file_uuid: str,
+    md5: str,
+    token: str,
+    *,
+    source: str = "RDS",
+    metadata: Mapping[str, Any] | None = None,
+) -> None:
+    """Confirm an upload, optionally attaching provenance metadata.
+
+    The existing ``uuid``/``md5``/``source`` fields are always sent; provenance
+    fields are additive so older consumers keep working.
+    """
+    body: dict[str, Any] = {"uuid": file_uuid, "md5": md5, "source": source}
+    if metadata:
+        body.update(metadata)
+    nestjs_request("POST", "/files/upload/confirm", token=token, body=body)
 
 
 def find_file_uuid(mission_uuid: str, filename: str, token: str) -> str | None:

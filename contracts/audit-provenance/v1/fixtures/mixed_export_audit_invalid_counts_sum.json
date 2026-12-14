@@ -1,0 +1,21 @@
+{
+  "audit_id": "audit-001",
+  "export_id": "export-001",
+  "actor_id": "user-42",
+  "confirmed_at": "2026-12-14T10:30:00+08:00",
+  "destination": "s3://exports/2026-12-14",
+  "total_episodes": 4,
+  "origin_counts": {
+    "real": 2,
+    "synthetic": 1,
+    "mixed": 1,
+    "unclassified": 1
+  },
+  "selection_digest": "d28c5439e7ee5c5fa30d367ce701ccc7c4006eb97cff1ddb06e00e17b19f7ed3",
+  "origin_proportions": {
+    "real": 0.5,
+    "synthetic": 0.25,
+    "mixed": 0.25,
+    "unclassified": 0.25
+  }
+}

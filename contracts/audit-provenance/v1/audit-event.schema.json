@@ -1,0 +1,1146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub.local/contracts/audit-provenance/v1/audit-event.schema.json",
+  "title": "AuditEvent v1 with read-only legacy view",
+  "description": "Normative source: quality-audit-events capability delta. A document is either a publishable AuditEvent or a read-only LegacyView.",
+  "type": "object",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/AuditEvent"
+    },
+    {
+      "$ref": "#/$defs/LegacyView"
+    }
+  ],
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "Category": {
+      "type": "string",
+      "enum": [
+        "recording_fault",
+        "demonstration_mistake",
+        "data_quality",
+        "instruction_problem"
+      ]
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "info",
+        "warn",
+        "error",
+        "critical"
+      ]
+    },
+    "TaxonomyStatus": {
+      "type": "string",
+      "enum": [
+        "valid-v1",
+        "legacy-alias",
+        "legacy-unclassified",
+        "status-only"
+      ]
+    },
+    "CanonicalCode": {
+      "description": "The only codes accepted from new producers.",
+      "type": "string",
+      "enum": [
+        "action_jump",
+        "action_missing",
+        "action_names_missing",
+        "bad_frame",
+        "blur",
+        "bright",
+        "camera_naming",
+        "dark",
+        "dimension_metadata_mismatch",
+        "dimension_mismatch",
+        "empty_episode",
+        "episode_incomplete",
+        "extreme_value",
+        "freeze",
+        "kinematic_consistency",
+        "low_contrast",
+        "low_extreme_value",
+        "low_multimodal_alignment",
+        "low_orientation_alignment",
+        "low_state_action_alignment",
+        "low_sudden_change",
+        "low_task_success",
+        "low_visual_quality",
+        "metadata_completeness",
+        "multimodal_alignment",
+        "non_finite_signal",
+        "non_monotonic_timestamp",
+        "orientation_alignment",
+        "resolution_inconsistent",
+        "resolution_unknown",
+        "single_view",
+        "state_action_alignment",
+        "task_description_missing",
+        "temporal_coverage_insufficient",
+        "temporal_timestamp_gap",
+        "video_file_missing",
+        "visual_quality"
+      ]
+    },
+    "LegacyCode": {
+      "description": "Historical aliases; read-only, never accepted for new publication.",
+      "type": "string",
+      "enum": [
+        "sudden_change",
+        "time_sync",
+        "video_blur",
+        "video_bright",
+        "video_dark",
+        "video_freeze",
+        "video_low_contrast"
+      ]
+    },
+    "StatusOnlyCode": {
+      "description": "Check execution status; never published as a quality event.",
+      "type": "string",
+      "enum": [
+        "backend_missing",
+        "decode_failed",
+        "disabled",
+        "eef_pose_missing",
+        "fk_failed",
+        "integrity_failure",
+        "kinematic_consistency_unconfigured",
+        "model_not_available",
+        "not_configured",
+        "orientation_alignment_unconfigured",
+        "urdf_missing",
+        "video_missing",
+        "vlm_failed",
+        "vlm_unavailable"
+      ]
+    },
+    "CategoryAlias": {
+      "description": "Category alias only, never an event code.",
+      "type": "string",
+      "const": "instruction_mismatch"
+    },
+    "TaxonomyEntry": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/CanonicalCode"
+        },
+        "category": {
+          "$ref": "#/$defs/Category"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        }
+      },
+      "required": [
+        "code",
+        "category",
+        "severity"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "dimension_mismatch",
+                  "empty_episode",
+                  "non_finite_signal",
+                  "non_monotonic_timestamp"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "data_quality"
+              },
+              "severity": {
+                "const": "critical"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "single_view"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "data_quality"
+              },
+              "severity": {
+                "const": "info"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "action_jump",
+                  "action_missing",
+                  "action_names_missing",
+                  "camera_naming",
+                  "dimension_metadata_mismatch",
+                  "episode_incomplete",
+                  "extreme_value",
+                  "kinematic_consistency",
+                  "low_extreme_value",
+                  "low_sudden_change",
+                  "metadata_completeness",
+                  "orientation_alignment",
+                  "resolution_inconsistent",
+                  "resolution_unknown"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "data_quality"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "low_task_success"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "demonstration_mistake"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "task_description_missing"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "instruction_problem"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "bad_frame"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "recording_fault"
+              },
+              "severity": {
+                "const": "critical"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "freeze"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "recording_fault"
+              },
+              "severity": {
+                "const": "error"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "blur",
+                  "bright",
+                  "dark",
+                  "low_contrast",
+                  "low_multimodal_alignment",
+                  "low_orientation_alignment",
+                  "low_state_action_alignment",
+                  "low_visual_quality",
+                  "multimodal_alignment",
+                  "state_action_alignment",
+                  "temporal_coverage_insufficient",
+                  "temporal_timestamp_gap",
+                  "video_file_missing",
+                  "visual_quality"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "recording_fault"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "DetailTarget": {
+      "type": "object",
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "run_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "stage_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "episode_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      },
+      "required": [
+        "project_id",
+        "run_id",
+        "stage_id"
+      ],
+      "additionalProperties": true
+    },
+    "FrameEvidence": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "frame"
+        },
+        "camera": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timestamp_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "artifact_ref": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      },
+      "required": [
+        "kind",
+        "camera",
+        "frame"
+      ],
+      "additionalProperties": true
+    },
+    "ArtifactEvidence": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "artifact"
+        },
+        "artifact_ref": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "camera": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "frame": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timestamp_seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "artifact_ref"
+      ],
+      "additionalProperties": true
+    },
+    "IntervalEvidence": {
+      "$comment": "start_seconds <= end_seconds is checked by the validator, not by JSON Schema.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "interval"
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "camera": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "signal": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      },
+      "required": [
+        "kind",
+        "start_seconds",
+        "end_seconds"
+      ],
+      "additionalProperties": true
+    },
+    "MeasurementEvidence": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "measurement"
+        },
+        "name": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "threshold": {
+          "type": "number"
+        },
+        "signal": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "camera": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "value"
+      ],
+      "additionalProperties": true
+    },
+    "AuditEvidence": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/FrameEvidence"
+        },
+        {
+          "$ref": "#/$defs/ArtifactEvidence"
+        },
+        {
+          "$ref": "#/$defs/IntervalEvidence"
+        },
+        {
+          "$ref": "#/$defs/MeasurementEvidence"
+        }
+      ]
+    },
+    "EventProducer": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "deterministic",
+            "vlm"
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "version": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "model_name": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "model_version": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "prompt_version": {
+          "$ref": "#/$defs/NonEmptyString"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "version"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "vlm"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "model_name",
+              "model_version",
+              "prompt_version"
+            ]
+          }
+        }
+      ]
+    },
+    "LegacyView": {
+      "type": "object",
+      "properties": {
+        "view": {
+          "const": "legacy"
+        },
+        "original": {
+          "type": "object"
+        },
+        "taxonomy_status": {
+          "$ref": "#/$defs/TaxonomyStatus"
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NonEmptyString"
+          }
+        }
+      },
+      "required": [
+        "view",
+        "original",
+        "taxonomy_status",
+        "missing_fields"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "taxonomy_status": {
+                "const": "status-only"
+              }
+            },
+            "required": [
+              "taxonomy_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "missing_fields": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AuditEvent": {
+      "$comment": "detail_target.episode_id equality, start/end ordering and numeric finiteness are checked by validate_fixtures.py and the Python domain validator.",
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "event_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "dataset_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "episode_id": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "dataset",
+            "episode"
+          ]
+        },
+        "code": {
+          "$ref": "#/$defs/CanonicalCode"
+        },
+        "category": {
+          "$ref": "#/$defs/Category"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "summary": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "start_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "end_seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "detail_target": {
+          "$ref": "#/$defs/DetailTarget"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/AuditEvidence"
+          }
+        },
+        "confidence": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limitation": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "producer": {
+          "$ref": "#/$defs/EventProducer"
+        },
+        "created_at": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      },
+      "required": [
+        "schema_version",
+        "event_id",
+        "dataset_id",
+        "scope",
+        "code",
+        "category",
+        "severity",
+        "summary",
+        "detail_target",
+        "evidence",
+        "confidence",
+        "limitation",
+        "producer",
+        "created_at"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "episode"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "required": [
+              "episode_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "dataset"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "episode_id"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "episode"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "properties": {
+              "detail_target": {
+                "required": [
+                  "episode_id"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "dataset"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "properties": {
+              "detail_target": {
+                "not": {
+                  "required": [
+                    "episode_id"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "dataset"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "start_seconds"
+                  ]
+                },
+                {
+                  "required": [
+                    "end_seconds"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "start_seconds"
+            ]
+          },
+          "then": {
+            "required": [
+              "end_seconds"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "end_seconds"
+            ]
+          },
+          "then": {
+            "required": [
+              "start_seconds"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "dataset"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evidence": {
+                "not": {
+                  "contains": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "kind": {
+                            "const": "frame"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      },
+                      {
+                        "properties": {
+                          "kind": {
+                            "const": "interval"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "confidence": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "confidence"
+            ]
+          },
+          "then": {
+            "properties": {
+              "limitation": {
+                "not": {
+                  "const": "none"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "dimension_mismatch",
+                  "empty_episode",
+                  "non_finite_signal",
+                  "non_monotonic_timestamp"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "data_quality"
+              },
+              "severity": {
+                "const": "critical"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "single_view"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "data_quality"
+              },
+              "severity": {
+                "const": "info"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "action_jump",
+                  "action_missing",
+                  "action_names_missing",
+                  "camera_naming",
+                  "dimension_metadata_mismatch",
+                  "episode_incomplete",
+                  "extreme_value",
+                  "kinematic_consistency",
+                  "low_extreme_value",
+                  "low_sudden_change",
+                  "metadata_completeness",
+                  "orientation_alignment",
+                  "resolution_inconsistent",
+                  "resolution_unknown"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "data_quality"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "low_task_success"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "demonstration_mistake"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "task_description_missing"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "instruction_problem"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "bad_frame"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "recording_fault"
+              },
+              "severity": {
+                "const": "critical"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "freeze"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "recording_fault"
+              },
+              "severity": {
+                "const": "error"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "code": {
+                "enum": [
+                  "blur",
+                  "bright",
+                  "dark",
+                  "low_contrast",
+                  "low_multimodal_alignment",
+                  "low_orientation_alignment",
+                  "low_state_action_alignment",
+                  "low_visual_quality",
+                  "multimodal_alignment",
+                  "state_action_alignment",
+                  "temporal_coverage_insufficient",
+                  "temporal_timestamp_gap",
+                  "video_file_missing",
+                  "visual_quality"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "category": {
+                "const": "recording_fault"
+              },
+              "severity": {
+                "const": "warn"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-001",
+  "dataset_id": "ds-001",
+  "episode_id": "ep-001",
+  "scope": "episode",
+  "code": "freeze",
+  "category": "recording_fault",
+  "severity": "error",
+  "summary": "Main camera frames are frozen",
+  "start_seconds": 1.0,
+  "end_seconds": 1.8,
+  "detail_target": {
+    "project_id": "proj-1",
+    "run_id": "run-1",
+    "stage_id": "visual_quality",
+    "episode_id": "ep-001"
+  },
+  "evidence": [
+    {
+      "kind": "frame",
+      "camera": "main",
+      "frame": 50,
+      "timestamp_seconds": 1.0,
+      "artifact_ref": "artifacts/main/frame_050.jpg"
+    }
+  ],
+  "confidence": 1.5,
+  "limitation": "none",
+  "producer": {
+    "kind": "vlm",
+    "name": "visual_quality",
+    "version": "1.2.0",
+    "model_name": "qwen-vl",
+    "model_version": "2.5",
+    "prompt_version": "v3"
+  },
+  "created_at": "2026-12-14T09:00:00Z"
+}

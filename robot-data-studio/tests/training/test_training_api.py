@@ -4,14 +4,14 @@
 都指到 tmp_path。这条链在没有 GPU 的机器上(开发机 / CI)也该全绿。
 """
 
+import json
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-
-from apps.api.main import create_app
 from robot_data_studio.training import gpu as gpu_module
 
+from apps.api.main import create_app
 
 TWO_FREE_GPUS = (
     "0, GPU-aaaa, NVIDIA GeForce RTX 5090, 32607, 0, 32607, 0\n"
@@ -27,7 +27,29 @@ ALL_BUSY_GPUS = (
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     configs = tmp_path / "configs"
     configs.mkdir()
-    (configs / "robotwin_local_lora50.yaml").write_text("train:\n  max_steps: 20\n", encoding="utf-8")
+    # 生效配置必须真的解析出一个训练输入: 门禁拿不到 episode 清单就该拒, 不能放行
+    # 一个「什么都没加载」的任务。来源声明落在数据集目录的 provenance.json 里。
+    dataset = tmp_path / "dataset" / "ep-0"
+    dataset.mkdir(parents=True)
+    (dataset / "provenance.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "asset_type": "episode",
+                "asset_id": "ep-0",
+                "source": "real",
+                "signals": [
+                    {"signal": "observation.state", "derivation": "recorded"},
+                    {"signal": "action", "derivation": "recorded"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (configs / "robotwin_local_lora50.yaml").write_text(
+        f"train:\n  max_steps: 20\ndataset:\n  root: {tmp_path / 'dataset'}\n",
+        encoding="utf-8",
+    )
     # 训练仓里躺着这些变体, 它们不该出现在下拉框里。
     (configs / "robotwin_local_lora50.yaml.gbs32").write_text("", encoding="utf-8")
     (configs / "robotwin_local_smoke.yaml.bak").write_text("", encoding="utf-8")
@@ -115,6 +137,24 @@ def test_unknown_config_is_a_404(client: TestClient) -> None:
     response = client.post("/api/training/jobs", json=new_job(config_id="nope"))
 
     assert response.status_code == 404
+
+
+def test_a_config_without_resolved_inputs_is_a_400(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """空 episode 清单不是「没有非真实数据」, 而是**根本没解析出训练输入**。
+
+    以前这里会放行一个什么都没加载的任务; 门禁必须要求至少一个实际输入。
+    """
+    (tmp_path / "configs" / "no_inputs.yaml").write_text(
+        "train:\n  max_steps: 20\n", encoding="utf-8"
+    )
+
+    response = client.post("/api/training/jobs", json=new_job(config_id="no_inputs"))
+
+    assert response.status_code == 400
+    assert "at least one resolved input" in response.json()["detail"]
+    assert client.get("/api/training/jobs").json() == []
 
 
 def test_bad_run_name_is_a_400(client: TestClient) -> None:

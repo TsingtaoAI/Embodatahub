@@ -1,0 +1,12 @@
+{
+  "view": "legacy",
+  "original": {
+    "code": "unknown_code",
+    "severity": "warning",
+    "message": "historic finding"
+  },
+  "taxonomy_status": "unknown-status",
+  "missing_fields": [
+    "evidence"
+  ]
+}

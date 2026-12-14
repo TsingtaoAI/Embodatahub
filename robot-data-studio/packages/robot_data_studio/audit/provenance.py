@@ -1,0 +1,405 @@
+"""Pure validation and helpers for the v1 provenance contract.
+
+No storage, API, UI, training, or export module is imported here. Application
+adapters call these validators at their own trust boundaries.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum
+from typing import Any, Iterable
+
+
+class AssetOrigin(str, Enum):
+    REAL = "real"
+    SYNTHETIC = "synthetic"
+    MIXED = "mixed"
+    UNCLASSIFIED = "unclassified"  # read representation for legacy records only
+
+
+class SignalDerivation(str, Enum):
+    RECORDED = "recorded"
+    ESTIMATED = "estimated"
+    DISTILLED = "distilled"
+    ABSENT = "absent"
+
+
+class ReviewStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    NOT_REVIEWED = "not_reviewed"
+
+
+SCHEMA_VERSION = "1.0"
+ASSET_TYPES = ("dataset", "episode")
+NEW_ORIGINS = ("real", "synthetic", "mixed")
+READ_ORIGINS = tuple(item.value for item in AssetOrigin)
+DERIVATIONS = tuple(item.value for item in SignalDerivation)
+REVIEW_STATUSES = tuple(item.value for item in ReviewStatus)
+ORIGIN_KEYS = ("real", "synthetic", "mixed", "unclassified")
+SYNTHETIC_ORIGINS = ("synthetic", "mixed")
+DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(frozen=True)
+class Generator:
+    name: str
+    version: str
+    asset_refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SignalProducer:
+    name: str
+    version: str
+
+
+@dataclass(frozen=True)
+class SignalProvenance:
+    signal: str
+    derivation: SignalDerivation
+    producer: SignalProducer | None = None
+    teacher_dataset_refs: tuple[str, ...] = ()
+    calibration_refs: tuple[str, ...] = ()
+    human_review_status: ReviewStatus | None = None
+
+
+@dataclass(frozen=True)
+class AssetProvenance:
+    schema_version: str
+    asset_type: str
+    asset_id: str
+    source: AssetOrigin
+    generators: tuple[Generator, ...]
+    signals: tuple[SignalProvenance, ...]
+
+
+@dataclass(frozen=True)
+class OriginCounts:
+    real: int
+    synthetic: int
+    mixed: int
+    unclassified: int
+
+
+@dataclass(frozen=True)
+class OriginProportions:
+    real: float
+    synthetic: float
+    mixed: float
+    unclassified: float
+
+
+@dataclass(frozen=True)
+class MixedExportAudit:
+    audit_id: str
+    export_id: str
+    actor_id: str
+    confirmed_at: str
+    destination: str
+    total_episodes: int
+    origin_counts: OriginCounts
+    selection_digest: str
+    origin_proportions: OriginProportions
+
+
+def _nonempty(value: object, path: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{path} must be a non-empty string")
+    return value
+
+
+def _enum(value: object, allowed: tuple[str, ...], path: str) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{path} must be one of {', '.join(allowed)}")
+    return value
+
+
+def _const(value: object, expected: str, path: str) -> str:
+    if value != expected:
+        raise ValueError(f"{path} must be {expected!r}")
+    return expected
+
+
+def _integer(value: object, path: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{path} must be an integer")
+    return value
+
+
+def _nonnegative_integer(value: object, path: str) -> int:
+    number = _integer(value, path)
+    if number < 0:
+        raise ValueError(f"{path} must be non-negative")
+    return number
+
+
+def _number(value: object, path: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{path} must be a finite number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{path} must be a finite number")
+    return number
+
+
+def _timestamp(value: object, path: str) -> str:
+    text = _nonempty(value, path)
+    candidate = text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text
+    if "T" not in text.upper():
+        raise ValueError(f"{path} must be an RFC 3339 timestamp with timezone")
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError as error:
+        raise ValueError(f"{path} must be an RFC 3339 timestamp with timezone") from error
+    if parsed.tzinfo is None:
+        raise ValueError(f"{path} must include a timezone")
+    return text
+
+
+def _no_unknown_keys(raw: dict[str, Any], allowed: tuple[str, ...], path: str) -> None:
+    """Unknown optional fields are ignored for v1 forward compatibility."""
+
+
+def _require_exact_keys(raw: dict[str, Any], allowed: tuple[str, ...], path: str) -> None:
+    unknown = sorted(set(raw) - set(allowed))
+    if unknown:
+        raise ValueError(f"{path} has unknown field(s): {', '.join(unknown)}")
+
+
+def _string_list(value: object, path: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{path} must be a non-empty array of strings")
+    return tuple(_nonempty(item, path) for item in value)
+
+
+def _validate_generator(raw: object) -> Generator:
+    if not isinstance(raw, dict):
+        raise ValueError("each generator must be an object")
+    _no_unknown_keys(raw, ("name", "version", "asset_refs"), "generator")
+    return Generator(
+        name=_nonempty(raw.get("name"), "generator.name"),
+        version=_nonempty(raw.get("version"), "generator.version"),
+        asset_refs=_string_list(raw.get("asset_refs"), "generator.asset_refs"),
+    )
+
+
+def _require_distilled_evidence(raw: dict[str, Any]) -> tuple[SignalProducer, tuple[str, ...], tuple[str, ...], ReviewStatus]:
+    producer = raw.get("producer")
+    if not isinstance(producer, dict):
+        raise ValueError("distilled signal requires a producer object")
+    _no_unknown_keys(producer, ("name", "version"), "signal.producer")
+    typed_producer = SignalProducer(
+        name=_nonempty(producer.get("name"), "signal.producer.name"),
+        version=_nonempty(producer.get("version"), "signal.producer.version"),
+    )
+    for field in ("teacher_dataset_refs", "calibration_refs", "human_review_status"):
+        if field not in raw:
+            raise ValueError(f"distilled signal is missing {field}")
+    return (
+        typed_producer,
+        _string_list(raw["teacher_dataset_refs"], "signal.teacher_dataset_refs"),
+        _string_list(raw["calibration_refs"], "signal.calibration_refs"),
+        ReviewStatus(_enum(raw["human_review_status"], REVIEW_STATUSES, "signal.human_review_status")),
+    )
+
+
+def validate_signal(raw: object) -> SignalProvenance:
+    if not isinstance(raw, dict):
+        raise ValueError("each signal must be an object")
+    allowed = (
+        "signal",
+        "derivation",
+        "producer",
+        "teacher_dataset_refs",
+        "calibration_refs",
+        "human_review_status",
+    )
+    _no_unknown_keys(raw, allowed, "signal")
+    derivation = SignalDerivation(
+        _enum(raw.get("derivation"), DERIVATIONS, "signal.derivation")
+    )
+    signal = SignalProvenance(
+        signal=_nonempty(raw.get("signal"), "signal.signal"),
+        derivation=derivation,
+    )
+    if derivation is not SignalDerivation.DISTILLED:
+        return signal
+    producer, teachers, calibration, review = _require_distilled_evidence(raw)
+    return SignalProvenance(
+        signal=signal.signal,
+        derivation=derivation,
+        producer=producer,
+        teacher_dataset_refs=teachers,
+        calibration_refs=calibration,
+        human_review_status=review,
+    )
+
+
+def _generators(raw: dict[str, Any], source: str) -> tuple[Generator, ...]:
+    if "generators" not in raw:
+        if source in SYNTHETIC_ORIGINS:
+            raise ValueError(f"{source} assets require generators")
+        return ()
+    values = raw["generators"]
+    if not isinstance(values, list) or not values:
+        raise ValueError("generators must be a non-empty array when present")
+    return tuple(_validate_generator(item) for item in values)
+
+
+def _signals(raw: dict[str, Any]) -> tuple[SignalProvenance, ...]:
+    values = raw.get("signals")
+    if not isinstance(values, list):
+        raise ValueError("signals must be an array")
+    signals = tuple(validate_signal(item) for item in values)
+    paths = [item.signal for item in signals]
+    if len(paths) != len(set(paths)):
+        raise ValueError("signal paths must be unique within an asset")
+    return signals
+
+
+def validate_asset_provenance(raw: object) -> AssetProvenance:
+    """Validate a versioned asset provenance document."""
+    if not isinstance(raw, dict):
+        raise ValueError("asset provenance must be an object")
+    allowed = ("schema_version", "asset_type", "asset_id", "source", "generators", "signals")
+    _no_unknown_keys(raw, allowed, "asset provenance")
+    _const(raw.get("schema_version"), SCHEMA_VERSION, "schema_version")
+    return AssetProvenance(
+        schema_version=SCHEMA_VERSION,
+        asset_type=_enum(raw.get("asset_type"), ASSET_TYPES, "asset_type"),
+        asset_id=_nonempty(raw.get("asset_id"), "asset_id"),
+        source=AssetOrigin(_enum(raw.get("source"), NEW_ORIGINS, "source")),
+        generators=_generators(raw, raw.get("source")),
+        signals=_signals(raw),
+    )
+
+
+def origin_consistent(dataset_origin: str, episode_origins: Iterable[str]) -> bool:
+    """Return whether a dataset declaration agrees with its episode origins."""
+    origins = tuple(_enum(origin, READ_ORIGINS, "episode origin") for origin in episode_origins)
+    declared = _enum(dataset_origin, READ_ORIGINS, "dataset origin")
+    if not origins:
+        return False
+    distinct = set(origins)
+    expected = "mixed" if len(distinct) != 1 or "mixed" in distinct or "unclassified" in distinct else origins[0]
+    return declared == expected
+
+
+def selection_digest(
+    *,
+    episode_ids: Iterable[str],
+    origins: Iterable[str],
+    provenance_hashes: Iterable[str],
+    destination: str,
+) -> str:
+    """Hash a canonically ordered export selection and its destination."""
+    episode_list = list(episode_ids)
+    origins_list = list(origins)
+    hashes_list = list(provenance_hashes)
+    if len(episode_list) != len(origins_list) or len(episode_list) != len(hashes_list):
+        raise ValueError("episode_ids, origins and provenance_hashes must have equal length")
+    entries = []
+    for index, episode_id in enumerate(episode_list):
+        entries.append(
+            {
+                "episode_id": _nonempty(episode_id, "episode_id"),
+                "origin": _enum(origins_list[index], READ_ORIGINS, "origin"),
+                "provenance_sha256": _nonempty(hashes_list[index], "provenance_sha256"),
+            }
+        )
+    payload = {
+        "episodes": sorted(entries, key=lambda item: item["episode_id"]),
+        "destination": _nonempty(destination, "destination"),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _origin_counts(raw: object) -> OriginCounts:
+    if not isinstance(raw, dict):
+        raise ValueError("origin_counts must be an object")
+    _require_exact_keys(raw, ORIGIN_KEYS, "origin_counts")
+    for key in ORIGIN_KEYS:
+        if key not in raw:
+            raise ValueError(f"origin_counts is missing {key}")
+    return OriginCounts(
+        **{key: _nonnegative_integer(raw[key], f"origin_counts.{key}") for key in ORIGIN_KEYS}
+    )
+
+
+def _origin_proportions(raw: object) -> OriginProportions:
+    if not isinstance(raw, dict):
+        raise ValueError("origin_proportions must be an object")
+    _require_exact_keys(raw, ORIGIN_KEYS, "origin_proportions")
+    for key in ORIGIN_KEYS:
+        if key not in raw:
+            raise ValueError(f"origin_proportions is missing {key}")
+    values = {key: _number(raw[key], f"origin_proportions.{key}") for key in ORIGIN_KEYS}
+    for key in ORIGIN_KEYS:
+        if not 0 <= values[key] <= 1:
+            raise ValueError(f"origin_proportions.{key} must be in [0, 1]")
+    return OriginProportions(**values)
+
+
+def _matching_proportions(counts: OriginCounts, total: int) -> OriginProportions:
+    expected = {key: getattr(counts, key) / total for key in ORIGIN_KEYS}
+    return OriginProportions(**expected)
+
+
+def validate_mixed_export_audit(raw: object) -> MixedExportAudit:
+    """Validate a confirmed non-real-only export audit record."""
+    if not isinstance(raw, dict):
+        raise ValueError("mixed export audit must be an object")
+    allowed = (
+        "audit_id",
+        "export_id",
+        "actor_id",
+        "confirmed_at",
+        "destination",
+        "total_episodes",
+        "origin_counts",
+        "selection_digest",
+        "origin_proportions",
+    )
+    _no_unknown_keys(raw, allowed, "mixed export audit")
+    total = _integer(raw.get("total_episodes"), "total_episodes")
+    if total <= 0:
+        raise ValueError("total_episodes must be greater than zero")
+    counts = _origin_counts(raw.get("origin_counts"))
+    if sum(getattr(counts, key) for key in ORIGIN_KEYS) != total:
+        raise ValueError("origin_counts must sum to total_episodes")
+    digest = _nonempty(raw.get("selection_digest"), "selection_digest")
+    if not DIGEST_PATTERN.fullmatch(digest):
+        raise ValueError("selection_digest must be a lowercase SHA-256 hex string")
+    proportions = _origin_proportions(raw.get("origin_proportions"))
+    expected = _matching_proportions(counts, total)
+    for key in ORIGIN_KEYS:
+        actual = getattr(proportions, key)
+        if not math.isclose(actual, getattr(expected, key), rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(f"origin_proportions.{key} must equal its count divided by total_episodes")
+    return MixedExportAudit(
+        audit_id=_nonempty(raw.get("audit_id"), "audit_id"),
+        export_id=_nonempty(raw.get("export_id"), "export_id"),
+        actor_id=_nonempty(raw.get("actor_id"), "actor_id"),
+        confirmed_at=_timestamp(raw.get("confirmed_at"), "confirmed_at"),
+        destination=_nonempty(raw.get("destination"), "destination"),
+        total_episodes=total,
+        origin_counts=counts,
+        selection_digest=digest,
+        origin_proportions=proportions,
+    )
+
+
+def parse_provenance_document(raw: object) -> AssetProvenance | MixedExportAudit:
+    """Route a document to the asset or export-audit validator."""
+    if isinstance(raw, dict) and "audit_id" in raw:
+        return validate_mixed_export_audit(raw)
+    return validate_asset_provenance(raw)

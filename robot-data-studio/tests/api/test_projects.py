@@ -241,7 +241,7 @@ def test_export_episode_to_act_hdf5(tmp_path: Path) -> None:
     with h5py.File(output_path, "r") as file:
         assert file["action"].shape == (161, 2)
         assert file["observations/qpos"].shape == (161, 2)
-        assert file.attrs["sim"] is True or file.attrs["sim"] == 1
+        assert "sim" not in file.attrs
 
 
 def test_export_episode_to_user_selected_output_directory(tmp_path: Path) -> None:

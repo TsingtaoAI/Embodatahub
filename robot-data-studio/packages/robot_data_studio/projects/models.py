@@ -17,6 +17,8 @@ class CreateProjectRequest(BaseModel):
 
 class ExportOptions(BaseModel):
     output_dir: str | None = None
+    confirm_non_real_export: bool = False
+    actor_id: str | None = None
 
 
 class ExportRequest(BaseModel):

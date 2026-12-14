@@ -12,6 +12,7 @@ run_dir 复活。这些全都与「训练里跑的是什么」无关, 所以用�
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import sys
@@ -125,12 +126,32 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """
     configs = tmp_path / "configs"
     configs.mkdir()
+    # 门禁要求生效配置真的解析出一个实际训练输入, 并且来源可核 —— 这两样跟
+    # launcher 要验的机制无关, 但少了它任务在选卡之前就被拒了。
+    dataset = tmp_path / "dataset" / "ep-0"
+    dataset.mkdir(parents=True)
+    (dataset / "provenance.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "asset_type": "episode",
+                "asset_id": "ep-0",
+                "source": "real",
+                "signals": [
+                    {"signal": "observation.state", "derivation": "recorded"},
+                    {"signal": "action", "derivation": "recorded"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     (configs / "robotwin_local_smoke.yaml").write_text(
         textwrap.dedent(
-            """
+            f"""
             model:
               model_path: /nonexistent/6b
             data:
+              root: {tmp_path / 'dataset'}
               train_path: assets/training_data/robotwin_smoke1.txt
             train:
               output_dir: /somewhere/else

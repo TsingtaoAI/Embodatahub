@@ -3,11 +3,13 @@ import { Expose, Type } from 'class-transformer';
 import {
     IsArray,
     IsDate,
+    IsIn,
     IsInt,
     IsNumber,
     IsOptional,
     IsString,
     IsUUID,
+    Matches,
     ValidateNested,
 } from 'class-validator';
 import { RdsCleaningResultDto } from './rds-cleaning-result.dto';
@@ -70,6 +72,26 @@ export class RdsDatasetDto {
     @IsString()
     @Expose()
     robotType!: string;
+
+    // unclassified is a legacy read representation only; write validation rejects it.
+    @ApiProperty({ required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    @Expose()
+    origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    provenanceRef?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Matches(/^[0-9a-f]{64}$/)
+    @Expose()
+    provenanceSha256?: string | null;
 
     @ApiProperty({ required: false })
     @IsOptional()
@@ -143,6 +165,26 @@ export class RdsDatasetSummaryDto {
     @IsString()
     @Expose()
     robotType!: string;
+
+    // unclassified is a legacy read representation only; write validation rejects it.
+    @ApiProperty({ required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    @Expose()
+    origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    provenanceRef?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Matches(/^[0-9a-f]{64}$/)
+    @Expose()
+    provenanceSha256?: string | null;
 
     @ApiProperty()
     @IsInt()

@@ -1,0 +1,112 @@
+{
+  "fixtures": {
+    "audit_event_valid_frame_vlm.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_valid_dataset_measurement.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_valid_unknown_optional.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_invalid_confidence.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_evidence_bounds.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_unknown_new_code.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_temporal_unknown_code.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_legacy_alias_code.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_status_only_code.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_vlm_producer.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_wrong_severity.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_dataset_temporal.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_detail_target.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_legacy_view_valid_alias.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_legacy_view_valid_status_only.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_legacy_view_invalid_status.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "asset_provenance_valid_real_recorded.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "accept"
+    },
+    "asset_provenance_valid_synthetic_generators.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "accept"
+    },
+    "asset_provenance_valid_distilled.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "accept"
+    },
+    "asset_provenance_invalid_distilled_missing_evidence.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "reject"
+    },
+    "asset_provenance_invalid_generator_missing_version.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "reject"
+    },
+    "asset_provenance_invalid_duplicate_signal.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "reject"
+    },
+    "asset_provenance_invalid_unclassified_source.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "reject"
+    },
+    "asset_provenance_invalid_mixed_without_generators.json": {
+      "schema": "asset-provenance.schema.json",
+      "expected": "reject"
+    },
+    "mixed_export_audit_valid.json": {
+      "schema": "mixed-export-audit.schema.json",
+      "expected": "accept"
+    },
+    "mixed_export_audit_invalid_counts_sum.json": {
+      "schema": "mixed-export-audit.schema.json",
+      "expected": "reject"
+    },
+    "mixed_export_audit_invalid_proportions.json": {
+      "schema": "mixed-export-audit.schema.json",
+      "expected": "reject"
+    }
+  }
+}

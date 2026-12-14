@@ -2,11 +2,13 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
     IsArray,
+    IsIn,
     IsInt,
     IsNumber,
     IsOptional,
     IsString,
     IsUUID,
+    Matches,
     ValidateNested,
 } from 'class-validator';
 
@@ -43,6 +45,23 @@ export class CreateRdsDatasetDto {
     @IsString()
     robotType!: string;
 
+    // unclassified is a legacy read representation only; write validation rejects it.
+    @ApiProperty({ description: '数据来源', required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ description: 'provenance 工件引用', required: false })
+    @IsOptional()
+    @IsString()
+    provenanceRef?: string | null;
+
+    @ApiProperty({ description: 'provenance 内容 SHA-256', required: false })
+    @IsOptional()
+    @IsString()
+    @Matches(/^[0-9a-f]{64}$/)
+    provenanceSha256?: string | null;
+
     @ApiProperty({ description: '视频流 keys', required: false })
     @IsOptional()
     @IsArray()
@@ -70,6 +89,23 @@ export class CreateRdsEpisodeDto {
     @ApiProperty({ description: '帧数' })
     @IsInt()
     length!: number;
+
+    // unclassified is a legacy read representation only; write validation rejects it.
+    @ApiProperty({ description: '数据来源', required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ description: 'provenance 工件引用', required: false })
+    @IsOptional()
+    @IsString()
+    provenanceRef?: string | null;
+
+    @ApiProperty({ description: 'provenance 内容 SHA-256', required: false })
+    @IsOptional()
+    @IsString()
+    @Matches(/^[0-9a-f]{64}$/)
+    provenanceSha256?: string | null;
 
     @ApiProperty({ description: '任务描述', required: false })
     @IsOptional()

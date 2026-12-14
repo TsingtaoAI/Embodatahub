@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "episode",
+  "asset_id": "ep-real-001",
+  "source": "real",
+  "signals": [
+    {
+      "signal": "observation.state",
+      "derivation": "recorded"
+    },
+    {
+      "signal": "action",
+      "derivation": "recorded"
+    }
+  ]
+}

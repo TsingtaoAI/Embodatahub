@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "dataset",
+  "asset_id": "ds-mixed-bad",
+  "source": "mixed",
+  "signals": []
+}

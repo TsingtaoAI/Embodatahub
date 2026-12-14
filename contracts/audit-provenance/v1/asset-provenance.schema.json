@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub.local/contracts/audit-provenance/v1/asset-provenance.schema.json",
+  "title": "AssetProvenance v1",
+  "description": "Normative source: dataset-provenance-governance capability delta. Signal path uniqueness is checked by validate_fixtures.py and the Python domain validator.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "asset_type": {
+      "type": "string",
+      "enum": [
+        "dataset",
+        "episode"
+      ]
+    },
+    "asset_id": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "source": {
+      "description": "New writes accept real, synthetic or mixed. unclassified is a legacy read representation only and is never accepted in a new document.",
+      "type": "string",
+      "enum": [
+        "real",
+        "synthetic",
+        "mixed"
+      ]
+    },
+    "generators": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/Generator"
+      }
+    },
+    "signals": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SignalProvenance"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "asset_type",
+    "asset_id",
+    "source",
+    "signals"
+  ],
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "enum": [
+              "synthetic",
+              "mixed"
+            ]
+          }
+        },
+        "required": [
+          "source"
+        ]
+      },
+      "then": {
+        "required": [
+          "generators"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "StringList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/NonEmptyString"
+      }
+    },
+    "Generator": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "version": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "asset_refs": {
+          "$ref": "#/$defs/StringList"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "asset_refs"
+      ],
+      "additionalProperties": true
+    },
+    "SignalProvenance": {
+      "$comment": "Distilled-only fields are required when derivation is distilled.",
+      "type": "object",
+      "properties": {
+        "signal": {
+          "$ref": "#/$defs/NonEmptyString"
+        },
+        "derivation": {
+          "type": "string",
+          "enum": [
+            "recorded",
+            "estimated",
+            "distilled",
+            "absent"
+          ]
+        },
+        "producer": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/NonEmptyString"
+            },
+            "version": {
+              "$ref": "#/$defs/NonEmptyString"
+            }
+          },
+          "required": [
+            "name",
+            "version"
+          ],
+          "additionalProperties": true
+        },
+        "teacher_dataset_refs": {
+          "$ref": "#/$defs/StringList"
+        },
+        "calibration_refs": {
+          "$ref": "#/$defs/StringList"
+        },
+        "human_review_status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "not_reviewed"
+          ]
+        }
+      },
+      "required": [
+        "signal",
+        "derivation"
+      ],
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "derivation": {
+                "const": "distilled"
+              }
+            },
+            "required": [
+              "derivation"
+            ]
+          },
+          "then": {
+            "required": [
+              "producer",
+              "teacher_dataset_refs",
+              "calibration_refs",
+              "human_review_status"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

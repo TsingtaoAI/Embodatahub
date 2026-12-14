@@ -5,8 +5,10 @@
 ``project.json`` —— 主站 project_uuid 只在导入时由前端带进来一次, 丢了就再也查不出
 「这批数据属于哪个主站项目」, 归档时的 mission 下拉也就填不出来。
 
-幂等的判据全在 :attr:`ArchiveEntry.source_updated_at`: 它记的是**归档那一刻该集的质检结果
-时间戳**。人工 approve 会把 ``updated_at`` 推新 ⇒ 下一次 sweep 认出「结果变了」而重传;
+幂等的判据在 :attr:`ArchiveEntry.source_updated_at`、:attr:`ArchiveEntry.provenanceSha256`
+和 :attr:`ArchiveEntry.qualityVersion`: 前者记**归档那一刻该集的质检结果时间戳**, 后两者
+绑定当时的 provenance 内容与打分规则版本。人工 approve 会把 ``updated_at`` 推新; provenance
+或 scorer 版本变了也必须重传。老条目里后两者是 null, 与新值永不视为等价, 一律重传。
 没变就跳过 —— 这正是「通过即传」不会把同一集反复传的根据。
 """
 
@@ -21,6 +23,17 @@ from pydantic import BaseModel, Field
 
 from robot_data_studio.quality.models import utc_now
 
+from .archive_idempotency import archive_idempotent
+
+__all__ = [
+    "ArchiveEntry",
+    "ArchiveState",
+    "ArchiveStateStore",
+    "ProjectMeta",
+    "ProjectMetaStore",
+    "archive_idempotent",
+]
+
 
 class ArchiveEntry(BaseModel):
     """一集的归档结果。失败也落盘: 用户要能看见「哪一集没上去、为什么」。"""
@@ -34,6 +47,11 @@ class ArchiveEntry(BaseModel):
     source_updated_at: datetime | None = None
     archived_at: datetime | None = None
     error: str | None = None
+    # 归档时的 provenance 内容哈希。null 表示老条目没有 provenance; 它和新哈希
+    # 永不视为等价, 必须重传以让主站拿到可解析的来源证据。
+    provenanceSha256: str | None = None
+    # 归档时的质检打分版本。规则变了就要重新判定并重传, 不能靠时间戳蒙混过去。
+    qualityVersion: str | None = None
 
 
 class ArchiveState(BaseModel):

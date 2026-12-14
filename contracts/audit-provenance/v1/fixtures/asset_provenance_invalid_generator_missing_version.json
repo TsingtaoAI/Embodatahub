@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "episode",
+  "asset_id": "ep-synth-bad",
+  "source": "synthetic",
+  "generators": [
+    {
+      "name": "motion-generator",
+      "asset_refs": [
+        "ep-synth-bad"
+      ]
+    }
+  ],
+  "signals": []
+}

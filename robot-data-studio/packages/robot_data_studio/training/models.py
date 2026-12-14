@@ -85,6 +85,9 @@ class TrainingSpec(BaseModel):
     gpu_indexes: list[int]
     max_steps: int
     resume_from: str | None = None
+    # 不可变输入清单的绑定证据。旧任务没有这些字段, 默认值保证历史 job 仍能反序列化。
+    manifest_ref: str | None = None
+    manifest_sha256: str | None = None
 
 
 class CheckpointInfo(BaseModel):

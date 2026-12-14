@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "episode",
+  "asset_id": "ep-distilled-001",
+  "source": "real",
+  "signals": [
+    {
+      "signal": "action",
+      "derivation": "distilled",
+      "producer": {
+        "name": "action-teacher",
+        "version": "1.3.0"
+      },
+      "teacher_dataset_refs": [
+        "ds-teacher-001"
+      ],
+      "calibration_refs": [
+        "calibration/action-v2.json"
+      ],
+      "human_review_status": "approved"
+    }
+  ]
+}

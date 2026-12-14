@@ -1,0 +1,10 @@
+{
+  "view": "legacy",
+  "original": {
+    "code": "video_missing",
+    "severity": "warning",
+    "message": "historic finding"
+  },
+  "taxonomy_status": "status-only",
+  "missing_fields": []
+}

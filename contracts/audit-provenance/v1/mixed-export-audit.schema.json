@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub.local/contracts/audit-provenance/v1/mixed-export-audit.schema.json",
+  "title": "MixedExportAudit v1",
+  "description": "Normative source: dataset-provenance-governance capability delta. Count-sum and proportion equality are checked by validate_fixtures.py and the Python domain validator.",
+  "type": "object",
+  "properties": {
+    "audit_id": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "export_id": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "actor_id": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "confirmed_at": {
+      "$ref": "#/$defs/Timestamp"
+    },
+    "destination": {
+      "$ref": "#/$defs/NonEmptyString"
+    },
+    "total_episodes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "origin_counts": {
+      "type": "object",
+      "properties": {
+        "real": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "synthetic": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mixed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unclassified": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "real",
+        "synthetic",
+        "mixed",
+        "unclassified"
+      ],
+      "additionalProperties": false
+    },
+    "selection_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "origin_proportions": {
+      "type": "object",
+      "properties": {
+        "real": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "synthetic": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "mixed": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "unclassified": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "real",
+        "synthetic",
+        "mixed",
+        "unclassified"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "audit_id",
+    "export_id",
+    "actor_id",
+    "confirmed_at",
+    "destination",
+    "total_episodes",
+    "origin_counts",
+    "selection_digest",
+    "origin_proportions"
+  ],
+  "additionalProperties": true,
+  "$defs": {
+    "NonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

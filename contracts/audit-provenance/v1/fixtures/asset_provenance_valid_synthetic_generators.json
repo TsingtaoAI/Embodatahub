@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "episode",
+  "asset_id": "ep-synth-001",
+  "source": "synthetic",
+  "generators": [
+    {
+      "name": "motion-generator",
+      "version": "2.1.0",
+      "asset_refs": [
+        "ep-synth-001",
+        "ep-synth-002"
+      ]
+    }
+  ],
+  "signals": [
+    {
+      "signal": "action",
+      "derivation": "estimated"
+    }
+  ]
+}

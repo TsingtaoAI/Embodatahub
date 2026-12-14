@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-002",
+  "dataset_id": "ds-002",
+  "scope": "dataset",
+  "code": "metadata_completeness",
+  "category": "data_quality",
+  "severity": "warn",
+  "summary": "Action names missing from dataset metadata",
+  "detail_target": {
+    "project_id": "proj-1",
+    "run_id": "run-1",
+    "stage_id": "visual_quality"
+  },
+  "evidence": [
+    {
+      "kind": "measurement",
+      "name": "missing_action_count",
+      "value": 1,
+      "unit": "count"
+    }
+  ],
+  "confidence": null,
+  "limitation": "source metadata does not declare action names",
+  "producer": {
+    "kind": "deterministic",
+    "name": "metadata_completeness",
+    "version": "1.0.0"
+  },
+  "created_at": "2026-12-14T09:00:00Z"
+}

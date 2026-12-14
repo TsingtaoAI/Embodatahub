@@ -1,0 +1,304 @@
+/**
+ * Pure TypeScript validation for the v1 provenance contract.
+ *
+ * Mirrors contracts/audit-provenance/v1/validate_fixtures.py and the Python
+ * domain validator. Unknown optional fields are ignored for v1 forward
+ * compatibility; `unclassified` is a legacy read representation and is never
+ * accepted as a new declaration.
+ */
+
+export interface GeneratorProvenance {
+    name: string;
+    version: string;
+    asset_refs: string[];
+}
+
+export interface SignalProducer {
+    name: string;
+    version: string;
+}
+
+export interface SignalProvenance {
+    signal: string;
+    derivation: 'recorded' | 'estimated' | 'distilled' | 'absent';
+    producer?: SignalProducer;
+    teacher_dataset_refs?: string[];
+    calibration_refs?: string[];
+    human_review_status?: 'pending' | 'approved' | 'rejected' | 'not_reviewed';
+}
+
+export interface ProvenanceDocument {
+    schema_version: '1.0';
+    asset_type: 'dataset' | 'episode';
+    asset_id: string;
+    source: 'real' | 'synthetic' | 'mixed';
+    generators?: GeneratorProvenance[];
+    signals: SignalProvenance[];
+}
+
+export interface OriginCountsDocument {
+    real: number;
+    synthetic: number;
+    mixed: number;
+    unclassified: number;
+}
+
+export interface MixedExportAuditDocument {
+    audit_id: string;
+    export_id: string;
+    actor_id: string;
+    confirmed_at: string;
+    destination: string;
+    total_episodes: number;
+    origin_counts: OriginCountsDocument;
+    selection_digest: string;
+    origin_proportions: OriginCountsDocument;
+}
+
+export interface ValidationResult {
+    valid: boolean;
+    errors: string[];
+}
+
+type UnknownRecord = { [key: string]: unknown };
+
+const SCHEMA_VERSION = '1.0';
+const ASSET_TYPES = ['dataset', 'episode'];
+const NEW_ORIGINS = ['real', 'synthetic', 'mixed'];
+const SYNTHETIC_ORIGINS = ['synthetic', 'mixed'];
+const DERIVATIONS = ['recorded', 'estimated', 'distilled', 'absent'];
+const REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'not_reviewed'];
+const ORIGIN_KEYS = ['real', 'synthetic', 'mixed', 'unclassified'];
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const RFC3339_PATTERN = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
+
+function isRecord(value: unknown): value is UnknownRecord {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0;
+}
+
+function isOneOf(value: unknown, allowed: string[]): boolean {
+    return typeof value === 'string' && allowed.indexOf(value) !== -1;
+}
+
+function isInteger(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value);
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+    return isInteger(value) && value >= 0;
+}
+
+function result(errors: string[]): ValidationResult {
+    return { valid: errors.length === 0, errors };
+}
+
+function requireNonEmptyString(value: unknown, path: string, errors: string[]): void {
+    if (!isNonEmptyString(value)) {
+        errors.push(`${path} must be a non-empty string`);
+    }
+}
+
+function requireEnum(value: unknown, allowed: string[], path: string, errors: string[]): void {
+    if (!isOneOf(value, allowed)) {
+        errors.push(`${path} must be one of ${allowed.join(', ')}`);
+    }
+}
+
+function requireStringList(value: unknown, path: string, errors: string[]): void {
+    if (!Array.isArray(value) || value.length === 0) {
+        errors.push(`${path} must be a non-empty array of strings`);
+        return;
+    }
+    value.forEach((item: unknown, index: number) => {
+        requireNonEmptyString(item, `${path}[${index}]`, errors);
+    });
+}
+
+function validateGenerator(raw: unknown, path: string, errors: string[]): void {
+    if (!isRecord(raw)) {
+        errors.push(`${path} must be an object`);
+        return;
+    }
+    requireNonEmptyString(raw.name, `${path}.name`, errors);
+    requireNonEmptyString(raw.version, `${path}.version`, errors);
+    requireStringList(raw.asset_refs, `${path}.asset_refs`, errors);
+}
+
+function validateSignal(raw: unknown, path: string, errors: string[]): void {
+    if (!isRecord(raw)) {
+        errors.push(`${path} must be an object`);
+        return;
+    }
+    requireNonEmptyString(raw.signal, `${path}.signal`, errors);
+    requireEnum(raw.derivation, DERIVATIONS, `${path}.derivation`, errors);
+    if (raw.derivation !== 'distilled') {
+        return;
+    }
+    if (!isRecord(raw.producer)) {
+        errors.push(`${path}.producer is required for a distilled signal`);
+    } else {
+        requireNonEmptyString(raw.producer.name, `${path}.producer.name`, errors);
+        requireNonEmptyString(raw.producer.version, `${path}.producer.version`, errors);
+    }
+    requireStringList(raw.teacher_dataset_refs, `${path}.teacher_dataset_refs`, errors);
+    requireStringList(raw.calibration_refs, `${path}.calibration_refs`, errors);
+    requireEnum(raw.human_review_status, REVIEW_STATUSES, `${path}.human_review_status`, errors);
+}
+
+/** Validate an AssetProvenance v1 document. */
+export function validateProvenanceDocument(raw: unknown): ValidationResult {
+    const errors: string[] = [];
+    if (!isRecord(raw)) {
+        return result(['provenance document must be an object']);
+    }
+    if (raw.schema_version !== SCHEMA_VERSION) {
+        errors.push('schema_version must be 1.0');
+    }
+    requireEnum(raw.asset_type, ASSET_TYPES, 'asset_type', errors);
+    requireNonEmptyString(raw.asset_id, 'asset_id', errors);
+    requireEnum(raw.source, NEW_ORIGINS, 'source', errors);
+
+    if (raw.generators !== undefined) {
+        if (!Array.isArray(raw.generators) || raw.generators.length === 0) {
+            errors.push('generators must be a non-empty array when present');
+        } else {
+            raw.generators.forEach((generator: unknown, index: number) => {
+                validateGenerator(generator, `generators[${index}]`, errors);
+            });
+        }
+    } else if (isOneOf(raw.source, SYNTHETIC_ORIGINS)) {
+        errors.push('generators are required for synthetic or mixed assets');
+    }
+
+    if (!Array.isArray(raw.signals)) {
+        errors.push('signals must be an array');
+    } else {
+        const paths: string[] = [];
+        raw.signals.forEach((signal: unknown, index: number) => {
+            validateSignal(signal, `signals[${index}]`, errors);
+            if (isRecord(signal) && typeof signal.signal === 'string') {
+                if (paths.indexOf(signal.signal) !== -1) {
+                    errors.push(`signals[${index}].signal duplicates an earlier signal path`);
+                } else {
+                    paths.push(signal.signal);
+                }
+            }
+        });
+    }
+    return result(errors);
+}
+
+function requireExactOriginKeys(value: unknown, path: string, errors: string[]): value is UnknownRecord {
+    if (!isRecord(value)) {
+        errors.push(`${path} must be an object`);
+        return false;
+    }
+    ORIGIN_KEYS.forEach((key: string) => {
+        if (!(key in value)) {
+            errors.push(`${path}.${key} is required`);
+        }
+    });
+    const unknownKeys = Object.keys(value).filter((key: string) => ORIGIN_KEYS.indexOf(key) === -1);
+    if (unknownKeys.length > 0) {
+        errors.push(`${path} has unknown field(s): ${unknownKeys.join(', ')}`);
+    }
+    return true;
+}
+
+function isClose(actual: number, expected: number): boolean {
+    return Math.abs(actual - expected) <= Math.max(1e-12, 1e-9 * Math.max(Math.abs(actual), Math.abs(expected)));
+}
+
+/** Validate a MixedExportAudit v1 confirmation record. */
+export function validateMixedExportAudit(raw: unknown): ValidationResult {
+    const errors: string[] = [];
+    if (!isRecord(raw)) {
+        return result(['mixed export audit must be an object']);
+    }
+    requireNonEmptyString(raw.audit_id, 'audit_id', errors);
+    requireNonEmptyString(raw.export_id, 'export_id', errors);
+    requireNonEmptyString(raw.actor_id, 'actor_id', errors);
+    if (
+        !isNonEmptyString(raw.confirmed_at) ||
+        !RFC3339_PATTERN.test(raw.confirmed_at) ||
+        !Number.isFinite(Date.parse(raw.confirmed_at))
+    ) {
+        errors.push('confirmed_at must be an RFC 3339 timestamp with timezone');
+    }
+    requireNonEmptyString(raw.destination, 'destination', errors);
+
+    if (!isInteger(raw.total_episodes) || raw.total_episodes <= 0) {
+        errors.push('total_episodes must be an integer greater than zero');
+    }
+    const total: number = isInteger(raw.total_episodes) && raw.total_episodes > 0 ? raw.total_episodes : 0;
+
+    let counts: number[] | null = null;
+    const countsRaw = raw.origin_counts;
+    if (requireExactOriginKeys(countsRaw, 'origin_counts', errors)) {
+        counts = [];
+        ORIGIN_KEYS.forEach((key: string) => {
+            const value = countsRaw[key];
+            if (!isNonNegativeInteger(value)) {
+                errors.push(`origin_counts.${key} must be a non-negative integer`);
+                counts.push(0);
+            } else {
+                counts.push(value);
+            }
+        });
+        if (total > 0 && counts.reduce((sum: number, value: number) => sum + value, 0) !== total) {
+            errors.push('origin_counts must sum to total_episodes');
+        }
+    }
+
+    if (!isNonEmptyString(raw.selection_digest) || !SHA256_PATTERN.test(raw.selection_digest)) {
+        errors.push('selection_digest must be a lowercase SHA-256 hex string');
+    }
+
+    const proportionsRaw = raw.origin_proportions;
+    if (requireExactOriginKeys(proportionsRaw, 'origin_proportions', errors)) {
+        ORIGIN_KEYS.forEach((key: string) => {
+            const value = proportionsRaw[key];
+            if (typeof value !== 'number' || !Number.isFinite(value)) {
+                errors.push(`origin_proportions.${key} must be a finite number`);
+                return;
+            }
+            if (value < 0 || value > 1) {
+                errors.push(`origin_proportions.${key} must be in [0, 1]`);
+                return;
+            }
+            if (total > 0 && counts !== null) {
+                const expected = counts[ORIGIN_KEYS.indexOf(key)] / total;
+                if (!isClose(value, expected)) {
+                    errors.push(`origin_proportions.${key} must equal its count divided by total_episodes`);
+                }
+            }
+        });
+    }
+    return result(errors);
+}
+
+/** Validate a new RDS origin declaration at the ingestion boundary. */
+export function validateRdsOriginDeclaration(raw: unknown): ValidationResult {
+    const errors: string[] = [];
+    if (!isRecord(raw)) {
+        return result(['origin declaration must be an object']);
+    }
+    if (raw.origin === 'unclassified') {
+        errors.push('origin=unclassified is a legacy read representation only and cannot be declared on new writes');
+    } else {
+        requireEnum(raw.origin, NEW_ORIGINS, 'origin', errors);
+    }
+    if (raw.provenanceRef !== undefined && raw.provenanceRef !== null && !isNonEmptyString(raw.provenanceRef)) {
+        errors.push('provenanceRef must be a non-empty string or null');
+    }
+    if (raw.provenanceSha256 !== undefined && raw.provenanceSha256 !== null) {
+        if (typeof raw.provenanceSha256 !== 'string' || !SHA256_PATTERN.test(raw.provenanceSha256)) {
+            errors.push('provenanceSha256 must be a lowercase 64-character hex string or null');
+        }
+    }
+    return result(errors);
+}

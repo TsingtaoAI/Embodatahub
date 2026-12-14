@@ -208,10 +208,15 @@ VLM 检查；当前前端会把这些参数随清洗请求发送给本地 API，
 同时写入这些属性：
 
 ```text
-sim
+asset_source        # real / synthetic / mixed / unclassified（无 provenance 时）
+provenance_ref
+provenance_sha256
 source_format
 episode_index
+sim                 # 仅 real 写 false、synthetic 写 true；mixed/unclassified 不写
 ```
+
+无 provenance 的旧数据保持 `unclassified`，不会伪造 `sim`。要求布尔 `sim` 的消费者遇到 mixed/unclassified 会收到明确错误。
 
 导出文件也会保存在：
 
@@ -223,6 +228,35 @@ episode_index
 
 ```text
 e252f69849d4-episode-000000.hdf5
+```
+
+## 10.1 数据来源与隔离门禁（v1）
+
+上传数据集/文件夹 API 现在要求声明 `origin`（`real`、`synthetic` 或 `mixed`），并可附带：
+
+- `provenance_json`：v1 provenance 文档 JSON 字符串；synthetic/mixed 和非 recorded 信号必填。
+- `signals_json`：真实数据可直接声明 `{"action":"recorded","observation.state":"recorded"}`，服务会生成并保存 provenance 工件。
+
+`unclassified` 只是旧数据的读取表示，不能作为新写入的来源。资产来源与信号血缘是两个独立维度：`source`/`origin` 描述资产，`signals[].derivation` 描述 `recorded`、`estimated`、`distilled` 或 `absent`；真实资产不会自动推断信号为 recorded。`distilled` 信号必须提供 producer 名称/版本、教师数据集引用、校准证据和人工复核状态，否则摄取会被拒绝并给出字段名。
+
+真实训练/导出默认拒绝 synthetic、mixed、unclassified，以及选用的 estimated/distilled、未知或 absent 的必需信号。训练门禁从生效配置与 loader 解析实际 episode 清单并绑定 manifest；`project_ids` 只是血缘记录，不能作为训练输入的证明。人工审核可以记录决定、人员、时间和原因，但不会把派生信号变成实测 `passed`。
+
+非 real-only 导出需要在 `ExportOptions` 里显式设置 `confirm_non_real_export=true` 并提供 `actor_id`。审计记录包含 actor、时间、目标、四类来源计数与比例，以及绑定 episode ID、来源、provenance 哈希和目标的 `selection_digest`；选择或 provenance 变化后需要重新确认。即使确认过，也不能把该选择提交为真实训练集。
+
+旧质检结果仍然可读。无法补齐证据、producer 或分类的 finding 会返回结构化 legacy 视图，保留原始 payload 与缺失原因，不会伪装成合法 v1 事件。
+
+规范性契约和示例：
+
+- `openspec/changes/define-audit-provenance-contracts/specs/quality-audit-events/spec.md`
+- `openspec/changes/define-audit-provenance-contracts/specs/dataset-provenance-governance/spec.md`
+- `contracts/audit-provenance/v1/`（JSON Schema、fixtures 和字段映射）
+
+同目录的 `contract-v1.md` 是非规范工作稿，不覆盖上述 capability spec。
+
+```bash
+python3 contracts/audit-provenance/v1/validate_fixtures.py
+PYTHONPYCACHEPREFIX=/tmp/rds_pycache python3 -m unittest discover -s robot-data-studio/tests/contracts -v
+node --experimental-strip-types --test backend/tests/provenance/validate-fixtures.ts
 ```
 
 ## 11. 验证整个流程

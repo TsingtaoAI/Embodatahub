@@ -57,6 +57,12 @@ rslstudio-data/
 **/.venv.*/
 scripts/claude-code-setup/
 
+# 本地工具安装前缀(如临时安装的 pnpm)
+/.tools/
+
+# 本地生成的服务端签名密钥(从仓库根启动后端时落在 artifact 根目录的上一级)
+/.rds-sign-secret
+
 # TLS 私钥/证书(dev 自签,可重新生成)
 *.pem
 *.key

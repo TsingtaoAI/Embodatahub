@@ -5,6 +5,8 @@ from pathlib import Path
 
 from robot_data_studio.lerobot.models import EpisodeSummary
 
+from .artifact_reader import read_cleaning_state
+from .audit_adapter import ConvertedFinding
 from .models import CleaningConfig, CleaningSummary, EpisodeQualityResult, VlmSettings, utc_now
 
 SCORER_VERSION = "quality-rules-v2"
@@ -18,6 +20,22 @@ class CleaningStateStore:
         if not self.path.is_file():
             return None
         return CleaningSummary.model_validate_json(self.path.read_text())
+
+    def load_normalized(
+        self, *, project_id: str, run_id: str, dataset_id: str
+    ) -> list[ConvertedFinding] | None:
+        if not self.path.is_file():
+            return None
+        payload = json.loads(self.path.read_text())
+        if not isinstance(payload, dict):
+            return None
+        return read_cleaning_state(
+            payload,
+            project_id=project_id,
+            run_id=run_id,
+            dataset_id=dataset_id,
+            scorer_version=payload.get("scorer_version"),
+        )
 
     def save(self, summary: CleaningSummary) -> CleaningSummary:
         self.path.parent.mkdir(parents=True, exist_ok=True)

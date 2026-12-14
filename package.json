@@ -62,29 +62,5 @@
     "engines": {
         "node": ">=22"
     },
-    "pnpm": {
-        "onlyBuiltDependencies": [
-            "@nestjs/core",
-            "@parcel/watcher",
-            "@scarf/scarf",
-            "@swc/core",
-            "better-sqlite3",
-            "core-js",
-            "cpu-features",
-            "esbuild",
-            "msgpackr-extract",
-            "protobufjs",
-            "ssh2",
-            "vue-demi"
-        ],
-        "overrides": {
-            "@nestjs/common@<10.4.16": ">=10.4.16",
-            "esbuild@<=0.24.2": ">=0.25.0",
-            "got@<11.8.5": ">=11.8.5",
-            "js-yaml@>=4.0.0 <4.1.1": ">=4.1.1",
-            "tmp@<=0.2.3": ">=0.2.4",
-            "webpack": "5.104.1"
-        }
-    },
-    "packageManager": "pnpm@10.30.3+sha512.c961d1e0a2d8e354ecaa5166b822516668b7f44cb5bd95122d590dd81922f606f5473b6d23ec4a5be05e7fcd18e8488d47d978bbe981872f1145d06e9a740017"
+    "packageManager": "pnpm@11.7.0+sha512.19cc852c120c7125760f2443ee6be0ca5b40f9f50598de1a09a1f177503e010e57c23c77646e01e761de59bf874fb22a3398c33ab9691fc13eb946b6f0f4d620"
 }

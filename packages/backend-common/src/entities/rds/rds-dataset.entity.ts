@@ -44,6 +44,18 @@ export class RdsDatasetEntity extends BaseEntity {
     @Column({ default: '' })
     robotType!: string;
 
+    /** 数据来源：real / synthetic / mixed；旧记录为 null，读取时表示为 unclassified */
+    @Column({ type: 'character varying', nullable: true })
+    origin!: string | null;
+
+    /** provenance 工件引用 */
+    @Column({ type: 'character varying', nullable: true })
+    provenanceRef!: string | null;
+
+    /** provenance 工件内容 SHA-256 */
+    @Column({ type: 'character varying', nullable: true })
+    provenanceSha256!: string | null;
+
     /** 视频流 keys (JSON 数组字符串) */
     @Column({ type: 'simple-json', nullable: true })
     videoKeys!: string[] | null;

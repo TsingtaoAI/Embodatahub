@@ -98,7 +98,13 @@ def test_api_imports_with_hint_and_exports_report(tmp_path: Path) -> None:
 
     export_response = client.post(
         f"/api/projects/{project['id']}/exports",
-        json={"episode_indexes": [0], "format": "robomimic_hdf5", "options": {}},
+        # 这份样例没有 provenance, 按 v1 契约属于 unclassified —— 非 real-only 导出
+        # 必须显式确认, 否则门禁拒 (400) 才是正确行为。
+        json={
+            "episode_indexes": [0],
+            "format": "robomimic_hdf5",
+            "options": {"confirm_non_real_export": True, "actor_id": "tester"},
+        },
     )
 
     assert export_response.status_code == 201

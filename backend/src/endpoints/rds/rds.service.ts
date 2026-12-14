@@ -9,6 +9,7 @@ import {
 // RDS service: handles dataset metadata, cleaning & filter result persistence
 import {
     CreateRdsDatasetDto,
+    CreateRdsEpisodeDto,
     CreateRdsFilterResultDto,
     RdsCleaningResultDto,
     RdsCleaningSummaryDto,
@@ -17,13 +18,55 @@ import {
     RdsEpisodeDto,
     RdsFilterResultDto,
     SaveRdsResultsDto,
+    validateRdsOriginDeclaration,
 } from '@rslstudio/api-dto';
 import {
+    BadRequestException,
     Injectable,
     NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+
+interface OriginDeclaration {
+    origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+    provenanceRef?: string | null;
+    provenanceSha256?: string | null;
+}
+
+/** Legacy rows have no stored origin and are exposed as unclassified on reads. */
+function readOrigin(origin: string | null | undefined): 'real' | 'synthetic' | 'mixed' | 'unclassified' {
+    if (origin === 'real' || origin === 'synthetic' || origin === 'mixed') {
+        return origin;
+    }
+    return 'unclassified';
+}
+
+/** Validate only declarations actually supplied at the RDS ingestion boundary. */
+function assertValidOriginDeclaration(label: string, declaration: OriginDeclaration | undefined | null): void {
+    if (!declaration) {
+        return;
+    }
+    const supplied = declaration.origin !== undefined ||
+        declaration.provenanceRef !== undefined ||
+        declaration.provenanceSha256 !== undefined;
+    if (!supplied) {
+        return;
+    }
+    const validation = validateRdsOriginDeclaration(declaration);
+    if (!validation.valid) {
+        throw new BadRequestException(
+            `Invalid provenance declaration for ${label}: ${validation.errors.join('; ')}`,
+        );
+    }
+}
+
+function assertRequiredOriginDeclaration(label: string, declaration: OriginDeclaration | undefined | null): void {
+    if (!declaration || declaration.origin === undefined || declaration.origin === null) {
+        throw new BadRequestException(`Missing required origin for ${label}`);
+    }
+    assertValidOriginDeclaration(label, declaration);
+}
 
 function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
     return {
@@ -38,6 +81,9 @@ function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
         totalFrames: entity.totalFrames,
         fps: entity.fps,
         robotType: entity.robotType,
+        origin: readOrigin(entity.origin),
+        provenanceRef: entity.provenanceRef ?? null,
+        provenanceSha256: entity.provenanceSha256 ?? null,
         videoKeys: entity.videoKeys,
         features: entity.features,
         episodes: entity.episodes?.map(episodeEntityToDto),
@@ -56,6 +102,9 @@ function datasetEntityToSummary(entity: RdsDatasetEntity): RdsDatasetSummaryDto 
         totalFrames: entity.totalFrames,
         fps: entity.fps,
         robotType: entity.robotType,
+        origin: readOrigin(entity.origin),
+        provenanceRef: entity.provenanceRef ?? null,
+        provenanceSha256: entity.provenanceSha256 ?? null,
         passedCount: results.filter((r) => r.status === 'passed').length,
         reviewCount: results.filter((r) => r.status === 'review').length,
         excludedCount: results.filter((r) => r.status === 'excluded').length,
@@ -73,6 +122,9 @@ function episodeEntityToDto(entity: RdsEpisodeEntity): RdsEpisodeDto {
         tasks: entity.tasks,
         subtasks: entity.subtasks,
         dataFile: entity.dataFile,
+        origin: readOrigin(entity.origin),
+        provenanceRef: entity.provenanceRef ?? null,
+        provenanceSha256: entity.provenanceSha256 ?? null,
         videoFiles: entity.videoFiles,
     };
 }
@@ -116,6 +168,7 @@ export class RdsService {
 
     /** 创建数据集记录（RDS Python 导入后调用） */
     async createDataset(dto: CreateRdsDatasetDto): Promise<RdsDatasetDto> {
+        assertRequiredOriginDeclaration('dataset', dto);
         const project = await this.projectRepository.findOneOrFail({
             where: { uuid: dto.projectUuid },
         });
@@ -129,6 +182,9 @@ export class RdsService {
             totalFrames: dto.totalFrames,
             fps: dto.fps,
             robotType: dto.robotType,
+            origin: dto.origin ?? null,
+            provenanceRef: dto.provenanceRef ?? null,
+            provenanceSha256: dto.provenanceSha256 ?? null,
             videoKeys: dto.videoKeys ?? null,
             features: dto.features ?? null,
             project,
@@ -140,6 +196,10 @@ export class RdsService {
 
     /** 保存完整的结构化处理结果（RDS Python 回写） */
     async saveResults(datasetUuid: string, dto: SaveRdsResultsDto): Promise<RdsDatasetDto> {
+        assertValidOriginDeclaration('dataset', dto.dataset);
+        dto.episodes?.forEach((episode: CreateRdsEpisodeDto, index: number) => {
+            assertRequiredOriginDeclaration(`episodes[${index}]`, episode);
+        });
         return this.dataSource.transaction(async (manager) => {
             const dataset = await manager.findOneOrFail(RdsDatasetEntity, {
                 where: { uuid: datasetUuid },
@@ -150,6 +210,15 @@ export class RdsService {
                 dataset.totalEpisodes = dto.dataset.totalEpisodes;
                 dataset.totalFrames = dto.dataset.totalFrames;
                 dataset.fps = dto.dataset.fps;
+                if (dto.dataset.origin !== undefined) {
+                    dataset.origin = dto.dataset.origin ?? null;
+                }
+                if (dto.dataset.provenanceRef !== undefined) {
+                    dataset.provenanceRef = dto.dataset.provenanceRef ?? null;
+                }
+                if (dto.dataset.provenanceSha256 !== undefined) {
+                    dataset.provenanceSha256 = dto.dataset.provenanceSha256 ?? null;
+                }
                 await manager.save(RdsDatasetEntity, dataset);
             }
 
@@ -165,6 +234,9 @@ export class RdsService {
                     entity.tasks = ep.tasks ?? null;
                     entity.subtasks = ep.subtasks ?? null;
                     entity.dataFile = ep.dataFile;
+                    entity.origin = ep.origin ?? null;
+                    entity.provenanceRef = ep.provenanceRef ?? null;
+                    entity.provenanceSha256 = ep.provenanceSha256 ?? null;
                     entity.videoFiles = ep.videoFiles ?? null;
                     return entity;
                 });

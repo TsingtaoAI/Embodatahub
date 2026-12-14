@@ -1,0 +1,14 @@
+{
+  "view": "legacy",
+  "original": {
+    "code": "sudden_change",
+    "severity": "warning",
+    "message": "historic finding"
+  },
+  "taxonomy_status": "legacy-alias",
+  "missing_fields": [
+    "evidence",
+    "producer",
+    "detail_target"
+  ]
+}

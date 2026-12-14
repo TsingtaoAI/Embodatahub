@@ -42,6 +42,10 @@ from robot_data_studio.quality import (
     VlmSettings,
     build_benefit_report,
 )
+from robot_data_studio.quality.artifact_reader import (
+    ConvertedFinding,
+    load_filter_summary_artifact,
+)
 from robot_data_studio.quality.filter_service import (
     DatasetFilterService,
     ProgressCallback,
@@ -52,13 +56,15 @@ from robot_data_studio.quality.store import CleaningStateStore, VlmSettingsStore
 from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
 from robot_data_studio.reports import ReportSignals, build_report_signals
 
+from . import decision_gate, provenance_boundary
 from .archive_state import (
     ArchiveEntry,
     ArchiveState,
     ArchiveStateStore,
     ProjectMetaStore,
+    archive_idempotent,
 )
-from .models import Project
+from .models import ExportOptions, Project
 from .nestjs_client import (
     create_rds_dataset,
     save_structured_results,
@@ -76,6 +82,8 @@ _ALLOWED_ACTIONS: dict[str, set[str]] = {
     "approved": set(),
     "rejected": set(),
 }
+
+_EXPORT_REQUIRED_SIGNALS = ("observation.state", "action")
 
 
 def _is_uuid(value: str) -> bool:
@@ -115,6 +123,12 @@ def _advance_review(
     # 驳回落在「走到哪一段才否掉的」那个槽位, 否则分不清是核验否掉还是批准否掉。
     slot = "verification" if stage == "pending" else "approval"
     return review.model_copy(update={slot: decision})
+
+
+def _append_gate_reasons(note: str | None, reasons: tuple[str, ...]) -> str:
+    """Add a compact gate explanation without dropping an existing review note."""
+    detail = "passed gate denied: " + "; ".join(reasons)
+    return f"{note}; {detail}" if note else detail
 
 
 def _normalize_filesystem_path(path: str) -> str:
@@ -160,6 +174,9 @@ class ProjectService:
         self.project_artifact_dir(project.id).mkdir(parents=True, exist_ok=True)
         self._projects[project.id] = (project, reader)
         self._remember_filter_config(project.id, self.filter_config(project.id))
+        # 上传时声明过的来源, 到这里才算真正落到项目上 —— 必须按路径认领, 而不是
+        # 挂在某个占位作用域里等一个永远不会来的 project_id。
+        self._adopt_upload_provenance(project.id, path)
 
         dataset_name = Path(path).name or path
         # 这两个都得活得比这个进程久: 归档用的文件名由 dataset_name 派生(换成随机的
@@ -171,20 +188,32 @@ class ProjectService:
         # 如果提供了 RSLStudio project_uuid，关联并写入 NestJS 数据库
         if project_uuid:
             self._project_uuids[project.id] = project_uuid
-            try:
-                result = create_rds_dataset(
-                    name=dataset_name,
-                    path=path,
-                    metadata=reader.metadata(),
-                    project_uuid=project_uuid,
+            dataset_provenance = self._dataset_provenance(project.id)
+            if dataset_provenance is None:
+                # 主站 createDataset 对 dataset 来源同样是硬要求, 且不接受 unclassified。
+                # 没声明来源时发出去必然 400, 再被下面这条 except 吞成一行 warning ——
+                # 不如当场说清: 数据集未注册, 声明来源后重建项目才会注册。
+                logger.warning(
+                    "项目 %s 没有已声明的来源, 跳过 NestJS 数据集注册 "
+                    "(主站拒绝 unclassified 的新写入)",
+                    project.id,
                 )
-                self._nestjs_dataset_uuids[project.id] = result.get("uuid", "")
-            except Exception:
-                import logging
-                logging.getLogger(__name__).warning(
-                    "Failed to create dataset in NestJS for project %s", project.id,
-                    exc_info=True,
-                )
+            else:
+                try:
+                    result = create_rds_dataset(
+                        name=dataset_name,
+                        path=path,
+                        metadata=reader.metadata(),
+                        project_uuid=project_uuid,
+                        provenance=dataset_provenance,
+                    )
+                    self._nestjs_dataset_uuids[project.id] = result.get("uuid", "")
+                except Exception:
+                    logger.warning(
+                        "Failed to create dataset in NestJS for project %s",
+                        project.id,
+                        exc_info=True,
+                    )
 
         return self.project(project.id)
 
@@ -203,6 +232,7 @@ class ProjectService:
         format_id: str,
         episode_indexes: list[int],
         output_dir: str | None = None,
+        export_options: ExportOptions | None = None,
     ) -> ExportResult:
         output_base = self.artifact_root
         if output_dir and output_dir.strip():
@@ -213,15 +243,239 @@ class ProjectService:
         output = output_base / f"{project_id}-{format_id}"
         if len(episode_indexes) == 1:
             output = output_base / f"{project_id}-episode-{episode_indexes[0]:06d}-{format_id}"
+
+        options = export_options or ExportOptions()
+        by_index = {
+            record["episode_index"]: record for record in self.provenance_index(project_id)
+        }
+        episodes = [
+            by_index[index]
+            for index in sorted({int(value) for value in episode_indexes})
+            if index in by_index
+        ]
+        decision = provenance_boundary.build_export_decision(
+            episodes,
+            _EXPORT_REQUIRED_SIGNALS,
+            confirm_non_real=options.confirm_non_real_export,
+            actor_id=options.actor_id,
+            destination=str(output),
+            artifact_root=self.artifact_root,
+        )
+        if not decision.allowed:
+            raise ValueError("; ".join(decision.reasons))
+
+        # Every selected episode keeps its own resolved provenance record. A single
+        # episode can carry it verbatim at the root; a multi-episode export writes
+        # each episode's origin/ref/hash onto its own file (act_hdf5) or demo group
+        # (robomimic_hdf5), with an aggregate dataset origin at the root. It must
+        # never silently become "no provenance at all".
+        provenance_by_episode = {
+            record["episode_index"]: record for record in episodes
+        }
+        single_provenance = episodes[0] if len(episodes) == 1 else None
         return self._formats.export_dataset(
             adapter=self.reader(project_id),
             target_format=format_id,
             episode_indexes=episode_indexes,
             output_root=output,
+            provenance=single_provenance,
+            provenance_by_episode=provenance_by_episode,
         )
 
     def project_artifact_dir(self, project_id: str) -> Path:
         return self.artifact_root / "projects" / project_id
+
+    def provenance_index(self, project_id: str) -> list[dict]:
+        """Resolve stored provenance sidecars to the dataset's episodes.
+
+        A legacy episode without a validated sidecar stays unclassified; no
+        origin or signal derivation is inferred for it.
+        """
+        self.project(project_id)
+        sidecar_dir = self.project_artifact_dir(project_id) / "provenance"
+        bindings: dict[str, provenance_boundary.ProvenanceBinding] = {}
+        dataset_binding: provenance_boundary.ProvenanceBinding | None = None
+        if sidecar_dir.is_dir():
+            for path in sorted(sidecar_dir.glob("*.json")):
+                binding = provenance_boundary.load_provenance_binding(path, path.stem)
+                if binding is None:
+                    continue
+                if binding.document.get("asset_type") == "dataset":
+                    # 上传声明是数据集级的: 它覆盖该数据集的所有 episode, 单集
+                    # 工件仍然优先(见下面的查找顺序)。
+                    if dataset_binding is None:
+                        dataset_binding = binding
+                    continue
+                asset_id = binding.document.get("asset_id")
+                if isinstance(asset_id, str) and asset_id:
+                    bindings[asset_id] = binding
+
+        records: list[dict] = []
+        for episode in self.reader(project_id).list_episodes():
+            episode_id = str(episode.episode_index)
+            binding = bindings.get(episode_id)
+            if binding is None and dataset_binding and dataset_binding.origin != "mixed":
+                binding = dataset_binding
+            if binding is None:
+                records.append(
+                    {
+                        "episode_index": episode.episode_index,
+                        "episode_id": episode_id,
+                        "origin": "unclassified",
+                        "provenance_sha256": None,
+                        "signal_derivations": {},
+                    }
+                )
+                continue
+            derivations = {
+                signal["signal"]: signal["derivation"]
+                for signal in binding.document.get("signals", [])
+                if isinstance(signal, dict)
+                and isinstance(signal.get("signal"), str)
+                and isinstance(signal.get("derivation"), str)
+            }
+            records.append(
+                {
+                    "episode_index": episode.episode_index,
+                    "episode_id": episode_id,
+                    "origin": binding.origin,
+                    "provenance_sha256": binding.provenanceSha256,
+                    "signal_derivations": derivations,
+                    "provenance_ref": binding.provenanceRef,
+                    "provenance_document": binding.document,
+                }
+            )
+        return records
+
+    def training_provenance(self, dataset_path: str) -> list[dict]:
+        """Resolve all episodes for an open project with this exact dataset path."""
+        target = Path(dataset_path).expanduser().resolve()
+        matches = [
+            project_id for project_id, (project, _) in self._projects.items()
+            if Path(project.dataset.path).expanduser().resolve() == target
+        ]
+        if len(matches) != 1:
+            return []
+        return self.provenance_index(matches[0])
+
+    def _dataset_provenance(self, project_id: str) -> dict[str, object] | None:
+        """Aggregate the project's episode declarations into a dataset declaration.
+
+        ``None`` means the dataset has no declared origin (no sidecars, or any
+        legacy ``unclassified`` episode): RDS cannot label it, and the main site
+        rejects ``unclassified`` on new writes, so there is nothing to register.
+        """
+        records = self.provenance_index(project_id)
+        origins = {record["origin"] for record in records}
+        if not origins or "unclassified" in origins:
+            return None
+        origin = next(iter(origins)) if len(origins) == 1 else "mixed"
+        pairs = {
+            (record.get("provenance_ref"), record.get("provenance_sha256"))
+            for record in records
+        }
+        ref: object = None
+        sha256: object = None
+        if len(pairs) == 1:
+            ref, sha256 = next(iter(pairs))
+        return {"origin": origin, "provenance_ref": ref, "provenance_sha256": sha256}
+
+    def bind_upload_provenance(
+        self,
+        destination: str,
+        origin: str,
+        provenance_json: str | None = None,
+        signals_json: str | None = None,
+        *,
+        asset_id: str | None = None,
+    ) -> provenance_boundary.ProvenanceBinding:
+        """Validate an upload declaration before the upload bytes are written.
+
+        ``destination`` is the path the upload will actually live at (after any
+        rename-on-collision), because that is the path the project is later
+        created from.  Storing the declaration per destination is what lets
+        :meth:`create` adopt it into the project's provenance scope; writing to a
+        fixed placeholder scope made it unreadable by ``provenance_index``.
+        """
+        raw_destination = destination.strip() if isinstance(destination, str) else ""
+        if not raw_destination:
+            raise ValueError("destination: must be a filesystem path")
+        target = Path(raw_destination).expanduser().resolve()
+        binding = provenance_boundary.validate_upload_declaration(
+            origin,
+            provenance_json=provenance_json,
+            signals_json=signals_json,
+            asset_id=asset_id or target.name,
+            artifact_dir=self._upload_provenance_dir(),
+        )
+        self._remember_upload_provenance(target, binding)
+        return binding
+
+    def _adopt_upload_provenance(self, project_id: str, dataset_path: str) -> None:
+        """Move the declaration bound to this dataset path into the project scope."""
+        entry = self._upload_provenance_entry(dataset_path)
+        if entry is None:
+            return
+        loaded = provenance_boundary.load_provenance_binding(
+            entry["provenance_ref"], entry["provenance_sha256"]
+        )
+        if loaded is None:
+            logger.warning(
+                "上传 provenance 工件已失效 (%s), 项目 %s 保持未分类",
+                entry["provenance_ref"],
+                project_id,
+            )
+            return
+        try:
+            provenance_boundary.persist_provenance_binding(
+                loaded.document, self.project_artifact_dir(project_id) / "provenance"
+            )
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "项目 %s 认领上传 provenance 失败: %s", project_id, error, exc_info=True
+            )
+
+    def _upload_provenance_dir(self) -> Path:
+        return self.artifact_root / "uploads" / "provenance"
+
+    def _upload_provenance_index(self) -> dict[str, dict[str, str]]:
+        path = self._upload_provenance_dir() / "index.json"
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(destination): entry
+            for destination, entry in raw.items()
+            if isinstance(entry, dict)
+            and isinstance(entry.get("provenance_ref"), str)
+            and isinstance(entry.get("provenance_sha256"), str)
+        }
+
+    def _upload_provenance_entry(self, dataset_path: str) -> dict[str, str] | None:
+        try:
+            target = str(Path(dataset_path).expanduser().resolve())
+        except (OSError, ValueError, TypeError):
+            return None
+        return self._upload_provenance_index().get(target)
+
+    def _remember_upload_provenance(
+        self, destination: Path, binding: provenance_boundary.ProvenanceBinding
+    ) -> None:
+        path = self._upload_provenance_dir() / "index.json"
+        index = self._upload_provenance_index()
+        index[str(destination)] = {
+            "asset_id": str(binding.document.get("asset_id", destination.name)),
+            "origin": binding.origin,
+            "provenance_ref": binding.provenanceRef,
+            "provenance_sha256": binding.provenanceSha256,
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(index, indent=2, sort_keys=True), encoding="utf-8"
+        )
 
     # ── 归档: 质检通过的集 → 主站「数据表」里的一等文件 ────────────────
     #
@@ -308,6 +562,9 @@ class ProjectService:
 
         summary = self.cleaning_summary(project_id)
         by_index = {result.episode_index: result for result in summary.results}
+        provenance_by_index = {
+            record["episode_index"]: record for record in self.provenance_index(project_id)
+        }
         dataset_name = self.dataset_name(project_id)
 
         with self._archive_lock(project_id):
@@ -324,6 +581,8 @@ class ProjectService:
                     mission_uuid=mission_uuid,
                     token=token,
                     dataset_name=dataset_name,
+                    scorer_version=summary.scorer_version,
+                    provenance=provenance_by_index.get(index),
                     force=force,
                 )
                 if entry is not None:
@@ -355,11 +614,33 @@ class ProjectService:
                 # 用户还没在界面上选过 mission。归到哪个任务下无从谈起, 静默跳过。
                 return []
             summary = self.cleaning_summary(project_id)
-            indexes = [result.episode_index for result in summary.results if result.status == "passed"]
-            if not indexes:
+            candidate_indexes = [
+                result.episode_index for result in summary.results if result.status == "passed"
+            ]
+            if not candidate_indexes:
+                return []
+            allowed, denied = decision_gate.filter_archive_indexes(
+                candidate_indexes,
+                [
+                    {"episode_index": result.episode_index, "status": result.status}
+                    for result in summary.results
+                ],
+                self.provenance_index(project_id),
+                relevant_signals=_EXPORT_REQUIRED_SIGNALS,
+            )
+            if denied:
+                logger.warning(
+                    "归档门禁拒绝 episodes (project=%s): %s",
+                    project_id,
+                    "; ".join(
+                        f"{index}: {'; '.join(reasons)}"
+                        for index, reasons in sorted(denied.items())
+                    ),
+                )
+            if not allowed:
                 return []
             return self.archive_episodes(
-                project_id, indexes, mission_uuid=mission_uuid, token=token, force=force
+                project_id, allowed, mission_uuid=mission_uuid, token=token, force=force
             )
         except Exception:
             logger.warning("归档 sweep 失败 (project=%s)", project_id, exc_info=True)
@@ -375,19 +656,28 @@ class ProjectService:
         mission_uuid: str,
         token: str,
         dataset_name: str,
+        scorer_version: str,
+        provenance: dict[str, object] | None,
         force: bool,
     ) -> tuple[dict[str, object], ArchiveEntry | None]:
         filename = make_filename(dataset_name, episode_index)
         if quality is None:
             return self._archive_failure(episode_index, filename, mission_uuid, "该集还没有质检结果")
 
+        provenance_hash = (
+            provenance.get("provenance_sha256") if provenance is not None else None
+        )
+        origin = provenance.get("origin", "unclassified") if provenance else "unclassified"
         previous = state.entry_for(episode_index)
-        if (
-            not force
-            and previous is not None
-            and previous.status == "archived"
-            and previous.mission_uuid == mission_uuid
-            and previous.source_updated_at == quality.updated_at
+        current_archive = {
+            "status": "archived",
+            "mission_uuid": mission_uuid,
+            "source_updated_at": quality.updated_at,
+            "provenanceSha256": provenance_hash,
+            "qualityVersion": scorer_version,
+        }
+        if not force and archive_idempotent(
+            previous.model_dump() if previous is not None else None, current_archive
         ):
             return (
                 {
@@ -425,7 +715,12 @@ class ProjectService:
                 raise ArchiveTransportError(str(access or "temporaryAccess 未返回该项结果"))
             file_uuid = access.file_uuid
             md5 = put_object(local_path, access)
-            confirm_upload(file_uuid, md5, token)
+            archive_metadata = {
+                "origin": origin,
+                "provenance_ref": f"{file_uuid}#/attrs/provenance_json" if provenance_hash else None,
+                "provenance_sha256": provenance_hash,
+            }
+            confirm_upload(file_uuid, md5, token, metadata=archive_metadata)
         except Exception as error:
             self._discard_orphan(file_uuid, mission_uuid, token)
             message = str(error) or error.__class__.__name__
@@ -449,6 +744,8 @@ class ProjectService:
                 md5=md5,
                 source_updated_at=quality.updated_at,
                 archived_at=utc_now(),
+                provenanceSha256=provenance_hash,
+                qualityVersion=scorer_version,
             ),
         )
 
@@ -602,6 +899,28 @@ class ProjectService:
                 else result
                 for result in results
             ]
+        provenance_by_episode_id = {
+            record["episode_id"]: record for record in self.provenance_index(project_id)
+        }
+        gated_results: list[EpisodeQualityResult] = []
+        for result in results:
+            status, reasons = decision_gate.gate_cleaning_result(
+                {"status": result.status},
+                provenance_by_episode_id.get(str(result.episode_index), {}),
+                relevant_signals=_EXPORT_REQUIRED_SIGNALS,
+            )
+            if status == result.status:
+                gated_results.append(result)
+                continue
+            gated_results.append(
+                result.model_copy(
+                    update={
+                        "status": status,
+                        "review_note": _append_gate_reasons(result.review_note, reasons),
+                    }
+                )
+            )
+        results = gated_results
         if episode_indexes is not None and previous is not None:
             by_index = {result.episode_index: result for result in previous.results}
             by_index.update({result.episode_index: result for result in results})
@@ -616,7 +935,7 @@ class ProjectService:
         config: CleaningConfig,
         cleaning_progress: ProgressCallback | None = None,
         filters_progress: ProgressCallback | None = None,
-    ) -> tuple[CleaningRun, FilterRun]:
+    ) -> tuple[CleaningRun, FilterRun, dict[str, object]]:
         episode_indexes = getattr(config, "episode_indexes", None)
         filters = self.run_filters(
             project_id,
@@ -631,10 +950,11 @@ class ProjectService:
             filter_summary=filters.summary,
         )
 
-        # 结构化处理完成后，回写到 NestJS 数据库
-        self._persist_to_nestjs(project_id, cleaning, filters)
+        # 结构化处理完成后，回写到 NestJS 数据库。回写状态随结果一起交出去 ——
+        # 主站拒绝时调用方必须看得见, 而不是只剩日志里一行 warning。
+        sync = self._persist_to_nestjs(project_id, cleaning, filters)
 
-        return cleaning, filters
+        return cleaning, filters, sync
 
     def update_episode_decision(
         self,
@@ -657,11 +977,23 @@ class ProjectService:
             status = "passed"
         elif request.action == "reject":
             status = "excluded"
+        requested_status = status if status is not None else existing.status
+        provenance_by_episode_id = {
+            record["episode_id"]: record for record in self.provenance_index(project_id)
+        }
+        status, reasons = decision_gate.gate_cleaning_result(
+            {"status": requested_status},
+            provenance_by_episode_id.get(str(episode_index), {}),
+            relevant_signals=_EXPORT_REQUIRED_SIGNALS,
+        )
+        note = request.note
+        if status != requested_status:
+            note = _append_gate_reasons(note, reasons)
         updated = existing.model_copy(
             update={
-                "status": status if status is not None else existing.status,
+                "status": status,
                 "source": "manual",
-                "review_note": request.note,
+                "review_note": note,
                 "review": review,
                 "updated_at": utc_now(),
             }
@@ -706,6 +1038,16 @@ class ProjectService:
         if store.is_file():
             return FilterSummary.model_validate_json(store.read_text())
         return self._filter_service(project_id).summary()
+
+    def filter_summary_normalized(self, project_id: str) -> list[ConvertedFinding]:
+        self.project(project_id)
+        findings = load_filter_summary_artifact(
+            self._filter_summary_store(project_id),
+            project_id=project_id,
+            run_id="filter-summary",
+            dataset_id=project_id,
+        )
+        return findings if findings is not None else []
 
     def filter_detail(self, project_id: str, stage_id: str, episode_index: int) -> FilterDetail:
         self.reader(project_id).episode(episode_index)
@@ -804,21 +1146,26 @@ class ProjectService:
         project_id: str,
         cleaning: CleaningRun,
         filters: FilterRun,
-    ) -> None:
-        """回写结构化处理结果到 NestJS PostgreSQL 数据库。"""
+    ) -> dict[str, object]:
+        """回写结构化处理结果到 NestJS PostgreSQL 数据库。
+
+        返回值会原样进 SSE 的 ``done`` 事件: 这条链路以前只有一行 warning, 主站 400
+        了界面照样显示「完成」。现在失败以 ``status="failed"`` 出现在响应里, 不再
+        只能翻日志。
+        """
         nestjs_dataset_uuid = self._nestjs_dataset_uuids.get(project_id)
         if not nestjs_dataset_uuid:
-            return
+            return {"status": "skipped", "reason": "dataset is not registered in NestJS"}
 
         # 回写体的 dataset.projectUuid 是必填 UUID。没有它这一趟注定 400, 与其发出去再
-        # 被宽 except 吞掉, 不如在这里就说明白。正常路径上它一定在(建项目时落过
-        # project.json, 重启也能读回来)。
+        # 被吞掉, 不如在这里就说明白。正常路径上它一定在(建项目时落过 project.json,
+        # 重启也能读回来)。
         project_uuid = self.project_uuid(project_id)
         if not project_uuid:
             logger.warning(
                 "项目 %s 没有主站 project_uuid, 跳过结构化结果回写", project_id
             )
-            return
+            return {"status": "skipped", "reason": "project has no main-site project_uuid"}
 
         try:
             reader = self.reader(project_id)
@@ -829,14 +1176,18 @@ class ProjectService:
                 cleaning_summary=cleaning.summary,
                 filter_summary=filters.summary,
                 project_uuid=project_uuid,
+                # 主站 saveResults 对每一集强制要求 origin; 未声明来源的集会在
+                # save_structured_results 里直接拒绝, 而不是发出去被 400 吞掉。
+                provenance_index=self.provenance_index(project_id),
             )
-        except Exception:
-            import logging
-            logging.getLogger(__name__).warning(
+        except Exception as error:
+            logger.warning(
                 "Failed to persist structured results to NestJS for project %s",
                 project_id,
                 exc_info=True,
             )
+            return {"status": "failed", "error": str(error) or error.__class__.__name__}
+        return {"status": "synced"}
 
     def _entry(self, project_id: str) -> tuple[Project, DatasetAdapter]:
         try:

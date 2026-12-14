@@ -12,8 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from robot_data_studio.lerobot.models import EpisodeSummary
+from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeSummary
 from robot_data_studio.projects import nestjs_client
 from robot_data_studio.quality.filter_models import FilterSummary
 from robot_data_studio.quality.models import (
@@ -23,20 +22,36 @@ from robot_data_studio.quality.models import (
 )
 
 PROJECT_UUID = "6d1a5b3c-9f2e-4a71-8c04-2b7e5f0a1d38"
+HASH_A = "a" * 64
 
 
-def _episodes() -> list[EpisodeSummary]:
+def _episodes(count: int = 1) -> list[EpisodeSummary]:
     return [
         EpisodeSummary(
-            episode_index=0,
+            episode_index=index,
             length=74,
             duration_seconds=2.4,
             tasks=["click the bell"],
-            data_file="data/chunk-000/episode_000000.parquet",
-            video_files={"cam_high": "videos/cam_high/episode_000000.mp4"},
+            data_file=f"data/chunk-000/episode_{index:06d}.parquet",
+            video_files={"cam_high": f"videos/cam_high/episode_{index:06d}.mp4"},
             video_start_seconds={"cam_high": 0.0},
             video_end_seconds={"cam_high": 2.4},
         )
+        for index in range(count)
+    ]
+
+
+def _provenance(indexes: list[int], origin: str, sha256: str = HASH_A) -> list[dict[str, Any]]:
+    return [
+        {
+            "episode_index": index,
+            "episode_id": str(index),
+            "origin": origin,
+            "provenance_ref": f"provenance/{sha256}.json",
+            "provenance_sha256": sha256,
+            "signal_derivations": {"observation.state": "recorded", "action": "recorded"},
+        }
+        for index in indexes
     ]
 
 
@@ -87,6 +102,7 @@ def test_the_dataset_block_carries_a_real_project_uuid(
             dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
         ),
         project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
     )
 
     assert len(sent) == 1
@@ -111,9 +127,79 @@ def test_a_missing_project_uuid_is_still_sent_as_an_empty_string(
         filter_summary=FilterSummary(
             dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
         ),
+        provenance_index=_provenance([0], "real"),
     )
 
     assert sent[0][1]["dataset"]["projectUuid"] == ""
+
+
+def test_every_episode_and_the_dataset_declare_their_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主站 saveResults 对每一集强制要求 origin, 数据集块也要有来源与工件引用。"""
+    sent = _capture(monkeypatch)
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=_cleaning(),
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+    )
+
+    payload = sent[0][1]
+    episode = payload["episodes"][0]
+    assert episode["origin"] == "real"
+    assert episode["provenanceRef"] == f"provenance/{HASH_A}.json"
+    assert episode["provenanceSha256"] == HASH_A
+    assert payload["dataset"]["origin"] == "real"
+    assert payload["dataset"]["provenanceSha256"] == HASH_A
+
+
+def test_differing_episode_origins_make_the_dataset_mixed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(2),
+        cleaning_summary=_cleaning(),
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=2, total_frames=148, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real") + _provenance([1], "synthetic", "b" * 64),
+    )
+
+    dataset = sent[0][1]["dataset"]
+    assert dataset["origin"] == "mixed"
+    # 不同集指向不同工件 —— 没有哪一份能代表整个数据集, 所以不写引用。
+    assert "provenanceRef" not in dataset
+    assert "provenanceSha256" not in dataset
+
+
+def test_an_episode_without_a_declared_origin_is_refused_before_sending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+
+    with pytest.raises(ValueError, match="declared real/synthetic/mixed origin"):
+        nestjs_client.save_structured_results(
+            dataset_uuid="dataset-uuid",
+            episodes=_episodes(),
+            cleaning_summary=_cleaning(),
+            filter_summary=FilterSummary(
+                dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+            ),
+            project_uuid=PROJECT_UUID,
+            provenance_index=_provenance([0], "unclassified"),
+        )
+
+    assert sent == []
 
 
 # ── 服务层: 那一趟请求到底有没有带对 uuid ────────────────────────────────
@@ -123,10 +209,24 @@ def _service_with_one_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """建一个真项目(合成数据), 并假装它已经在主站注册过 dataset。"""
     from robot_data_studio.projects import service as service_module
     from robot_data_studio.projects.service import ProjectService
+
     from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
 
     sample = write_agibot_v2_episode_fixture(tmp_path / "one-episode")
     service = ProjectService(tmp_path / "artifacts")
+    # 上传边界声明来源, 建项目时按路径认领 —— 没有 origin 的集主站必拒。
+    service.bind_upload_provenance(
+        str(sample),
+        "real",
+        signals_json='{"observation.state": "recorded", "action": "recorded"}',
+        asset_id=sample.name,
+    )
+    # 建项目那趟注册数据集也别真的连主站。
+    monkeypatch.setattr(
+        service_module,
+        "create_rds_dataset",
+        lambda **_kwargs: {"uuid": "dataset-uuid"},
+    )
     project = service.create(str(sample), format_hint="lerobot_v2_1", project_uuid=PROJECT_UUID)
     service._nestjs_dataset_uuids[project.id] = "dataset-uuid"
 
@@ -169,6 +269,8 @@ def test_persisting_results_hands_the_project_uuid_to_the_request(
     assert len(sent) == 1
     assert sent[0]["project_uuid"] == PROJECT_UUID
     assert sent[0]["dataset_uuid"] == "dataset-uuid"
+    # 回写必须带上解析出来的来源; 否则主站对每一集都判 400。
+    assert [record["origin"] for record in sent[0]["provenance_index"]] == ["real"]
 
 
 def test_persisting_results_skips_the_call_when_the_project_uuid_is_unknown(
@@ -181,9 +283,29 @@ def test_persisting_results_skips_the_call_when_the_project_uuid_is_unknown(
     service._project_meta_store(project.id).update(project_uuid=None)
     cleaning, filters = _pipeline_results()
 
-    service._persist_to_nestjs(project.id, cleaning, filters)
+    status = service._persist_to_nestjs(project.id, cleaning, filters)
 
     assert sent == []
+    assert status["status"] == "skipped"
+
+
+def test_a_failed_writeback_is_reported_instead_of_swallowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """主站 400 时调用方必须拿得到失败, 而不是只剩日志里一行 warning。"""
+    from robot_data_studio.projects import service as service_module
+
+    service, project, _sent = _service_with_one_project(tmp_path, monkeypatch)
+
+    def explode(**_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("HTTP Error 400: Bad Request")
+
+    monkeypatch.setattr(service_module, "save_structured_results", explode)
+    cleaning, filters = _pipeline_results()
+
+    status = service._persist_to_nestjs(project.id, cleaning, filters)
+
+    assert status == {"status": "failed", "error": "HTTP Error 400: Bad Request"}
 
 
 # ── 建项目那一趟: 非 uuid 的 project_uuid 不要发出去 ──────────────────────
@@ -197,6 +319,7 @@ def test_a_non_uuid_project_uuid_is_refused_before_anything_is_created(
     一行 warning —— 项目建出来了、主站却没有对应的 dataset 行, 两边静默对不上(线上日志里
     已有一次实证)。这个用例锁住的是「在门口就拒掉」, 不是「发出去再吞掉」。"""
     from robot_data_studio.projects.service import ProjectService
+
     from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
 
     sample = write_agibot_v2_episode_fixture(tmp_path / "one-episode")
@@ -208,3 +331,96 @@ def test_a_non_uuid_project_uuid_is_refused_before_anything_is_created(
         )
 
     assert service._projects == {}
+
+
+# ── 建数据集那一趟: dataset 来源同样是硬要求 ─────────────────────────────
+
+
+def test_the_create_dataset_request_declares_origin_and_provenance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+    metadata = DatasetMetadata(
+        path="/data/ds",
+        format="lerobot_v2.1",
+        version="v2.1",
+        robot_type="panda",
+        total_episodes=1,
+        total_frames=74,
+        fps=30.0,
+        video_keys=[],
+        scalar_keys=["observation.state", "action"],
+        features={},
+    )
+
+    nestjs_client.create_rds_dataset(
+        name="ds",
+        path="/data/ds",
+        metadata=metadata,
+        project_uuid=PROJECT_UUID,
+        provenance={
+            "origin": "real",
+            "provenance_ref": f"provenance/{HASH_A}.json",
+            "provenance_sha256": HASH_A,
+        },
+    )
+
+    payload = sent[0][1]
+    assert payload["origin"] == "real"
+    assert payload["provenanceSha256"] == HASH_A
+    assert payload["projectUuid"] == PROJECT_UUID
+
+
+def test_creating_a_dataset_registers_the_aggregated_provenance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from robot_data_studio.projects import service as service_module
+    from robot_data_studio.projects.service import ProjectService
+
+    from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
+
+    sample = write_agibot_v2_episode_fixture(tmp_path / "one-episode")
+    service = ProjectService(tmp_path / "artifacts")
+    service.bind_upload_provenance(
+        str(sample),
+        "real",
+        signals_json='{"observation.state": "recorded", "action": "recorded"}',
+        asset_id=sample.name,
+    )
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        service_module,
+        "create_rds_dataset",
+        lambda **kwargs: calls.append(kwargs) or {"uuid": "dataset-uuid"},
+    )
+
+    project = service.create(str(sample), format_hint="lerobot_v2_1", project_uuid=PROJECT_UUID)
+
+    assert len(calls) == 1
+    assert calls[0]["provenance"]["origin"] == "real"
+    assert calls[0]["provenance"]["provenance_sha256"]
+    assert service._nestjs_dataset_uuids[project.id] == "dataset-uuid"
+
+
+def test_an_undeclared_dataset_is_not_registered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """没有声明来源就没有可写的主站值 —— 不发那趟必然 400 的请求。"""
+    from robot_data_studio.projects import service as service_module
+    from robot_data_studio.projects.service import ProjectService
+
+    from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
+
+    sample = write_agibot_v2_episode_fixture(tmp_path / "one-episode")
+    service = ProjectService(tmp_path / "artifacts")
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        service_module,
+        "create_rds_dataset",
+        lambda **kwargs: calls.append(kwargs) or {"uuid": "dataset-uuid"},
+    )
+
+    project = service.create(str(sample), format_hint="lerobot_v2_1", project_uuid=PROJECT_UUID)
+
+    assert calls == []
+    assert service._nestjs_dataset_uuids.get(project.id) is None

@@ -87,6 +87,7 @@ from robot_data_studio.quality import (
     VlmSettings,
     align_timeline,
 )
+from robot_data_studio.quality.audit_adapter import converted_finding_to_dict
 from robot_data_studio.reports import MontageError, ReportSignals, create_episode_montage
 from robot_data_studio.retention import sweep_expired_recordings
 from robot_data_studio.training.gpu import GpuUnavailableError
@@ -302,7 +303,10 @@ def create_app(
     service = ProjectService(Path(artifact_root))
     # 训练任务注册表也落在 artifact_root 下, 但产物(25G/ckpt)不进这里 —— 见 out_root。
     training_launcher = _build_training_launcher()
-    training = TrainingService(Path(artifact_root), launcher=training_launcher)
+    training = TrainingService(
+        Path(artifact_root), launcher=training_launcher,
+        provenance_resolver=service.training_provenance,
+    )
     training_reconciler = (
         TrainingReconciler(training, training_launcher) if training_launcher else None
     )
@@ -492,7 +496,12 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(error)) from error
 
     @app.post("/api/datasets/upload")
-    async def upload_dataset(file: UploadFile = File(...)):
+    async def upload_dataset(
+        file: UploadFile = File(...),
+        origin: str = Form(...),
+        provenance_json: str | None = Form(None),
+        signals_json: str | None = Form(None),
+    ):
         if not file.filename:
             raise HTTPException(status_code=400, detail="未选择文件")
 
@@ -516,6 +525,31 @@ def create_app(
             stem, ext = os.path.splitext(filename)
             dest = upload_dir / f"{stem}_{int(time.time())}{ext}"
 
+        # 归档会被解压成数据集目录, 单文件就留在原处 —— provenance 必须绑到**用户
+        # 之后真正打开的那个路径**。绑到固定占位符上, 项目创建时按项目目录去读根本
+        # 读不到; asset_id 仍用原始文件名, 所以去重改名不会让声明校验失败。
+        dataset_path = dest
+        if is_archive:
+            dataset_name = dest.stem
+            if dataset_name.endswith(".tar"):
+                dataset_name = dataset_name[:-4]
+            if dataset_name.endswith(".zarr"):
+                dataset_name = dataset_name[:-5]
+            dataset_path = Path(samples_dir).expanduser().resolve() / dataset_name
+
+        try:
+            service.bind_upload_provenance(
+                str(dataset_path),
+                origin,
+                provenance_json,
+                signals_json,
+                asset_id=filename,
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400, detail=f"Provenance declaration rejected: {error}"
+            ) from error
+
         # 写入上传文件
         try:
             content = await file.read()
@@ -525,12 +559,7 @@ def create_app(
 
         # 如果是归档文件，解压到 samples_dir
         if is_archive:
-            dataset_name = dest.stem
-            if dataset_name.endswith(".tar"):
-                dataset_name = dataset_name[:-4]
-            if dataset_name.endswith(".zarr"):
-                dataset_name = dataset_name[:-5]
-            extract_to = Path(samples_dir).expanduser().resolve() / dataset_name
+            extract_to = dataset_path
             _assert_safe_archive(dest)
             try:
                 shutil.unpack_archive(str(dest), str(extract_to))
@@ -843,17 +872,37 @@ def create_app(
         return {"results": results}
 
     @app.post("/api/datasets/upload-folder")
-    async def upload_folder(files: list[UploadFile] = File(...)):
+    async def upload_folder(
+        files: list[UploadFile] = File(...),
+        origin: str = Form(...),
+        provenance_json: str | None = Form(None),
+        signals_json: str | None = Form(None),
+    ):
         if not files or all(not f.filename for f in files):
             raise HTTPException(status_code=400, detail="未选择文件或文件夹")
 
         # 第一个文件的顶级目录名作为数据集名
         first_path = files[0].filename or "dataset"
         top_name = _safe_upload_name(first_path.split("/")[0])
-        # 去重
+
+        # 去重优先, 因为 provenance 要绑到**最终**落盘路径上: 目录被改名后仍然
+        # 按用户拿着去建项目的那条路径认领得到。
         dest_root = Path(samples_dir).expanduser().resolve() / top_name
         if dest_root.exists():
             dest_root = Path(samples_dir).expanduser().resolve() / f"{top_name}_{int(time.time())}"
+
+        try:
+            service.bind_upload_provenance(
+                str(dest_root),
+                origin,
+                provenance_json,
+                signals_json,
+                asset_id=top_name,
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400, detail=f"Provenance declaration rejected: {error}"
+            ) from error
 
         # 先把每个文件的相对路径都算完再落盘: 中途碰上一个 ../ 就整个请求失败,
         # 不留一个「一半成员写进去了」的数据集。
@@ -1088,6 +1137,7 @@ def create_app(
                 request.format,
                 request.episode_indexes,
                 request.options.output_dir,
+                export_options=request.options,
             )
             return {
                 "output_path": str(output.output_path),
@@ -1248,7 +1298,7 @@ def create_app(
 
             async def run_work() -> None:
                 try:
-                    cleaning, filters = await asyncio.to_thread(
+                    cleaning, filters, rds_sync = await asyncio.to_thread(
                         service.run_pipeline,
                         project_id,
                         request,
@@ -1260,6 +1310,9 @@ def create_app(
                             "event": "done",
                             "cleaning": cleaning.model_dump(mode="json"),
                             "filters": filters.model_dump(mode="json"),
+                            # 主站回写的结果必须是响应的一部分: 失败时前端能看到
+                            # status=failed + error, 而不是只知道本地跑完了。
+                            "rdsSync": rds_sync,
                         }
                     )
                 except Exception as error:  # noqa: BLE001 - surfaced to client via SSE
@@ -1289,6 +1342,15 @@ def create_app(
             return service.filter_summary(project_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get("/api/projects/{project_id}/filters/normalized")
+    def filters_normalized(project_id: str) -> list[dict[str, object]]:
+        """Normalized v1 audit events (and legacy views) for the filter summary."""
+        try:
+            findings = service.filter_summary_normalized(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return [converted_finding_to_dict(finding) for finding in findings]
 
     @project_router.get(
         "/api/projects/{project_id}/filters/{stage_id}/episodes/{episode_index}",

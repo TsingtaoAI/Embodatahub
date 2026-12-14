@@ -12,11 +12,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from . import gpu as gpu_module
+from . import manifest as manifest_module
 from . import rundir
 from .configs import (
     config_root as default_config_root,
 )
-from .configs import list_configs, resolve_config_id, validate_run_name
+from .configs import list_configs, resolve_config_id, resolve_config_path, validate_run_name
 from .models import (
     ConfigInfo,
     CreateTrainingJobRequest,
@@ -44,6 +45,7 @@ class TrainingService:
         config_root: str | Path | None = None,
         launcher=None,
         runner=None,
+        provenance_resolver=None,
     ) -> None:
         self.artifact_root = Path(artifact_root).resolve()
         self.artifact_root.mkdir(parents=True, exist_ok=True)
@@ -56,6 +58,8 @@ class TrainingService:
         self.launcher = launcher
         # 只为测试注入的 nvidia-smi 替身。
         self._runner = runner
+        # 解析实际数据集 provenance 的适配器; 缺省时从 provenance.json 读取。
+        self.provenance_resolver = provenance_resolver
 
     # ── GPU / 配置 ────────────────────────────────────────────────────
 
@@ -85,6 +89,11 @@ class TrainingService:
         return found
 
     def create(self, request: CreateTrainingJobRequest) -> TrainingJob:
+        if self.launcher is not None:
+            raise ValueError(
+                "training launch is unavailable: the trainer's data loader has no "
+                "verified input-manifest adapter"
+            )
         config_id = resolve_config_id(request.config_id, self.config_root)
         run_name = validate_run_name(request.run_name)
         if request.gpu_count > MAX_GPUS_PER_JOB:
@@ -92,6 +101,26 @@ class TrainingService:
         if request.max_steps > MAX_STEPS_LIMIT:
             raise ValueError(f"max_steps must be at most {MAX_STEPS_LIMIT}")
         resume_from = self._validate_resume_from(request.resume_from)
+
+        # project_ids 只是血缘信息, 证明不了训练真正加载了什么。绑定的依据是生效配置
+        # 解析出来的数据集与 episode 清单; 门禁不通过时连显卡都不选、job 也不落盘。
+        config_path = resolve_config_path(config_id, self.config_root)
+        training_manifest = manifest_module.resolve_manifest(
+            config_path,
+            artifact_root=self.artifact_root,
+            provenance_resolver=self.provenance_resolver,
+            dataset_base=getattr(self.launcher, "repo", None),
+        )
+        decision = manifest_module.check_real_only(training_manifest)
+        if not decision.allowed:
+            raise ValueError("; ".join(decision.reasons))
+
+        manifest_ref = manifest_module.persist_manifest(training_manifest, self.artifact_root)
+        binding = manifest_module.verify_manifest_binding(
+            training_manifest, self.artifact_root
+        )
+        if not binding.allowed:
+            raise ValueError("; ".join(binding.reasons))
 
         running = self.active_jobs()
         if len(running) >= MAX_CONCURRENT_JOBS:
@@ -112,10 +141,36 @@ class TrainingService:
                 gpu_indexes=gpu_indexes,
                 max_steps=request.max_steps,
                 resume_from=resume_from,
+                manifest_ref=str(manifest_ref),
+                manifest_sha256=training_manifest.sha256,
             ),
             project_ids=list(request.project_ids),
             run_dir=str(self.out_root / f"rds_{job_id}"),
         )
+
+        # 落盘到拉起之间还有窗口: 必须重新解析实际输入(配置 + provenance), 而不是拿同一份
+        # 内存清单去比磁盘上同一份清单 —— 那样永远相等, 发现不了窗口内的任何变化。
+        # 这一步必须在 job 落盘之前: 校验不过就什么都不留, 而不是留一个永远不会启动的
+        # pending 任务占着唯一的并发额度。
+        try:
+            refreshed = manifest_module.resolve_manifest(
+                config_path,
+                artifact_root=self.artifact_root,
+                provenance_resolver=self.provenance_resolver,
+                dataset_base=getattr(self.launcher, "repo", None),
+            )
+        except (OSError, ValueError) as error:
+            raise ValueError(f"training inputs cannot be re-resolved before launch: {error}") from error
+        if refreshed.sha256 != training_manifest.sha256:
+            raise ValueError(
+                "training inputs changed after the manifest was persisted; refusing to launch"
+            )
+        rebinding = manifest_module.verify_manifest_binding(
+            refreshed, self.artifact_root
+        )
+        if not rebinding.allowed:
+            raise ValueError("; ".join(rebinding.reasons))
+
         self.store.upsert(job)
         return self._launch(job)
 

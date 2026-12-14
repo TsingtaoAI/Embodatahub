@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "asset_type": "episode",
+  "asset_id": "ep-distilled-bad",
+  "source": "real",
+  "signals": [
+    {
+      "signal": "action",
+      "derivation": "distilled",
+      "producer": {
+        "name": "action-teacher",
+        "version": "1.3.0"
+      },
+      "human_review_status": "pending"
+    }
+  ]
+}
