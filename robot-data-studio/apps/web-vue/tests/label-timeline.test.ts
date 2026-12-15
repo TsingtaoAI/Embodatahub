@@ -173,6 +173,14 @@ test('loads legacy view, produces timeline, replays and downloads an export', as
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
+    if (url.includes('/filters/normalized')) {
+      return new Response(JSON.stringify([]))
+    }
+    if (url.includes('/evidence/artifact')) {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        headers: { 'content-type': 'image/jpeg' },
+      })
+    }
     if (url.includes('/label-timeline/export')) {
       return new Response('{}', {
         headers: {
@@ -212,12 +220,14 @@ test('loads legacy view, produces timeline, replays and downloads an export', as
     revokeObjectURL: vi.fn(),
   })
   const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const onSelect = vi.fn()
   const host = document.createElement('div')
   document.body.append(host)
   const app = createApp(LabelTimelinePanel, {
     copy: translations.en,
     projectId: 'project',
     episodeIndex: 0,
+    onSelect,
   })
   app.use(VueQueryPlugin)
   app.mount(host)
@@ -240,6 +250,17 @@ test('loads legacy view, produces timeline, replays and downloads an export', as
   expect(host.textContent).toContain('evt-01')
   expect(host.textContent).toContain('artifacts/label-timeline/thumb.jpg')
   expect(host.textContent).toContain('dataset://project/ep-0/frames')
+
+  const stageRow = [...host.querySelectorAll('tbody tr')].find((row) =>
+    row.textContent?.includes('approach'),
+  )!
+  stageRow.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  await nextTick()
+  expect(onSelect).toHaveBeenCalledTimes(1)
+  const selection = onSelect.mock.calls[0][0]
+  expect(selection.source).toBe('timeline')
+  expect(selection.summary).toBe('approach')
+  expect(selection.artifactRefs).toEqual(['artifacts/label-timeline/thumb.jpg'])
 
   const replayButton = [...host.querySelectorAll('button')].find((button) =>
     button.textContent?.includes(translations.en.labelTimeline.replay),
@@ -280,6 +301,9 @@ test('surfaces API failures without changing the selected episode', async () => 
     const method = init?.method ?? 'GET'
     if (method === 'POST' && url.endsWith('/label-timeline')) {
       return new Response(JSON.stringify({ detail: 'produce denied' }), { status: 400 })
+    }
+    if (url.includes('/filters/normalized')) {
+      return new Response(JSON.stringify([]))
     }
     if (url.includes('/subtasks/legacy')) {
       return new Response(JSON.stringify({

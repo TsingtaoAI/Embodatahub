@@ -23,6 +23,7 @@ def test_documented_endpoints_match_the_tested_contract() -> None:
         "/api/projects/{project_id}/episodes/{episode_index}/label-timeline/export",
         "/api/projects/{project_id}/episodes/{episode_index}/label-timeline/replay",
         "/api/projects/{project_id}/episodes/{episode_index}/subtasks/legacy",
+        "/api/projects/{project_id}/episodes/{episode_index}/evidence/artifact",
     ):
         assert path in text
     assert '"view": "legacy"' in text

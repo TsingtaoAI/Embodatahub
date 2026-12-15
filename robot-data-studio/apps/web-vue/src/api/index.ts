@@ -5,6 +5,7 @@ export * from './filesystem'
 export * from './training'
 export * from './videoInspection'
 export * from './labelTimeline'
+export * from './normalizedEvents'
 
 import { apiUrl, fetchWithAuth, normalizeFilesystemPath, request } from './client'
 import type {

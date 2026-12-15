@@ -40,12 +40,25 @@ _MISSING_V1_FIELDS = (
     "linked_event_ids",
 )
 _PRODUCER_VERSION_KEYS = ("model", "model_version", "prompt_version", "taxonomy_version")
+_EVIDENCE_ARTIFACT_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
 
 
 class SemanticVerifierLike(Protocol):
     def verify(
         self, declaration: instructions.InstructionDeclaration
     ) -> instructions.SemanticVerdict: ...
+
+
+@dataclass(frozen=True)
+class EvidenceArtifact:
+    reference: str
+    content: bytes
+    media_type: str
 
 
 @dataclass(frozen=True)
@@ -114,6 +127,138 @@ class LabelingBoundaryService:
             for finding in self._projects.filter_summary_normalized(project_id)
             if isinstance(finding.event, events.AuditEvent)
         }
+
+    def _episode_identifiers(self, project_id: str, episode_index: int) -> set[str]:
+        return {
+            str(episode_index),
+            f"ep-{episode_index}",
+            self.episode_id(project_id, episode_index),
+        }
+
+    def _finding_matches_episode(
+        self,
+        finding: Any,
+        project_id: str,
+        episode_index: int,
+    ) -> bool:
+        event = finding.event
+        identifiers = self._episode_identifiers(project_id, episode_index)
+        if isinstance(event, events.AuditEvent):
+            if event.scope != "episode":
+                return False
+            if event.dataset_id != project_id:
+                return False
+            if event.episode_id is not None and str(event.episode_id) in identifiers:
+                return True
+            original = finding.original if isinstance(finding.original, Mapping) else {}
+            original_episode = original.get("episode_id")
+            if isinstance(original_episode, str) and original_episode.strip() in identifiers:
+                return True
+            original_index = original.get("episode_index")
+            if original_index is not None and not isinstance(original_index, bool):
+                return str(original_index) == str(episode_index)
+            return False
+        if isinstance(event, events.LegacyView):
+            original = finding.original if isinstance(finding.original, Mapping) else event.original
+            if not isinstance(original, Mapping):
+                return False
+            original_episode = original.get("episode_id")
+            if isinstance(original_episode, str) and original_episode.strip() in identifiers:
+                return True
+            original_index = original.get("episode_index")
+            if original_index is not None and not isinstance(original_index, bool):
+                return str(original_index) == str(episode_index)
+            return False
+        return False
+
+    def _episode_event_artifact_refs(
+        self,
+        project_id: str,
+        episode_index: int,
+    ) -> tuple[str, ...]:
+        references: list[str] = []
+        for finding in self._projects.filter_summary_normalized(project_id):
+            if not self._finding_matches_episode(finding, project_id, episode_index):
+                continue
+            event = finding.event
+            if not isinstance(event, events.AuditEvent):
+                continue
+            for evidence in event.evidence:
+                reference = getattr(evidence, "artifact_ref", None)
+                if isinstance(reference, str) and reference and reference not in references:
+                    references.append(reference)
+        return tuple(references)
+
+    def _timeline_evidence_refs(self, project_id: str, episode_index: int) -> tuple[str, ...]:
+        episode_id = self.episode_id(project_id, episode_index)
+        reference = self._packages.current_ref(episode_id)
+        if reference is None:
+            return ()
+        try:
+            package = self._packages.resolve(reference)
+        except store.TimelinePackageError:
+            return ()
+        timeline = package.get("timeline")
+        if not isinstance(timeline, Mapping):
+            return ()
+        if timeline.get("episode_id") != episode_id:
+            return ()
+        return collect_evidence_paths(timeline)
+
+    def _validate_evidence_reference(self, reference: str) -> str:
+        if not isinstance(reference, str) or not reference.strip():
+            raise ValueError("evidence reference is required")
+        if reference != reference.strip() or "\x00" in reference or "\\" in reference:
+            raise ValueError(f"invalid evidence reference: {reference!r}")
+        candidate = Path(reference)
+        if candidate.is_absolute() or ".." in candidate.parts:
+            raise ValueError(f"evidence reference escapes the artifact root: {reference!r}")
+        normalized = candidate.as_posix()
+        if normalized in {"", "."}:
+            raise ValueError(f"invalid evidence reference: {reference!r}")
+        return normalized
+
+    def evidence_artifact(
+        self,
+        project_id: str,
+        episode_index: int,
+        reference: str,
+    ) -> EvidenceArtifact:
+        """Read one evidence image reference recorded for the episode.
+
+        Only references present in the current timeline's collected evidence paths or the
+        episode's normalized audit-event evidence are readable, and only raster image files
+        confined to the configured artifact root are served.
+        """
+        self._projects.project(project_id)
+        reader = self._projects.reader(project_id)
+        reader.episode(episode_index)
+        normalized = self._validate_evidence_reference(reference)
+        suffix = Path(normalized).suffix.lower()
+        media_type = _EVIDENCE_ARTIFACT_MEDIA_TYPES.get(suffix)
+        if media_type is None:
+            raise ValueError(f"evidence artifact {normalized!r} is not a supported image")
+
+        allowed = set(self._timeline_evidence_refs(project_id, episode_index))
+        allowed.update(self._episode_event_artifact_refs(project_id, episode_index))
+        if normalized not in allowed:
+            raise KeyError(
+                f"evidence artifact {normalized!r} is not recorded for "
+                f"project {project_id} episode {episode_index}"
+            )
+
+        target = (self._root / normalized).resolve()
+        if target == self._root or self._root not in target.parents:
+            raise ValueError(
+                f"evidence reference escapes the artifact root: {normalized!r}"
+            )
+        if not target.is_file():
+            raise KeyError(f"evidence artifact {normalized!r} not found")
+        try:
+            content = target.read_bytes()
+        except OSError as error:
+            raise KeyError(f"evidence artifact {normalized!r} not found") from error
+        return EvidenceArtifact(normalized, content, media_type)
 
     def _episode_event_ids(self, project_id: str, episode_index: int) -> tuple[str, ...]:
         candidates = []

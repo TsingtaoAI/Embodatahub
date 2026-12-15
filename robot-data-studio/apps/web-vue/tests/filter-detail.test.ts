@@ -3,6 +3,7 @@ import FilterDetailView from '../src/components/quality/FilterDetail.vue'
 import { translations } from '../src/i18n'
 
 test('filters visual incidents by camera and renders evidence URLs', async () => {
+  const onSelect = vi.fn()
   const host = document.createElement('div')
   document.body.append(host)
   const detail = {
@@ -19,7 +20,7 @@ test('filters visual incidents by camera and renders evidence URLs', async () =>
       })),
     },
   }
-  const app = createApp(FilterDetailView, { copy: translations.en, projectId: 'project', detail })
+  const app = createApp(FilterDetailView, { copy: translations.en, projectId: 'project', detail, onSelect })
   app.mount(host)
   expect(host.querySelectorAll('.incident')).toHaveLength(2)
   const select = host.querySelector('select')!
@@ -31,6 +32,14 @@ test('filters visual incidents by camera and renders evidence URLs', async () =>
   host.querySelector('img')!.dispatchEvent(new Event('error'))
   await nextTick()
   expect(host.textContent).toContain(translations.en.filterDetail.visualImageUnavailable)
+  host.querySelector<HTMLButtonElement>('.incident button')!.click()
+  await nextTick()
+  expect(onSelect).toHaveBeenCalled()
+  const frameSelection = onSelect.mock.calls.at(-1)![0]
+  expect(frameSelection.frame).toEqual({ camera: 'front', frame: 1 })
+  expect(frameSelection.stageId).toBe('visual_quality')
+  expect(frameSelection.interval.startSeconds).toBeCloseTo(0.1)
+  expect(frameSelection.interval.endSeconds).toBeCloseTo(0.2)
   const metricsButton = [...host.querySelectorAll('button')].find((button) =>
     button.textContent?.trim() === translations.en.filterDetail.visualMetrics,
   )!

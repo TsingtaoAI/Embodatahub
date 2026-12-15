@@ -1,23 +1,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Button } from 'antdv-next'
-import type { EpisodeQualityResult, FilterStageId, ReviewAction, StageDecision } from '../../api'
+import type {
+  EpisodeQualityResult,
+  FilterStageId,
+  QualityFinding,
+  ReviewAction,
+  StageDecision,
+} from '../../api'
 import type { Translation } from '../../i18n'
+import type { EvidenceSelection } from './evidenceSelection'
+import { selectionFromQualityFinding, stageForFindingCode } from './evidenceSelection'
 
 const props = defineProps<{ copy: Translation; quality: EpisodeQualityResult; pending: boolean; requiresRerun?: boolean }>()
-const emit = defineEmits<{ review: [action: ReviewAction]; open: [stage: FilterStageId] }>()
+const emit = defineEmits<{
+  review: [action: ReviewAction]
+  open: [stage: FilterStageId]
+  select: [selection: EvidenceSelection]
+}>()
 
-function stageForFinding(code: string): FilterStageId | undefined {
-  const stages: Record<string, FilterStageId> = {
-    visual_quality: 'visual_quality', video_missing: 'visual_quality',
-    action_jump: 'sudden_change', sudden_change: 'sudden_change',
-    time_sync: 'state_action_alignment', state_action_alignment: 'state_action_alignment',
-    extreme_value: 'extreme_value', kinematic_consistency: 'kinematic_consistency',
-    kinematic_consistency_unconfigured: 'kinematic_consistency',
-    orientation_alignment: 'orientation_alignment', orientation_alignment_unconfigured: 'orientation_alignment',
-    metadata_completeness: 'metadata_completeness',
-  }
-  return stages[code]
+function selectFinding(finding: QualityFinding, index: number) {
+  const selection = selectionFromQualityFinding(finding, index)
+  emit('select', selection)
+  if (selection.stageId) emit('open', selection.stageId)
 }
 const stage = computed(() => props.quality.review?.stage ?? 'pending')
 const entries = computed(() => {
@@ -75,11 +80,10 @@ const entries = computed(() => {
     <h3>{{ copy.quality.issuesFound(quality.findings.length) }}</h3>
     <p v-if="!quality.findings.length">{{ copy.quality.noFindings }}</p>
     <ul v-else>
-      <li v-for="finding in quality.findings" :key="`${finding.code}-${finding.message}`">
-        <button v-if="stageForFinding(finding.code)" type="button" @click="emit('open', stageForFinding(finding.code)!)">
+      <li v-for="(finding, index) in quality.findings" :key="`${finding.code}-${finding.message}`">
+        <Button type="link" size="small" @click="selectFinding(finding, index)">
           {{ finding.message }}
-        </button>
-        <span v-else>{{ finding.message }}</span>
+        </Button>
       </li>
     </ul>
     <div v-if="stage === 'pending' || stage === 'verified'" class="review-actions">

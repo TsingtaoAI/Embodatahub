@@ -11,6 +11,11 @@ import type {
 } from '../../api'
 import { useLabelTimeline } from '../../composables/useLabelTimeline'
 import type { Translation } from '../../i18n'
+import type { EvidenceSelection } from './evidenceSelection'
+import {
+  selectionFromTimelineAnnotation,
+  type TimelineSelectionKind,
+} from './evidenceSelection'
 
 type AnnotationRow = {
   key: string
@@ -22,6 +27,7 @@ type AnnotationRow = {
   limitation: string
   producer: string
   evidence: string
+  selection: EvidenceSelection
 }
 
 type LegacySubtaskRow = {
@@ -37,7 +43,10 @@ const props = defineProps<{
   copy: Translation
   projectId: string | null
   episodeIndex: number | null
+  selectedKey?: string | null
 }>()
+
+const emit = defineEmits<{ select: [selection: EvidenceSelection] }>()
 
 const projectId = computed(() => props.projectId)
 const episodeIndex = computed(() => props.episodeIndex)
@@ -168,6 +177,8 @@ function toRow(
   key: string,
   item: TimelineAnnotationBase,
   title: string,
+  kind: TimelineSelectionKind,
+  index: number,
   options: { badge?: string; detail?: string } = {},
 ): AnnotationRow {
   return {
@@ -180,17 +191,18 @@ function toRow(
     limitation: displayValue(item.limitation),
     producer: formatProducer(item.producer),
     evidence: formatEvidence(item.evidence),
+    selection: selectionFromTimelineAnnotation(kind, item, timeline.value!, index),
   }
 }
 
 const stageRows = computed<AnnotationRow[]>(() =>
   (timeline.value?.stages ?? []).map((stage, index) =>
-    toRow(`stage-${index}`, stage, displayValue(stage.name)),
+    toRow(`stage-${index}`, stage, displayValue(stage.name), 'stage', index),
   ),
 )
 const subgoalRows = computed<AnnotationRow[]>(() =>
   (timeline.value?.subgoals ?? []).map((subgoal, index) =>
-    toRow(`subgoal-${index}`, subgoal, displayValue(subgoal.name), {
+    toRow(`subgoal-${index}`, subgoal, displayValue(subgoal.name), 'subgoal', index, {
       badge: displayValue(subgoal.status),
     }),
   ),
@@ -206,21 +218,33 @@ const mistakeRows = computed<AnnotationRow[]>(() =>
           recovery.end_seconds,
         )} · ${formatEvidence(recovery.evidence)}`
       : ''
-    return toRow(`mistake-${index}`, mistake, displayValue(mistake.type), {
-      detail: recoveryDetail,
-    })
+    return toRow(
+      `mistake-${index}`,
+      mistake,
+      displayValue(mistake.type),
+      'mistake',
+      index,
+      { detail: recoveryDetail },
+    )
   }),
 )
 const instructionRows = computed<AnnotationRow[]>(() =>
   (timeline.value?.instruction_verifications ?? []).map((item, index) =>
-    toRow(`instruction-${index}`, item, displayValue(item.reference), {
-      badge: displayValue(item.verdict),
-      detail: `${displayValue(item.reason)} · ${props.copy.labelTimeline.declaredLanguage}: ${displayValue(
-        item.declared_language,
-      )} · ${props.copy.labelTimeline.declaredTaskType}: ${displayValue(
-        item.declared_task_type,
-      )}`,
-    }),
+    toRow(
+      `instruction-${index}`,
+      item,
+      displayValue(item.reference),
+      'instruction',
+      index,
+      {
+        badge: displayValue(item.verdict),
+        detail: `${displayValue(item.reason)} · ${props.copy.labelTimeline.declaredLanguage}: ${displayValue(
+          item.declared_language,
+        )} · ${props.copy.labelTimeline.declaredTaskType}: ${displayValue(
+          item.declared_task_type,
+        )}`,
+      },
+    ),
   ),
 )
 const annotationColumns = computed(() => [
@@ -303,6 +327,24 @@ const evidencePaths = computed(() => {
   }
   return [...paths]
 })
+
+function annotationRowProps(record: AnnotationRow) {
+  return {
+    'tabIndex': 0,
+    'style': { cursor: 'pointer' },
+    'onClick': () => emit('select', record.selection),
+    'onKeydown': (event: KeyboardEvent) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        emit('select', record.selection)
+      }
+    },
+  }
+}
+
+function annotationRowClassName(record: AnnotationRow): string {
+  return record.selection.key === props.selectedKey ? 'selected-annotation-row' : ''
+}
 
 function generateTimeline() {
   produce.mutate()
@@ -453,6 +495,8 @@ async function exportPackage() {
             :columns="annotationColumns"
             :data-source="section.rows"
             :pagination="false"
+            :on-row="annotationRowProps"
+            :row-class-name="annotationRowClassName"
             row-key="key"
             size="small"
           >
@@ -701,5 +745,8 @@ small {
 .legacy-panel {
   border-top: 1px dashed #e5e7eb;
   padding-top: 10px;
+}
+:deep(.selected-annotation-row td) {
+  background: #e6f4ff;
 }
 </style>

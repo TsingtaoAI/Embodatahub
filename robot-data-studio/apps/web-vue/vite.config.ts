@@ -8,6 +8,16 @@ export default defineConfig(({ command }) => {
   }
   return {
     plugins: [vue()],
+    resolve: {
+      dedupe: ['vue'],
+    },
+    test: {
+      server: {
+        deps: {
+          inline: [/antdv-next/, /@v-c\//, /@vueuse\//],
+        },
+      },
+    },
     base: command === 'build' || process.env.RDS_WEB_BASE ? buildBase : '/',
     server: {
       port: 15174,

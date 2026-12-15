@@ -1451,6 +1451,28 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(error)) from error
 
     @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/evidence/artifact",
+        response_class=Response,
+    )
+    def evidence_artifact(
+        project_id: str,
+        episode_index: int,
+        reference: str = Query(min_length=1),
+    ) -> Response:
+        """Serve one episode-scoped evidence image recorded by a timeline or audit event."""
+        try:
+            artifact = labeling.evidence_artifact(project_id, episode_index, reference)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return Response(
+            content=artifact.content,
+            media_type=artifact.media_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
+    @project_router.get(
         "/api/projects/{project_id}/filters/{stage_id}/episodes/{episode_index}",
         response_model=FilterDetail,
     )

@@ -316,11 +316,26 @@ resolved by `LabelingBoundaryService`.
 | GET | `/api/projects/{project_id}/episodes/{episode_index}/label-timeline/export` | `200` with the `json`/`jsonl`/`lerobot` attachment; accepts `format` (default `json`) and optional `reference`; `404` when timeline or reference is unavailable, `400` for invalid format or fail-closed validation errors |
 | POST | `/api/projects/{project_id}/episodes/{episode_index}/label-timeline/replay` | `200 { "reference": "<new-package-or-selected>", "current_ref": "...", "replay": {...}, "semantic": {...} }` |
 | GET | `/api/projects/{project_id}/episodes/{episode_index}/subtasks/legacy` | `200 { "view": "legacy", "subtasks": [...], "missing_v1_fields": [...] }` |
+| GET | `/api/projects/{project_id}/episodes/{episode_index}/evidence/artifact` | `200` raster image bytes for a recorded evidence `reference`; `404` when the reference is missing/unrecorded/foreign, `400` for invalid, traversal or non-image references |
 
 A produced timeline immediately writes a discriminator-tagged `label-timeline-summary`
 entry through the existing `subtasks` JSONB channel and reports the writeback status in
 the response. The legacy view filters that entry out and leaves the dataset-provided
 subtasks unchanged. Reads without a produced timeline return `404`.
+
+## Episode evidence artifact preview
+
+`GET /api/projects/{project_id}/episodes/{episode_index}/evidence/artifact?reference=...`
+serves a raster evidence image only when the reference is listed among the current
+timeline's collected evidence paths (`collect_evidence_paths`) or the episode's normalized
+audit-event `frame`/`artifact` evidence references. Supported suffixes are `.jpg`,
+`.jpeg`, `.png` and `.webp`, each returned with its matching media type.
+
+Resolution is project/episode-scoped and fail-closed: references are resolved under the
+configured artifact root with `.resolve()` and any path escaping that root is rejected.
+Unrecorded, foreign, cross-episode and missing references return `404`; traversal, invalid
+and non-image references return `400`. The route only reads existing files and never
+modifies packages, audit events or artifacts.
 
 ## Producer declarations and replay
 

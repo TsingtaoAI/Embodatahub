@@ -15,8 +15,13 @@ import FindingFilters from '../components/quality/FindingFilters.vue'
 import FilterDetailView from '../components/quality/FilterDetail.vue'
 import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
 import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
+import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
+import EvidencePanel from '../components/quality/EvidencePanel.vue'
+import type { EvidenceSelection } from '../components/quality/evidenceSelection'
+import { buildSignalHighlightBand } from '../components/quality/signalInterval'
 import {
   getFilterDetail,
+  getNormalizedEvents,
   saveFilterConfig,
   uploadKinematicsUrdf,
   type FilterConfig,
@@ -144,6 +149,13 @@ function openFilter(stage: FilterStageId) {
   showReport.value = false
 }
 
+const evidenceSelection = ref<EvidenceSelection | null>(null)
+
+function selectEvidence(selection: EvidenceSelection) {
+  evidenceSelection.value = selection
+  if (selection.stageId) openFilter(selection.stageId)
+}
+
 function startReplay() {
   showReport.value = false
   activeStage.value = null
@@ -192,6 +204,11 @@ const detail = useQuery({
     Boolean(props.project && activeStage.value && selectedIndex.value !== null),
   ),
 })
+const normalizedEvents = useQuery({
+  queryKey: computed(() => ['normalized-events', props.project?.id]),
+  queryFn: () => getNormalizedEvents(props.project!.id),
+  enabled: computed(() => Boolean(props.project)),
+})
 const urdfUpload = useMutation({
   mutationFn: (file: File) => uploadKinematicsUrdf(props.project!.id, file),
   onSuccess: () => detail.refetch(),
@@ -212,6 +229,9 @@ const configSave = useMutation({
 })
 watch(selectedIndex, () => {
   activeStage.value = null
+})
+watch([() => props.project?.id, selectedIndex], () => {
+  evidenceSelection.value = null
 })
 const filteredEpisodes = computed(() => {
   const term = search.value.trim().toLowerCase()
@@ -263,6 +283,13 @@ const archiveState = useArchive(
 )
 const selectedEpisode = computed(() =>
   (episodes.data.value ?? []).find((episode) => episode.episode_index === selectedIndex.value),
+)
+const highlightBand = computed(() =>
+  buildSignalHighlightBand(evidenceSelection.value, {
+    episodeDurationSeconds: selectedEpisode.value?.duration_seconds ?? null,
+    frameCount: selectedEpisode.value?.length ?? null,
+    fps: props.project?.dataset.fps ?? null,
+  }),
 )
 const kinematicsConfigured = computed(() => {
   const config = updatedKinematics.value ?? props.project?.filter_config?.kinematics
@@ -436,10 +463,33 @@ watch(
         <Button :loading="replay.build.isPending.value" @click="startReplay">
           {{ copy.viewer.replay }}
         </Button>
+        <NormalizedEventList
+          :copy="copy"
+          :entries="normalizedEvents.data.value ?? []"
+          :loading="normalizedEvents.isPending.value"
+          :error="normalizedEvents.error.value?.message ?? null"
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
+          :selected-key="evidenceSelection?.key ?? null"
+          @select="selectEvidence"
+        />
+        <EvidencePanel
+          v-if="evidenceSelection"
+          :copy="copy"
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
+          :selection="evidenceSelection"
+          :detail="detail.data.value ?? null"
+          :episode-duration-seconds="selectedEpisode.duration_seconds"
+          :frame-count="selectedEpisode.length"
+          :fps="project.dataset.fps"
+        />
         <LabelTimelinePanel
           :copy="copy"
           :project-id="project.id"
           :episode-index="selectedEpisode.episode_index"
+          :selected-key="evidenceSelection?.key ?? null"
+          @select="selectEvidence"
         />
         <div v-if="activeStage">
           <Alert v-if="detail.error.value" type="error" :title="detail.error.value.message" />
@@ -462,6 +512,8 @@ watch(
             :copy="copy"
             :project-id="project.id"
             :detail="detail.data.value"
+            :highlight="highlightBand"
+            @select="selectEvidence"
           />
         </div>
         <div v-else-if="replay.recordingUrl.value" class="viewer">
@@ -498,6 +550,7 @@ watch(
           :requires-rerun="cleaning.summary.value?.requires_rerun"
           @review="submitReview"
           @open="openFilter"
+          @select="selectEvidence"
         />
       </aside>
     </div>

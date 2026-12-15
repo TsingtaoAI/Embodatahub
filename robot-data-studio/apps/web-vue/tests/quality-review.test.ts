@@ -3,6 +3,22 @@ import { VueQueryPlugin } from '@tanstack/vue-query'
 import QualityPage from '../src/pages/QualityPage.vue'
 import { translations } from '../src/i18n'
 
+if (!window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
 const api = vi.hoisted(() => ({
   listEpisodes: vi.fn(),
   listFormats: vi.fn(),
@@ -13,6 +29,7 @@ const api = vi.hoisted(() => ({
   updateEpisodeDecision: vi.fn(),
   getReportSignals: vi.fn(),
   getFilterDetail: vi.fn(),
+  getNormalizedEvents: vi.fn().mockResolvedValue([]),
   getLabelTimeline: vi.fn().mockResolvedValue(null),
   getLegacySubtasks: vi.fn().mockResolvedValue({
     view: 'legacy',
@@ -277,6 +294,112 @@ test('opens the selected episode filter details and clears them on episode chang
   second.click()
   await nextTick()
   expect(host.textContent).not.toContain('Visual detail')
+  app.unmount()
+  host.remove()
+})
+
+test('clicking a finding opens its stage and selects evidence without writing', async () => {
+  const episodes = [{ episode_index: 1, tasks: [], subtasks: [], length: 20, duration_seconds: 2 }]
+  const results = [{
+    episode_index: 1,
+    score: 0.5,
+    status: 'review',
+    source: 'auto',
+    per_attribute_scores: {},
+    findings: [{ code: 'action_jump', severity: 'warn', message: 'Action jumped' }],
+    review: null,
+  }]
+  api.listEpisodes.mockResolvedValue(episodes)
+  api.listFormats.mockResolvedValue([])
+  api.getArchiveState.mockResolvedValue({
+    mission_uuid: null, items: [], summary: { passed: 0, archived: 0, failed: 0 },
+  })
+  api.listProjectMissions.mockResolvedValue({ missions: [] })
+  api.warmRecording.mockResolvedValue({ status: 'warmed' })
+  api.getReportSignals.mockResolvedValue({
+    gripper_series: [],
+    episode_durations: [],
+    mean_episode_duration_seconds: 0,
+    gripper_unavailable_reason: null,
+  })
+  api.getNormalizedEvents.mockResolvedValue([])
+  api.getLabelTimeline.mockResolvedValue(null)
+  api.getLegacySubtasks.mockResolvedValue({
+    view: 'legacy', episode_id: 'project/ep-1', subtasks: [], missing_v1_fields: [],
+  })
+  api.runPipelineStream.mockResolvedValue({
+    cleaning: {
+      summary: {
+        total: 1,
+        results,
+        passed_count: 0,
+        review_count: 1,
+        excluded_count: 0,
+        unscored_count: 0,
+        scorer_version: '1',
+      },
+    },
+    filters: { summary: { episodes: [], stages: [] } },
+  })
+  api.getFilterDetail.mockClear()
+  api.getFilterDetail.mockResolvedValue({
+    stage_id: 'sudden_change',
+    episode_index: 1,
+    title: 'Sudden change detail',
+    status: 'review',
+    series: { action: [0, 1, 2, 3, 4] },
+    thresholds: {},
+    table_rows: [],
+    parameters: {},
+    findings: [],
+    skipped_reason: null,
+  })
+  api.updateEpisodeDecision.mockClear()
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(QualityPage, {
+    copy: translations.en,
+    project: {
+      id: 'project',
+      dataset: {
+        path: '/data',
+        total_episodes: 1,
+        total_frames: 20,
+        fps: 10,
+        features: {},
+        video_keys: [],
+        format: 'hdf5',
+        version: '1',
+      },
+    },
+    vlm: { enabled: false },
+    vlmDirty: false,
+  })
+  app.use(VueQueryPlugin)
+  app.mount(host)
+  await waitForUpdates()
+  const clean = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.viewer.runCleaning,
+  )!
+  clean.click()
+  await waitForUpdates()
+  const inspect = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.report.inspectEpisodes,
+  )!
+  inspect.click()
+  await nextTick()
+  const finding = [...host.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Action jumped'),
+  )!
+  finding.click()
+  await waitForUpdates()
+  expect(api.getFilterDetail).toHaveBeenCalledWith('project', 'sudden_change', 1)
+  expect(host.textContent).toContain('Sudden change detail')
+  const panel = host.querySelector('.evidence-panel')!
+  expect(panel).not.toBeNull()
+  expect(panel.textContent).toContain('Action jumped')
+  expect(panel.textContent).toContain(translations.en.evidence.locationUnavailable)
+  expect(api.updateEpisodeDecision).not.toHaveBeenCalled()
   app.unmount()
   host.remove()
 })
