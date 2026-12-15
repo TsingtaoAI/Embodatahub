@@ -13,6 +13,16 @@ const api = vi.hoisted(() => ({
   updateEpisodeDecision: vi.fn(),
   getReportSignals: vi.fn(),
   getFilterDetail: vi.fn(),
+  getLabelTimeline: vi.fn().mockResolvedValue(null),
+  getLegacySubtasks: vi.fn().mockResolvedValue({
+    view: 'legacy',
+    episode_id: 'project/ep-1',
+    subtasks: [],
+    missing_v1_fields: [],
+  }),
+  produceLabelTimeline: vi.fn(),
+  replayLabelTimeline: vi.fn(),
+  exportLabelTimeline: vi.fn(),
 }))
 vi.mock('../src/api', async (original) => ({
   ...(await original<typeof import('../src/api')>()),

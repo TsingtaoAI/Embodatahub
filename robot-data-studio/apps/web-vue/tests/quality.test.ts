@@ -15,7 +15,32 @@ test('loads and searches episodes and keeps selection separate from checking', a
     { episode_index: 1, tasks: ['pick'], subtasks: [], length: 10, duration_seconds: 1 },
     { episode_index: 2, tasks: ['place'], subtasks: [], length: 20, duration_seconds: 2 },
   ]
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(episodes))))
+  vi.stubGlobal('fetch', vi.fn().mockImplementation((input: string) => {
+    const url = String(input)
+    if (url.includes('/subtasks/legacy')) {
+      return Promise.resolve(new Response(JSON.stringify({
+        view: 'legacy', episode_id: 'project/ep-1', subtasks: [], missing_v1_fields: [],
+      })))
+    }
+    if (url.includes('/label-timeline')) {
+      return Promise.resolve(new Response(JSON.stringify({ detail: 'no label timeline' }), { status: 404 }))
+    }
+    if (url.includes('/archive')) {
+      return Promise.resolve(new Response(JSON.stringify({
+        mission_uuid: null,
+        dataset_name: 'data',
+        items: [],
+        summary: { archived: 0, failed: 0, passed: 0 },
+      })))
+    }
+    if (url.includes('/missions')) {
+      return Promise.resolve(new Response(JSON.stringify({ project_uuid: null, missions: [] })))
+    }
+    if (url.includes('/api/formats')) {
+      return Promise.resolve(new Response(JSON.stringify([])))
+    }
+    return Promise.resolve(new Response(JSON.stringify(episodes)))
+  }))
   const host = document.createElement('div')
   document.body.append(host)
   const app = createApp(QualityPage, {

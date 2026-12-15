@@ -30,6 +30,11 @@ Follow existing module boundaries and keep changes focused. Prettier uses four-s
 - Practice rigorous defensive programming at trust boundaries: validate external inputs, handle expected failures explicitly, preserve useful error context, and fail safely when required data is missing or invalid. Do not silently hide errors or invent fallback values.
 - Avoid overdesign. Introduce abstractions, extension points, and compatibility paths only for demonstrated needs; reuse existing patterns when they fit and keep the implementation proportional to the problem.
 
+## Frontend Component Standards
+
+- Use the `/antdv-next` skill before writing or changing `antdv-next` components in `robot-data-studio/apps/web-vue/`.
+- Build UI with `antdv-next` standard components and the project's existing composition patterns. Do not hand-write raw tables, form controls, or unnecessary wrapper `div`/`span` markup when an `antdv-next` component or slot covers the need; keep custom markup limited to genuine layout and styling requirements.
+
 ## Testing Guidelines
 
 Use Jest for backend tests, pytest for RDS Python code, and Vitest for the Vue app. Name TypeScript tests `*.test.ts` and Python tests `test_*.py`. Add focused coverage for changed behavior and boundary cases; run the relevant suite and report failures or environment-dependent skips. No repository-wide coverage threshold is specified.

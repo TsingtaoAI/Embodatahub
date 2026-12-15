@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 from pathlib import Path
+
+from robot_data_studio.labeling.evidence import collect_evidence_paths
+from robot_data_studio.labeling.export import build_json_export
+from robot_data_studio.labeling.validator import validate_document
 
 from scripts.label_timeline_fixture_corpus import (
     CORPUS_DIR,
@@ -18,6 +23,7 @@ from scripts.label_timeline_fixture_corpus import (
     build_manifest,
     canonical_json,
     evaluate_manifest,
+    load_fixture,
     load_manifest,
     main,
     render_acceptance_markdown,
@@ -219,3 +225,53 @@ def test_documented_regeneration_command_reproduces_the_report(tmp_path: Path) -
 
     assert main(["--corpus-dir", str(corpus_dir), "--report", str(output)]) == 0
     assert output.read_text(encoding="utf-8") == REPORT_PATH.read_text(encoding="utf-8")
+
+
+def test_exported_json_packages_keep_fixture_timelines_valid_in_shared_context() -> None:
+    manifest = load_manifest()
+    accepted = [
+        entry
+        for entry in manifest["fixtures"]
+        if entry["expected"] == "accept"
+        and load_fixture(entry).get("view") == "v1"
+    ]
+    assert accepted
+
+    for entry in accepted:
+        document = load_fixture(entry)
+        reference = f"artifacts/label-timeline/{entry['fixture_id']}.json"
+        producer_versions = {
+            "kind": "deterministic",
+            "taxonomy_version": "label-timeline-v1",
+            "version": "acceptance-fixture/v1",
+        }
+        package = build_json_export(
+            document,
+            reference=reference,
+            producer_identity=str(document["producer_identity"]),
+            producer_versions=producer_versions,
+        )
+        serialized = json.loads(
+            json.dumps(package, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        )
+        available = frozenset(entry["available_artifacts"])
+        validation = validate_document(
+            serialized["timeline"],
+            known_event_ids=entry["known_event_ids"],
+            artifact_exists=available.__contains__,
+            frame_count=entry["frame_count"],
+        )
+        assert validation.valid, (entry["fixture_id"], validation.errors)
+        assert serialized["timeline"] == document
+        assert serialized["manifest"]["episode_id"] == document["episode_id"]
+        assert serialized["manifest"]["label_version"] == document["label_version"]
+        assert serialized["manifest"]["reference"] == reference
+        assert serialized["manifest"]["producer_identity"] == document["producer_identity"]
+        assert serialized["manifest"]["producer_versions"] == producer_versions
+        assert serialized["manifest"]["canonical_inputs"] == document["canonical_inputs"]
+        assert serialized["manifest"]["linked_event_ids"] == document["linked_event_ids"]
+        assert serialized["manifest"]["execution_score"] == document["execution_score"]
+        assert serialized["manifest"]["evidence_paths"] == list(
+            collect_evidence_paths(document)
+        )
+        assert serialized["manifest"]["annotation_count"] >= 1

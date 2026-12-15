@@ -14,6 +14,7 @@ import EpisodeNavigation from '../components/quality/EpisodeNavigation.vue'
 import FindingFilters from '../components/quality/FindingFilters.vue'
 import FilterDetailView from '../components/quality/FilterDetail.vue'
 import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
+import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
 import {
   getFilterDetail,
   saveFilterConfig,
@@ -336,7 +337,7 @@ watch(
       @update:format="datasetExport.format.value = $event"
       @update:output-dir="datasetExport.outputDir.value = $event"
       @update:scope="datasetExport.scope.value = $event"
-      @export="datasetExport.exportMutation.mutate()"
+      @export="datasetExport.exportMutation.mutate(undefined)"
       @montage="datasetExport.createMontageForSelected"
     />
     <ArchivePanel
@@ -435,6 +436,11 @@ watch(
         <Button :loading="replay.build.isPending.value" @click="startReplay">
           {{ copy.viewer.replay }}
         </Button>
+        <LabelTimelinePanel
+          :copy="copy"
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
+        />
         <div v-if="activeStage">
           <Alert v-if="detail.error.value" type="error" :title="detail.error.value.message" />
           <Spin v-if="detail.isLoading.value" />

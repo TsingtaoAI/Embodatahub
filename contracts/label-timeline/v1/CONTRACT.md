@@ -2,9 +2,18 @@
 
 ## Normative ownership
 
-- `openspec/changes/add-label-timeline-annotations/specs/label-timeline/spec.md` owns `LabelTimeline v1`, the legacy `subtasks` read view, annotation producer declarations, replay semantics, evidence references, unavailable semantics and golden-set reporting.
+- `openspec/specs/label-timeline/spec.md` owns `LabelTimeline v1`, the legacy `subtasks` read view, annotation producer declarations, replay semantics, evidence references, unavailable semantics, golden-set reporting and annotation package export.
 - The JSON Schema, fixtures and this directory are derived language-neutral artifacts. They must not add requirements that are absent from the spec delta.
 - Python domain logic lives in `robot_data_studio/labeling/`; boundary adapters that resolve dataset event IDs and artifact paths live in `robot_data_studio/projects/` and the API layer.
+
+## Export profile
+
+Annotation export is an additive profile over a validated `LabelTimeline v1` package; the
+timeline schema and validator rules do not change. The JSON envelope, JSONL records and
+optional LeRobot CSV sidecar are documented in `robot-data-studio/docs/LABEL_TIMELINE.md`.
+Pure serializers live in `robot_data_studio.labeling.export` and import only the standard
+library; the service boundary validates the selected timeline and referenced evidence
+artifacts before calling them, and exports fail closed when evidence cannot be resolved.
 
 ## Dependency direction
 

@@ -6,6 +6,19 @@ context before calling these pure domain functions.
 
 from .declarations import ProducerRegistry, ReplayPlan, validate_declaration
 from .evidence import EvidenceResolution, collect_evidence_paths, resolve_evidence
+from .export import (
+    CSV_COLUMNS,
+    EXPORT_SCHEMA_VERSION,
+    SUPPORTED_EXPORT_FORMATS,
+    ExportArtifact,
+    build_annotation_records,
+    build_json_export,
+    build_jsonl_export,
+    build_lerobot_csv,
+    build_manifest,
+    export_filename,
+    export_timeline,
+)
 from .generator import (
     MistakeObservation,
     StageAnchor,
@@ -29,7 +42,11 @@ from .store import PublishResult, TimelinePackageStore
 from .validator import ValidationResult, validate_document
 
 __all__ = [
+    'CSV_COLUMNS',
+    'EXPORT_SCHEMA_VERSION',
+    'SUPPORTED_EXPORT_FORMATS',
     'EvidenceResolution',
+    'ExportArtifact',
     'InstructionDeclaration',
     'LabelTimeline',
     'MistakeObservation',
@@ -45,11 +62,18 @@ __all__ = [
     'ValidationResult',
     'annotate_mistakes',
     'apply_stage_names',
+    'build_annotation_records',
     'build_execution_score',
+    'build_json_export',
+    'build_jsonl_export',
+    'build_lerobot_csv',
+    'build_manifest',
     'collect_evidence_paths',
     'derive_outcome',
     'derive_stage_anchors',
     'derive_subgoals',
+    'export_filename',
+    'export_timeline',
     'resolve_evidence',
     'stages_from_anchors',
     'validate_declaration',

@@ -8,12 +8,14 @@ annotation decisions inline.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from robot_data_studio.audit import events
+from robot_data_studio.labeling import export as labeling_export
 from robot_data_studio.labeling import generator, instructions, models, store, validator
 from robot_data_studio.labeling.declarations import (
     ProducerRegistry,
@@ -417,6 +419,125 @@ class LabelingBoundaryService:
         if reference is None:
             raise KeyError(f"no label timeline for project {project_id} episode {episode_index}")
         return self._packages.resolve(reference)["timeline"]
+
+    def _iter_annotation_items(self, timeline: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+        items: list[Mapping[str, Any]] = []
+        for key in ("stages", "subgoals", "mistakes", "instruction_verifications"):
+            for item in timeline.get(key) or []:
+                if not isinstance(item, Mapping):
+                    continue
+                items.append(item)
+                if key == "mistakes":
+                    recovery = item.get("recovery")
+                    if isinstance(recovery, Mapping):
+                        items.append(recovery)
+        outcome = timeline.get("outcome")
+        if isinstance(outcome, Mapping):
+            items.append(outcome)
+        return tuple(items)
+
+    def _export_evidence_error(self, timeline: Mapping[str, Any]) -> str | None:
+        for reference in collect_evidence_paths(timeline):
+            if not self._artifact_exists(reference):
+                return f"evidence artifact does not resolve: {reference}"
+        for item in self._iter_annotation_items(timeline):
+            evidence = item.get("evidence")
+            if not isinstance(evidence, Mapping):
+                continue
+            if evidence.get("resolved") is False:
+                unresolved = [
+                    str(reason)
+                    for reason in (evidence.get("unresolved_references") or [])
+                    if str(reason).strip()
+                ]
+                detail = "; ".join(unresolved) if unresolved else "evidence is unresolved"
+                return f"unresolved export evidence: {detail}"
+        return None
+
+    def export(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        format: str = "json",
+        reference: str | None = None,
+    ) -> labeling_export.ExportArtifact:
+        """Export one validated timeline package without mutating stored state."""
+        if format not in labeling_export.SUPPORTED_EXPORT_FORMATS:
+            raise ValueError(f"unsupported export format: {format}")
+        self._projects.project(project_id)
+        reader = self._projects.reader(project_id)
+        episode = reader.episode(episode_index)
+        episode_id = self.episode_id(project_id, episode_index)
+
+        if reference is None:
+            selected = self._packages.current_ref(episode_id)
+            if selected is None:
+                raise KeyError(
+                    f"no label timeline for project {project_id} episode {episode_index}"
+                )
+        else:
+            history = self._packages.history(episode_id)
+            if reference not in history:
+                raise KeyError(
+                    f"label timeline package {reference} is not recorded for "
+                    f"project {project_id} episode {episode_index}"
+                )
+            selected = reference
+
+        package = self._packages.resolve(selected)
+        timeline = package.get("timeline")
+        if not isinstance(timeline, Mapping):
+            raise store.TimelinePackageError("timeline package is missing a timeline document")
+        if timeline.get("episode_id") != episode_id:
+            raise ValueError(
+                f"timeline package {selected} belongs to {timeline.get('episode_id')!r}, "
+                f"not {episode_id!r}"
+            )
+        producer_identity = package.get("producer_identity")
+        producer_versions = package.get("producer_versions")
+        if not isinstance(producer_identity, str) or not producer_identity:
+            raise store.TimelinePackageError("timeline package is missing producer_identity")
+        if not isinstance(producer_versions, Mapping):
+            raise store.TimelinePackageError("timeline package is missing producer_versions")
+
+        known_event_ids = self._known_event_ids(project_id)
+        frame_count = int(episode.length)
+        validation = validator.validate_document(
+            timeline,
+            known_event_ids=known_event_ids,
+            artifact_exists=self._artifact_exists,
+            frame_count=frame_count,
+        )
+        if not validation.valid:
+            raise ValueError(f"timeline export validation failed: {validation.first_error}")
+        evidence_error = self._export_evidence_error(timeline)
+        if evidence_error:
+            raise ValueError(evidence_error)
+
+        artifact = labeling_export.export_timeline(
+            timeline,
+            reference=selected,
+            producer_identity=producer_identity,
+            producer_versions=producer_versions,
+            format=format,
+            episode_index=episode_index,
+        )
+        if format == "json":
+            assembled = json.loads(artifact.content.decode("utf-8"))
+            exported_timeline = assembled.get("timeline")
+            exported_validation = validator.validate_document(
+                exported_timeline,
+                known_event_ids=known_event_ids,
+                artifact_exists=self._artifact_exists,
+                frame_count=frame_count,
+            )
+            if not exported_validation.valid:
+                raise ValueError(
+                    "exported timeline validation failed: "
+                    f"{exported_validation.first_error}"
+                )
+        return artifact
 
     def replay(
         self,

@@ -1,8 +1,8 @@
 # LabelTimeline v1
 
 `LabelTimeline v1` is the dense annotation contract for one episode. It is owned by
-`openspec/changes/add-label-timeline-annotations/specs/label-timeline/spec.md`; the
-language-neutral schema and fixtures live in `contracts/label-timeline/v1/`.
+`openspec/specs/label-timeline/spec.md`; the language-neutral schema and fixtures live
+in `contracts/label-timeline/v1/`.
 
 ## Module boundaries
 
@@ -124,6 +124,93 @@ assert store.resolve(result.reference)["label_version"] == result.label_version
 assert store.current_ref("proj/ep-0") == result.reference
 ```
 
+## Annotation package export
+
+Exports are read-only and validate the selected timeline before producing bytes. The
+accepted `format` values are lowercase `json`, `jsonl` and `lerobot`; `format` defaults
+to `json` and any other value is rejected as unsupported. Download filenames are
+ASCII-safe:
+`label-timeline-ep-{episode_index}-{label_version[:12]}.{json|jsonl|csv}` with
+`Content-Disposition: attachment`. Media types are `application/json` for JSON,
+`application/x-ndjson` for JSONL and `text/csv; charset=utf-8` for the LeRobot table.
+
+A JSON export package is an object with `manifest` and `timeline` members. The manifest
+carries `export_schema_version: "label-timeline-export/v1"`,
+`timeline_schema_version: "label-timeline/v1"`, `format`, `episode_id`, `label_version`,
+`reference`, `producer_identity`, `producer_versions`, `canonical_inputs`,
+`linked_event_ids`, `execution_score`, `evidence_paths` and `annotation_count`.
+`annotation_count` counts annotation records excluding the manifest record: stages,
+subgoals, mistakes, recoveries, instruction verifications and the outcome record.
+Serializers omit wall-clock timestamps, so repeated exports of the same package are
+byte-identical.
+
+JSONL starts with a manifest line (`record_type: "manifest"`) carrying the same
+metadata, followed by one `record_type: "annotation"` line per event. Event order is
+stages, subgoals, each mistake followed immediately by its recovery when present,
+instruction verifications, then the outcome. Event IDs follow
+`"{label_version}:{kind}:{source_index_path}"`; for example
+`<sha>:stage:stages:0`, `<sha>:mistake:mistakes:0`,
+`<sha>:recovery:mistakes:0:recovery` and `<sha>:outcome:outcome`. Recovery records carry
+`parent_event_id` pointing at their mistake and do not synthesize confidence, limitation
+or producer fields that the source recovery node does not have. All other event records
+carry `evidence`, and copy the source-specific fields present for their kind.
+
+The optional LeRobot annotation table is a deterministic UTF-8 CSV sidecar, not a full
+LeRobot dataset and not a replacement for LeRobot metadata files. Its columns are:
+
+- manifest columns: `format` (`lerobot`), `export_schema_version`,
+  `timeline_schema_version`, `episode_id`, `label_version`, `timeline_reference`,
+  `producer_identity`, `producer_versions_json`, `canonical_inputs_json`,
+  `linked_event_ids_json`, `execution_score_json`, `evidence_paths_json`,
+  `annotation_count`;
+- event columns: `event_id`, `event_kind`, `parent_event_id`,
+  `interval_start_frame`, `interval_end_frame`, `interval_start_seconds`,
+  `interval_end_seconds`, `evidence_frame`, `evidence_start_frame`,
+  `evidence_end_frame`, `evidence_start_seconds`, `evidence_end_seconds`,
+  `evidence_artifact_ref`, `evidence_resolved`,
+  `evidence_unresolved_references_json`, `confidence`, `limitation`,
+  `producer_name`, `producer_kind`, `producer_inputs_json`, `producer_output`,
+  `producer_confidence_semantics`, `producer_source`, `producer_model`,
+  `producer_model_version`, `producer_prompt_version`,
+  `producer_taxonomy_version`, `annotation_fields_json` and `field_limitations`.
+
+Interval columns use the event's top-level interval when present; for instruction
+verification and outcome they fall back to the source `evidence` interval fields. A
+missing, null, indeterminate or not-applicable structured value is written as
+`unavailable`, and `field_limitations` records why (for example
+`confidence=not-present-in-source` or `producer_model=null`). Source text is preserved
+verbatim rather than rewritten; spreadsheet consumers should use safe import settings
+because annotation text may resemble a formula.
+
+Export defaults to the current reference for the episode. An explicit `reference` must
+already be recorded in that episode's package history and its timeline `episode_id` must
+match the requested episode; replay packages remain exportable by explicit reference
+without changing the current reference. Missing timelines, unknown or unrecorded
+references and foreign references are reported as not found; unverifiable packages,
+invalid timelines, missing or unresolved evidence artifacts and unsupported formats are
+rejected with the specific reason. The selected timeline is validated against the
+current dataset context (known audit event IDs, frame bounds and artifact existence), so
+an export fails closed rather than returning a partial package or silently substituting
+values. Export is read-only: stored package bytes, package history, current reference,
+legacy `subtasks` and audit events are unchanged.
+
+```python
+from robot_data_studio.labeling.export import export_timeline
+
+resolved = store.resolve(result.reference)
+artifact = export_timeline(
+    resolved["timeline"],
+    reference=result.reference,
+    producer_identity=resolved["producer_identity"],
+    producer_versions=resolved["producer_versions"],
+    format="json",
+    episode_index=0,
+)
+assert artifact.media_type == "application/json"
+assert artifact.manifest["annotation_count"] == 2
+assert artifact.filename.startswith("label-timeline-ep-0-")
+```
+
 Resolution fails closed if the stored bytes are altered:
 
 ```python
@@ -226,6 +313,7 @@ resolved by `LabelingBoundaryService`.
 | --- | --- | --- |
 | POST | `/api/projects/{project_id}/episodes/{episode_index}/label-timeline` | `201 { "timeline": {...}, "reference": "artifacts/label-timeline/label-<sha>.json", "label_version": "<sha>", "artifact": {...}, "evidence_paths": [...], "writeback": {...} }` |
 | GET | `/api/projects/{project_id}/episodes/{episode_index}/label-timeline` | `200` with the current v1 timeline document |
+| GET | `/api/projects/{project_id}/episodes/{episode_index}/label-timeline/export` | `200` with the `json`/`jsonl`/`lerobot` attachment; accepts `format` (default `json`) and optional `reference`; `404` when timeline or reference is unavailable, `400` for invalid format or fail-closed validation errors |
 | POST | `/api/projects/{project_id}/episodes/{episode_index}/label-timeline/replay` | `200 { "reference": "<new-package-or-selected>", "current_ref": "...", "replay": {...}, "semantic": {...} }` |
 | GET | `/api/projects/{project_id}/episodes/{episode_index}/subtasks/legacy` | `200 { "view": "legacy", "subtasks": [...], "missing_v1_fields": [...] }` |
 

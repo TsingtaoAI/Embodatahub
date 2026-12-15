@@ -11,6 +11,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
+from typing import Annotated
 from urllib.error import HTTPError, URLError
 
 from fastapi import (
@@ -28,7 +29,12 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
-
+from robot_data_studio.api_auth import (
+    build_admin_guard,
+    build_dataset_authorizer,
+    build_login_guard,
+    build_project_guard,
+)
 from robot_data_studio.formats import (
     HDF5FieldMapping,
     HDF5Structure,
@@ -39,17 +45,12 @@ from robot_data_studio.formats import (
     load_field_mapping,
     save_field_mapping,
 )
-from robot_data_studio.api_auth import (
-    build_admin_guard,
-    build_dataset_authorizer,
-    build_login_guard,
-    build_project_guard,
-)
 from robot_data_studio.fs_browse import FsListing, list_directory, roots_from_env
 from robot_data_studio.identity import AUTH_COOKIE, Actor, resolve_actor, token_from_cookies
-from robot_data_studio.ownership import registry_for
 from robot_data_studio.metadata_scan import MetadataScanner, ScanResult
 from robot_data_studio.open_datasets import OpenDatasetService
+from robot_data_studio.ownership import registry_for
+from robot_data_studio.projects.labeling_service import LabelingBoundaryService
 from robot_data_studio.projects.models import (
     ArchiveMissionRequest,
     ArchiveRequest,
@@ -58,14 +59,7 @@ from robot_data_studio.projects.models import (
     ExportRequest,
     Project,
 )
-from robot_data_studio.projects.labeling_service import LabelingBoundaryService
 from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
-from robot_data_studio.video_inspection import (
-    VideoArchiveRequest,
-    VideoArchiveService,
-    VideoInspectionService,
-    VideoItemView,
-)
 from robot_data_studio.quality import (
     BenefitReport,
     CleaningRun,
@@ -84,7 +78,6 @@ from robot_data_studio.quality import (
     ReviewTransitionError,
     SensorStream,
     TemporalAlignmentConfig,
-    TemporalAlignmentResult,
     VlmSettings,
     align_timeline,
 )
@@ -103,8 +96,13 @@ from robot_data_studio.training.models import (
 )
 from robot_data_studio.training.reconciler import TrainingReconciler
 from robot_data_studio.training.service import TrainingService
+from robot_data_studio.video_inspection import (
+    VideoArchiveRequest,
+    VideoArchiveService,
+    VideoInspectionService,
+    VideoItemView,
+)
 from robot_data_studio.viewer import create_episode_recording
-
 
 ARTIFACT_URL_TTL_SECONDS = 6 * 3600
 
@@ -238,7 +236,7 @@ async def _reconcile_forever(reconciler: TrainingReconciler) -> None:
             await asyncio.to_thread(reconciler.reconcile)
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - 循环不能因为一次对账失败就死掉
+        except Exception:
             logging.getLogger("robot_data_studio.training").exception("训练状态对账失败")
         await asyncio.sleep(reconciler.interval)
 
@@ -251,7 +249,7 @@ async def _resume_pending_video_inspections(service: VideoInspectionService) -> 
             await asyncio.to_thread(service.inspect, item_id, run_id)
     except asyncio.CancelledError:
         raise
-    except Exception:  # noqa: BLE001 - recovery should not prevent the API from starting
+    except Exception:
         logging.getLogger("robot_data_studio.video_inspection").exception(
             "恢复待处理的视频质检失败"
         )
@@ -391,7 +389,7 @@ def create_app(
         return service.formats()
 
     @app.get("/api/dataset-paths")
-    def dataset_paths(actor: Actor = Depends(require_login)) -> list[str]:
+    def dataset_paths(actor: Annotated[Actor, Depends(require_login)]) -> list[str]:
         root = Path(samples_dir).expanduser().resolve()
         if not root.is_dir():
             return []
@@ -479,7 +477,8 @@ def create_app(
 
     @app.get("/api/fs/list", response_model=FsListing)
     def browse_filesystem(
-        actor: Actor = Depends(require_login), path: str | None = Query(default=None)
+        actor: Annotated[Actor, Depends(require_login)],
+        path: str | None = Query(default=None),
     ) -> FsListing:
         """列目录名供前端点选路径; 不传 path 时从 samples 目录开始。"""
         target = path or samples_dir
@@ -499,10 +498,10 @@ def create_app(
 
     @app.post("/api/datasets/upload")
     async def upload_dataset(
-        file: UploadFile = File(...),
-        origin: str = Form(...),
-        provenance_json: str | None = Form(None),
-        signals_json: str | None = Form(None),
+        file: Annotated[UploadFile, File()],
+        origin: Annotated[str, Form()],
+        provenance_json: Annotated[str | None, Form()] = None,
+        signals_json: Annotated[str | None, Form()] = None,
     ):
         if not file.filename:
             raise HTTPException(status_code=400, detail="未选择文件")
@@ -510,8 +509,8 @@ def create_app(
         # 允许的扩展名
         allowed = {".zip", ".tar.gz", ".tgz", ".hdf5", ".h5", ".zarr.zip", ".mcap"}
         name_lower = file.filename.lower()
-        is_archive = any(name_lower.endswith(ext) for ext in {".zip", ".tar.gz", ".tgz", ".zarr.zip"})
-        is_single = any(name_lower.endswith(ext) for ext in {".hdf5", ".h5", ".mcap"})
+        is_archive = any(name_lower.endswith(ext) for ext in (".zip", ".tar.gz", ".tgz", ".zarr.zip"))
+        is_single = any(name_lower.endswith(ext) for ext in (".hdf5", ".h5", ".mcap"))
         if not (is_archive or is_single):
             raise HTTPException(
                 status_code=400,
@@ -533,10 +532,8 @@ def create_app(
         dataset_path = dest
         if is_archive:
             dataset_name = dest.stem
-            if dataset_name.endswith(".tar"):
-                dataset_name = dataset_name[:-4]
-            if dataset_name.endswith(".zarr"):
-                dataset_name = dataset_name[:-5]
+            dataset_name = dataset_name.removesuffix(".tar")
+            dataset_name = dataset_name.removesuffix(".zarr")
             dataset_path = Path(samples_dir).expanduser().resolve() / dataset_name
 
         try:
@@ -649,9 +646,9 @@ def create_app(
     async def upload_video(
         request: Request,
         background: BackgroundTasks,
-        file: UploadFile = File(...),
-        archive_project_uuid: str = Form(...),
-        archive_mission_uuid: str = Form(...),
+        file: Annotated[UploadFile, File()],
+        archive_project_uuid: Annotated[str, Form()],
+        archive_mission_uuid: Annotated[str, Form()],
     ):
         if not file.filename:
             raise HTTPException(status_code=400, detail="未选择视频")
@@ -684,7 +681,7 @@ def create_app(
     async def upload_video_batch_item(
         batch_id: str,
         background: BackgroundTasks,
-        file: UploadFile = File(...),
+        file: Annotated[UploadFile, File()],
         relative_path: str = Query(default=""),
         archive_project_uuid: str = Query(...),
         archive_mission_uuid: str = Query(...),
@@ -712,9 +709,9 @@ def create_app(
     async def upload_video_folder(
         request: Request,
         background: BackgroundTasks,
-        files: list[UploadFile] = File(...),
-        archive_project_uuid: str = Form(...),
-        archive_mission_uuid: str = Form(...),
+        files: Annotated[list[UploadFile], File()],
+        archive_project_uuid: Annotated[str, Form()],
+        archive_mission_uuid: Annotated[str, Form()],
     ):
         if not files:
             raise HTTPException(status_code=400, detail="未选择文件夹")
@@ -875,10 +872,10 @@ def create_app(
 
     @app.post("/api/datasets/upload-folder")
     async def upload_folder(
-        files: list[UploadFile] = File(...),
-        origin: str = Form(...),
-        provenance_json: str | None = Form(None),
-        signals_json: str | None = Form(None),
+        files: Annotated[list[UploadFile], File()],
+        origin: Annotated[str, Form()],
+        provenance_json: Annotated[str | None, Form()] = None,
+        signals_json: Annotated[str | None, Form()] = None,
     ):
         if not files or all(not f.filename for f in files):
             raise HTTPException(status_code=400, detail="未选择文件或文件夹")
@@ -1382,6 +1379,35 @@ def create_app(
             return labeling.read(project_id, episode_index)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/label-timeline/export"
+    )
+    def export_label_timeline(
+        project_id: str,
+        episode_index: int,
+        format: str = "json",
+        reference: str | None = None,
+    ) -> Response:
+        """Export a validated label timeline; handlers only delegate to the service."""
+        try:
+            artifact = labeling.export(
+                project_id,
+                episode_index,
+                format=format,
+                reference=reference,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return Response(
+            content=artifact.content,
+            media_type=artifact.media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{artifact.filename}"'
+            },
+        )
 
     @project_router.post(
         "/api/projects/{project_id}/episodes/{episode_index}/label-timeline/replay"
