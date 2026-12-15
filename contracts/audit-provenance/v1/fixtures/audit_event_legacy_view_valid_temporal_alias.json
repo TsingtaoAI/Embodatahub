@@ -1,0 +1,14 @@
+{
+  "view": "legacy",
+  "original": {
+    "code": "temporal_clock_drift",
+    "severity": "warning",
+    "message": "sensor clock drift"
+  },
+  "taxonomy_status": "legacy-alias",
+  "missing_fields": [
+    "evidence",
+    "producer",
+    "detail_target"
+  ]
+}

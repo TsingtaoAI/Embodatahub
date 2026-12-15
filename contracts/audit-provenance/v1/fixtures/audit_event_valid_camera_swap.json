@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-cam-001",
+  "dataset_id": "ds-cam",
+  "episode_id": "ep-001",
+  "scope": "episode",
+  "code": "camera_stream_swap",
+  "category": "recording_fault",
+  "severity": "warn",
+  "summary": "left and right camera streams are exchanged",
+  "start_seconds": 0.0,
+  "end_seconds": 4.0,
+  "detail_target": {
+    "project_id": "proj-1",
+    "run_id": "run-1",
+    "stage_id": "visual_quality",
+    "episode_id": "ep-001"
+  },
+  "evidence": [
+    {
+      "kind": "frame",
+      "camera": "observation.images.left",
+      "frame": 10,
+      "timestamp_seconds": 1.0
+    },
+    {
+      "kind": "frame",
+      "camera": "observation.images.right",
+      "frame": 10,
+      "timestamp_seconds": 1.0
+    },
+    {
+      "kind": "measurement",
+      "name": "stream_similarity",
+      "value": 0.21,
+      "unit": "ratio",
+      "threshold": 0.8
+    }
+  ],
+  "confidence": 0.9,
+  "limitation": "identity references cover the sampled interval only",
+  "producer": {
+    "kind": "deterministic",
+    "name": "camera_stream",
+    "version": "1.0.0"
+  },
+  "created_at": "2026-12-14T09:00:00Z"
+}

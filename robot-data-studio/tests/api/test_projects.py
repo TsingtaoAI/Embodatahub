@@ -6,12 +6,28 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from robot_data_studio.quality.models import DEFAULT_VLM_PROMPT
+from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality.filter_service import DatasetFilterService
 from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
 
 
 SAMPLE = Path("data/samples/lerobot-pusht").resolve()
 ALOHA_SAMPLE = Path("data/samples/aloha_static_coffee").resolve()
+_RECORDED_SIGNALS = '{"observation.state": "recorded", "action": "recorded"}'
+
+
+def _declare_real_provenance(artifact_root: Path, *datasets: Path) -> None:
+    """声明样本集为 real + recorded: passed/导出经门禁要求有真实来源证据。"""
+    service = ProjectService(artifact_root)
+    for dataset in datasets:
+        service.bind_upload_provenance(
+            str(dataset), "real", signals_json=_RECORDED_SIGNALS
+        )
+
+
+def _artifact_name(url: str) -> str:
+    """产物 URL 带限时签名 query, 文件名只看路径部分。"""
+    return url.split("?", 1)[0].rsplit("/", 1)[-1]
 
 
 def test_import_dataset_and_list_episodes(tmp_path: Path) -> None:
@@ -184,8 +200,8 @@ def test_generate_rerun_recording(tmp_path: Path) -> None:
 
     assert response.status_code == 201
     body = response.json()
-    assert body["recording_url"].endswith(".rrd")
-    assert (tmp_path / body["recording_url"].split("/")[-1]).stat().st_size > 0
+    assert _artifact_name(body["recording_url"]).endswith(".rrd")
+    assert (tmp_path / _artifact_name(body["recording_url"])).stat().st_size > 0
 
 
 def test_warm_recording_validates_episode_without_building_artifact(tmp_path: Path) -> None:
@@ -222,11 +238,12 @@ def test_aloha_static_coffee_exposes_all_video_views_and_generates_recording(tmp
     response = client.post(f"/api/projects/{project['id']}/episodes/0/recording")
 
     assert response.status_code == 201
-    artifact = tmp_path / response.json()["recording_url"].split("/")[-1]
+    artifact = tmp_path / _artifact_name(response.json()["recording_url"])
     assert artifact.stat().st_size > 0
 
 
 def test_export_episode_to_act_hdf5(tmp_path: Path) -> None:
+    _declare_real_provenance(tmp_path, SAMPLE)
     client = TestClient(create_app(artifact_root=tmp_path))
     project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
 
@@ -241,10 +258,12 @@ def test_export_episode_to_act_hdf5(tmp_path: Path) -> None:
     with h5py.File(output_path, "r") as file:
         assert file["action"].shape == (161, 2)
         assert file["observations/qpos"].shape == (161, 2)
-        assert "sim" not in file.attrs
+        # 声明过 real 来源后, 导出必须明确写 sim=False, 而不是留空让人猜。
+        assert bool(file.attrs["sim"]) is False
 
 
 def test_export_episode_to_user_selected_output_directory(tmp_path: Path) -> None:
+    _declare_real_provenance(tmp_path / "artifacts", SAMPLE)
     client = TestClient(create_app(artifact_root=tmp_path / "artifacts"))
     project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
     output_dir = tmp_path / "user-exports"
@@ -266,6 +285,7 @@ def test_export_episode_to_user_selected_output_directory(tmp_path: Path) -> Non
 
 
 def test_export_episode_normalizes_quoted_output_directory(tmp_path: Path) -> None:
+    _declare_real_provenance(tmp_path / "artifacts", SAMPLE)
     client = TestClient(create_app(artifact_root=tmp_path / "artifacts"))
     project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
     output_dir = tmp_path / "quoted exports"
@@ -314,6 +334,7 @@ def test_run_cleaning_pipeline_and_fetch_summary(tmp_path: Path) -> None:
             "kinematic_consistency",
             "orientation_alignment",
             "metadata_completeness",
+            "multimodal_alignment",
         ],
         "quality_weights": {
             "visual_quality": 1.5,
@@ -443,6 +464,7 @@ def test_manual_episode_decision_is_persisted_and_preserved_by_rerun(tmp_path: P
 
 
 def test_cleaning_rerun_can_overwrite_manual_decisions(tmp_path: Path) -> None:
+    _declare_real_provenance(tmp_path, SAMPLE)
     client = TestClient(create_app(artifact_root=tmp_path))
     project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
     client.post(

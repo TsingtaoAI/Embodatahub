@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .field_rules import FieldRuleProfile
 
 FilterStageId = Literal[
     "visual_quality",
@@ -44,6 +45,65 @@ class FilterStageSummary(BaseModel):
     skipped_reason: str | None = None
 
 
+FilterCheckStatus = Literal["passed", "finding", "unconfigured", "unavailable", "indeterminate"]
+FilterCheckId = Literal[
+    "camera_stream",
+    "video_timing",
+    "signal_integrity",
+    "field_metadata",
+    "instruction_consistency",
+]
+ALL_FILTER_CHECK_IDS: tuple[FilterCheckId, ...] = (
+    "camera_stream",
+    "video_timing",
+    "signal_integrity",
+    "field_metadata",
+    "instruction_consistency",
+)
+NOT_RUN_CHECK_REASON = (
+    "deterministic check was not run: the stored inspection predates the check results"
+)
+
+
+class FilterCheckResult(BaseModel):
+    """One deterministic check result exposed next to the legacy stage summary."""
+
+    check_id: FilterCheckId
+    status: FilterCheckStatus
+    scope: Literal["dataset", "episode"]
+    profile_id: str | None = None
+    profile_version: str | None = None
+    profile_digest: str | None = None
+    evaluated: int = 0
+    total: int = 0
+    samples: int = 0
+    sampling_rate: float | None = None
+    reason: str
+    limitations: list[str] = Field(default_factory=list)
+    event_ids: list[str] = Field(default_factory=list)
+
+
+class FilterCheckReport(BaseModel):
+    """Persisted check results and their audit events for one run."""
+
+    run_id: str
+    checks: list[FilterCheckResult] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def not_run_check_results() -> list[FilterCheckResult]:
+    """Report every deterministic check as not run for a historical inspection."""
+    return [
+        FilterCheckResult(
+            check_id=check_id,
+            status="unavailable",
+            scope="dataset",
+            reason=NOT_RUN_CHECK_REASON,
+        )
+        for check_id in ALL_FILTER_CHECK_IDS
+    ]
+
+
 class EpisodeFilterStageStatus(BaseModel):
     count: int
     status: FilterStatus
@@ -64,6 +124,7 @@ class FilterSummary(BaseModel):
     total_frames: int
     stages: list[FilterStageSummary]
     episodes: list[EpisodeFilterSummary]
+    checks: list[FilterCheckResult] = Field(default_factory=list)
 
 
 class FilterRun(BaseModel):
@@ -176,6 +237,7 @@ class FilterConfig(BaseModel):
     metadata_completeness: MetadataCompletenessConfig = Field(
         default_factory=MetadataCompletenessConfig
     )
+    field_rules: FieldRuleProfile | None = None
 
 
 class MultiModalAlignmentConfig(BaseModel):
@@ -211,3 +273,4 @@ class FilterConfigPatch(BaseModel):
     time_sync: FilterTimeSyncConfig | None = None
     metadata_completeness: MetadataCompletenessConfig | None = None
     multimodal_alignment: MultiModalAlignmentConfig | None = None
+    field_rules: FieldRuleProfile | None = None

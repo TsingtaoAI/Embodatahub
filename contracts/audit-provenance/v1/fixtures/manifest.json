@@ -107,6 +107,30 @@
     "mixed_export_audit_invalid_proportions.json": {
       "schema": "mixed-export-audit.schema.json",
       "expected": "reject"
+    },
+    "audit_event_valid_camera_swap.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_invalid_camera_swap_severity.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_invalid_temporal_alias_new.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "reject"
+    },
+    "audit_event_legacy_view_valid_temporal_alias.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_valid_field_metadata_missing.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
+    },
+    "audit_event_valid_instruction_language.json": {
+      "schema": "audit-event.schema.json",
+      "expected": "accept"
     }
   }
 }

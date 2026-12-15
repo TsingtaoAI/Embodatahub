@@ -28,6 +28,7 @@ def test_run_filters_and_fetch_extreme_value_detail(tmp_path: Path) -> None:
         "kinematic_consistency",
         "orientation_alignment",
         "metadata_completeness",
+        "multimodal_alignment",
     }
     assert summary["episodes"][0]["stage_status"]["extreme_value"]["count"] >= 0
 

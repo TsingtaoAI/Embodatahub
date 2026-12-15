@@ -68,6 +68,9 @@ CANONICAL_REGISTRY: dict[str, TaxonomyEntry] = {
         _entry("non_finite_signal", EventCategory.DATA_QUALITY, EventSeverity.CRITICAL),
         _entry("non_monotonic_timestamp", EventCategory.DATA_QUALITY, EventSeverity.CRITICAL),
         _entry("task_description_missing", EventCategory.INSTRUCTION_PROBLEM, EventSeverity.WARN),
+        _entry("instruction_language_mismatch", EventCategory.INSTRUCTION_PROBLEM, EventSeverity.WARN),
+        _entry("instruction_task_mismatch", EventCategory.INSTRUCTION_PROBLEM, EventSeverity.WARN),
+        _entry("instruction_conflict", EventCategory.INSTRUCTION_PROBLEM, EventSeverity.WARN),
         _entry("camera_naming", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("resolution_unknown", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("resolution_inconsistent", EventCategory.DATA_QUALITY, EventSeverity.WARN),
@@ -78,8 +81,13 @@ CANONICAL_REGISTRY: dict[str, TaxonomyEntry] = {
         _entry("episode_incomplete", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("video_file_missing", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
         _entry("action_jump", EventCategory.DATA_QUALITY, EventSeverity.WARN),
+        _entry("gripper_frozen", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("state_action_alignment", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
         _entry("extreme_value", EventCategory.DATA_QUALITY, EventSeverity.WARN),
+        _entry("field_unit_mismatch", EventCategory.DATA_QUALITY, EventSeverity.WARN),
+        _entry("field_axis_mismatch", EventCategory.DATA_QUALITY, EventSeverity.WARN),
+        _entry("extrinsic_mismatch", EventCategory.DATA_QUALITY, EventSeverity.WARN),
+        _entry("field_metadata_missing", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("kinematic_consistency", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("orientation_alignment", EventCategory.DATA_QUALITY, EventSeverity.WARN),
         _entry("multimodal_alignment", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
@@ -100,6 +108,11 @@ CANONICAL_REGISTRY: dict[str, TaxonomyEntry] = {
         _entry("low_orientation_alignment", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
         _entry("low_multimodal_alignment", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
         _entry("low_task_success", EventCategory.DEMONSTRATION_MISTAKE, EventSeverity.WARN),
+        _entry("camera_stream_swap", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
+        _entry("camera_stream_duplicate", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
+        _entry("video_speed_change", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
+        _entry("video_dropped_frames", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
+        _entry("video_repeated_frames", EventCategory.RECORDING_FAULT, EventSeverity.WARN),
     )
 }
 
@@ -111,6 +124,17 @@ LEGACY_ALIASES: dict[str, str] = {
     "video_bright": "bright",
     "video_low_contrast": "low_contrast",
     "video_freeze": "freeze",
+    "temporal_low_frequency": "temporal_coverage_insufficient",
+    "temporal_clock_drift": "multimodal_alignment",
+}
+
+# Producers that build a code from an alignment issue type must map it before
+# publication; the alias rows above only cover stored historical results.
+TEMPORAL_ISSUE_CODES: dict[str, str] = {
+    "timestamp_gap": "temporal_timestamp_gap",
+    "coverage_insufficient": "temporal_coverage_insufficient",
+    "low_frequency": "temporal_coverage_insufficient",
+    "clock_drift": "multimodal_alignment",
 }
 
 # Category aliases are not event codes. They only appear in historical payloads.
@@ -198,6 +222,16 @@ def canonical_code_for(code: str) -> str:
 def resolve_legacy_alias(code: str) -> str | None:
     """Return the canonical code for a legacy alias, or None."""
     return LEGACY_ALIASES.get(code)
+
+
+def canonical_code_for_temporal_issue(issue_type: str) -> str:
+    """Map a temporal-alignment issue type to the canonical code to publish."""
+    try:
+        code = TEMPORAL_ISSUE_CODES[issue_type]
+    except KeyError as error:
+        raise ValueError(f"unknown temporal issue type {issue_type!r}") from error
+    canonical_code_for(code)
+    return code
 
 
 def is_status_only(code: str) -> bool:

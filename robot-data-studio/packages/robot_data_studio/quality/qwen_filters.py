@@ -12,6 +12,9 @@ from robot_data_studio.lerobot.reader import LeRobotDatasetReader
 
 ArrayLike = np.ndarray | list[list[float]]
 
+# Correlations closer than this are treated as equal evidence when picking a lag.
+_CORRELATION_TIE_TOLERANCE = 1e-9
+
 
 @dataclass(frozen=True)
 class SuddenChangeConfig:
@@ -387,13 +390,29 @@ def _correlation(left: np.ndarray, right: np.ndarray) -> float:
     return float(np.dot(left, right) / denom)
 
 
-def _best_lag(action: np.ndarray, state: np.ndarray, max_lag: int) -> tuple[int, float]:
+def _best_lag(action: np.ndarray, state: np.ndarray, max_lag: int) -> tuple[int, float, float]:
+    """Return the lag whose shift best explains state, with its correlation and agreement.
+
+    A perfectly linear ramp correlates identically with every shift, so the tie-break
+    order matters: prefer the aligned reading over any shift, and a shift where the
+    action leads the state over one where it lags. A negative lag is the defect this
+    check reports, so it must be supported by strictly better evidence, never by a tie.
+    """
     candidates = []
     max_lag = min(max_lag, max(0, len(action) - 2))
     for lag in range(-max_lag, max_lag + 1):
         left, right = _lagged_pair(action, state, lag)
         candidates.append((lag, _correlation(left, right)))
-    return max(candidates, key=lambda item: (item[1], -abs(item[0])))
+    best_correlation = max(item[1] for item in candidates)
+    # Correlations that differ only by floating-point noise are not evidence: a linear
+    # ramp reaches 1.0 at every shift while lag 0 lands a few ULPs lower.
+    tied = [
+        (lag, correlation, _directional_agreement(action, state, lag))
+        for lag, correlation in candidates
+        if best_correlation - correlation <= _CORRELATION_TIE_TOLERANCE
+    ]
+    lag, correlation, agreement = max(tied, key=lambda item: (item[2], -abs(item[0]), item[0]))
+    return lag, correlation, agreement
 
 
 def _directional_agreement(action: np.ndarray, state: np.ndarray, lag: int) -> float:
@@ -427,8 +446,7 @@ def detect_state_action_trend_alignment(
     dimension_results = []
     flagged_dimensions = []
     for dim in range(dims):
-        lag, corr = _best_lag(action_smoothed[:, dim], state_smoothed[:, dim], config.max_lag)
-        da = _directional_agreement(action_smoothed[:, dim], state_smoothed[:, dim], lag)
+        lag, corr, da = _best_lag(action_smoothed[:, dim], state_smoothed[:, dim], config.max_lag)
         flagged = dim not in ignored and (lag < 0 or da < config.directional_agreement_threshold)
         if flagged:
             flagged_dimensions.append(dim)

@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-field-001",
+  "dataset_id": "ds-field",
+  "scope": "dataset",
+  "code": "field_metadata_missing",
+  "category": "data_quality",
+  "severity": "warn",
+  "summary": "state unit declaration is missing",
+  "detail_target": {
+    "project_id": "proj-1",
+    "run_id": "run-1",
+    "stage_id": "metadata_completeness"
+  },
+  "evidence": [
+    {
+      "kind": "measurement",
+      "name": "missing_field_count",
+      "value": 1,
+      "unit": "count"
+    },
+    {
+      "kind": "artifact",
+      "artifact_ref": "artifacts/field_rules/declarations-ep001.json"
+    }
+  ],
+  "confidence": 0.95,
+  "limitation": "declared metadata is read from the dataset sidecar only",
+  "producer": {
+    "kind": "deterministic",
+    "name": "field_metadata",
+    "version": "1.0.0"
+  },
+  "created_at": "2026-12-14T09:00:00Z"
+}

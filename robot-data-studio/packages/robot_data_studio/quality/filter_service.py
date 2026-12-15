@@ -1,18 +1,32 @@
 from __future__ import annotations
 
 import importlib.util
-from collections import Counter
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
 
+from robot_data_studio.audit.taxonomy import canonical_code_for_temporal_issue
 from robot_data_studio.formats.models import DatasetAdapter
 from robot_data_studio.lerobot.features import feature_dim_names
+from robot_data_studio.quality.audit_adapter import EventContext
+from robot_data_studio.quality.check_runner import EpisodeCheckData, run_deterministic_checks
+from robot_data_studio.quality.checks import (
+    CameraFrameSample,
+    CameraIdentityReference,
+    FreezeCondition,
+)
+from robot_data_studio.quality.cross_modal_alignment import (
+    CrossModalAligner,
+    CrossModalConfig,
+)
+from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
+from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.filter_models import (
     EpisodeFilterStageStatus,
     EpisodeFilterSummary,
@@ -31,15 +45,6 @@ from robot_data_studio.quality.filter_models import (
     VisualQualityIncident,
     VisualQualityMetricSample,
 )
-from robot_data_studio.quality.temporal_alignment import (
-    SensorStream,
-    TemporalAlignmentConfig,
-    align_timeline,
-)
-from robot_data_studio.quality.cross_modal_alignment import (
-    CrossModalAligner,
-    CrossModalConfig,
-)
 from robot_data_studio.quality.metadata_completeness import (
     analyze_metadata_completeness,
     build_metadata_inspection,
@@ -51,6 +56,11 @@ from robot_data_studio.quality.qwen_filters import (
     detect_extreme_values,
     detect_sudden_changes,
 )
+from robot_data_studio.quality.temporal_alignment import (
+    SensorStream,
+    TemporalAlignmentConfig,
+    align_timeline,
+)
 from robot_data_studio.quality.time_sync import analyze_time_sync
 from robot_data_studio.quality.visual_quality import (
     VisualQualityResult,
@@ -60,7 +70,6 @@ from robot_data_studio.quality.visual_quality import (
     has_signal_motion,
     sample_video_frames,
 )
-
 
 STAGE_LABELS: dict[FilterStageId, str] = {
     "visual_quality": "Visual quality",
@@ -92,9 +101,19 @@ def infer_gripper_indices(reader: DatasetAdapter) -> list[int]:
 
 
 class DatasetFilterService:
-    def __init__(self, reader: DatasetAdapter, config: FilterConfig) -> None:
+    def __init__(
+        self,
+        reader: DatasetAdapter,
+        config: FilterConfig,
+        *,
+        event_context: EventContext | None = None,
+        check_store_root: Path | None = None,
+    ) -> None:
         self.reader = reader
         self.config = config
+        self._event_context = event_context
+        self._check_store_root = check_store_root
+        self._last_check_events: tuple[dict[str, Any], ...] = ()
         self._sampled_video_cache: dict[VisualSampleCacheKey, list[np.ndarray]] = {}
         self._episode_frame_cache: dict[int, list] = {}
         self._visual_sample_executor: ThreadPoolExecutor | None = None
@@ -103,6 +122,11 @@ class DatasetFilterService:
             VisualSampleCacheKey,
             Future[list[np.ndarray]],
         ] = {}
+
+    @property
+    def check_events(self) -> tuple[dict[str, Any], ...]:
+        """Return the audit events produced by the most recent check composition."""
+        return self._last_check_events
 
     def _is_stage_enabled(self, stage_id: FilterStageId) -> bool:
         return stage_id in self.config.enabled_filter_stages
@@ -121,13 +145,32 @@ class DatasetFilterService:
         on_progress: ProgressCallback | None = None,
         episode_indexes: list[int] | None = None,
     ) -> FilterRun:
-        summary = self.summary(on_progress=on_progress, episode_indexes=episode_indexes)
-        return FilterRun(run_id=uuid4().hex[:12], status="succeeded", summary=summary)
+        run_id = uuid4().hex[:12]
+        check_context = (
+            None
+            if self._event_context is None
+            else replace(self._event_context, run_id=run_id)
+        )
+        check_store = (
+            None
+            if self._check_store_root is None or self.config.field_rules is None
+            else DeclarationSnapshotStore(self._check_store_root / run_id)
+        )
+        summary = self.summary(
+            on_progress=on_progress,
+            episode_indexes=episode_indexes,
+            check_store=check_store,
+            check_context=check_context,
+        )
+        return FilterRun(run_id=run_id, status="succeeded", summary=summary)
 
     def summary(
         self,
         on_progress: ProgressCallback | None = None,
         episode_indexes: list[int] | None = None,
+        *,
+        check_store: DeclarationSnapshotStore | None = None,
+        check_context: EventContext | None = None,
     ) -> FilterSummary:
         episodes = self.reader.list_episodes()
         if episode_indexes is not None:
@@ -161,6 +204,10 @@ class DatasetFilterService:
             )
         episode_summaries = []
         totals = {stage_id: 0 for stage_id in STAGE_LABELS}
+        check_profile = self.config.field_rules
+        check_data: list[EpisodeCheckData] = []
+        check_errors: dict[int, str] = {}
+        self._last_check_events = ()
         self._start_visual_sampling_jobs(episodes, integrity_by_episode)
         try:
             for index, episode in enumerate(episodes, start=1):
@@ -193,8 +240,26 @@ class DatasetFilterService:
                         critical_findings=integrity_findings,
                     )
                 )
+                if check_profile is not None:
+                    try:
+                        check_data.append(
+                            self._check_episode_data(episode, states, actions, check_profile)
+                        )
+                    except Exception as error:  # noqa: BLE001
+                        check_errors[episode.episode_index] = (
+                            f"{type(error).__name__}: {error}"
+                        )
                 if on_progress is not None:
                     on_progress(total_episodes + index, total_units)
+            composition = run_deterministic_checks(
+                check_profile,
+                check_data,
+                store=check_store,
+                context=check_context,
+                episode_errors=check_errors,
+            )
+            checks = list(composition.checks)
+            self._last_check_events = composition.events
         finally:
             self._shutdown_visual_sampling_jobs()
         stages = [
@@ -213,6 +278,7 @@ class DatasetFilterService:
             total_frames=sum(episode.length for episode in episodes),
             stages=stages,
             episodes=episode_summaries,
+            checks=checks,
         )
 
     def detail(self, stage_id: FilterStageId, episode_index: int) -> FilterDetail:
@@ -539,7 +605,12 @@ class DatasetFilterService:
         episodes: list,
         integrity_by_episode: dict[int, list[FilterFinding]],
     ) -> None:
-        if not self._is_stage_enabled("visual_quality"):
+        profile = self.config.field_rules
+        needs_video = self._is_stage_enabled("visual_quality") or (
+            profile is not None
+            and (profile.cameras is not None or profile.timing is not None)
+        )
+        if not needs_video:
             return
         jobs: list[_VisualSampleJob] = []
         seen: set[VisualSampleCacheKey] = set()
@@ -716,6 +787,103 @@ class DatasetFilterService:
         if combined.issue_counts.get("video_missing", 0):
             combined.critical_issue = True
         return combined, None
+
+    def _check_episode_data(
+        self,
+        episode,
+        states: np.ndarray,
+        actions: np.ndarray,
+        profile: FieldRuleProfile,
+    ) -> EpisodeCheckData:
+        """Prepare the normalized inputs the pure detectors consume."""
+        metadata = self.reader.metadata()
+        fps = float(metadata.fps) if metadata.fps else 30.0
+        frames = self._read_episode_frames(episode.episode_index)
+        timestamps = tuple(float(frame.timestamp) for frame in frames)
+        configured = profile.cameras.cameras if profile.cameras is not None else {}
+        video_files = getattr(episode, "video_files", {}) or {}
+        cameras = list(configured) if configured else list(video_files)
+        sample_fps = self.config.visual_quality.sample_fps
+        camera_frames: dict[str, tuple[CameraFrameSample, ...]] = {}
+        camera_identities: dict[str, CameraIdentityReference | None] = {}
+        camera_spans: dict[str, float] = {}
+        for camera in cameras:
+            relative = video_files.get(camera)
+            if not relative:
+                continue
+            path = self.reader.root / relative
+            if not path.is_file():
+                continue
+            key, start_seconds, duration_seconds = self._visual_sample_bounds(
+                episode, camera, path
+            )
+            images = self._sample_video_frames_cached(
+                key, path, start_seconds, duration_seconds
+            )
+            if not images:
+                continue
+            camera_frames[camera] = tuple(
+                CameraFrameSample(
+                    frame=min(
+                        max(episode.length - 1, 0),
+                        round(index / sample_fps * fps),
+                    ),
+                    timestamp=index / sample_fps,
+                    image=image,
+                )
+                for index, image in enumerate(images)
+            )
+            camera_spans[camera] = duration_seconds
+            rule = configured.get(camera)
+            if rule is not None:
+                camera_identities[camera] = self._camera_identity(
+                    rule, path, start_seconds, fps
+                )
+        freeze = FreezeCondition(
+            mse_threshold=self.config.visual_quality.freeze_mse_threshold,
+            min_run=self.config.visual_quality.freeze_min_run,
+            has_motion=has_signal_motion(states, actions),
+        )
+        return EpisodeCheckData(
+            episode_index=episode.episode_index,
+            states=states,
+            actions=actions,
+            timestamps=timestamps,
+            duration_seconds=float(getattr(episode, "duration_seconds", 0.0)),
+            tasks=tuple(
+                str(task) for task in (getattr(episode, "tasks", None) or ())
+            ),
+            camera_frames=camera_frames,
+            camera_identities=camera_identities,
+            camera_spans=camera_spans,
+            freeze=freeze,
+        )
+
+    def _camera_identity(
+        self,
+        rule,
+        path: Path,
+        start_seconds: float,
+        fps: float,
+    ) -> CameraIdentityReference | None:
+        """Decode a configured reference frame independently of the compared interval."""
+        reference = getattr(rule, "reference_frame", None)
+        if reference is None:
+            anchor = getattr(rule, "semantic_anchor", None)
+            if anchor:
+                return CameraIdentityReference(semantic_anchor=anchor)
+            return None
+        timestamp = float(reference) / fps
+        duration = max(1.0 / fps, 1e-3)
+        offset = start_seconds + timestamp
+        images = self._sample_video_frames_cached(
+            (path, offset, duration), path, offset, duration
+        )
+        return CameraIdentityReference(
+            frame=int(reference),
+            timestamp=timestamp,
+            image=images[0] if images else None,
+        )
 
     def _kinematic_status(self, states: np.ndarray) -> EpisodeFilterStageStatus:
         skipped_reason = self._default_skipped_reason("kinematic_consistency")
@@ -1209,7 +1377,7 @@ class DatasetFilterService:
             findings=[
                 *[
                     FilterFinding(
-                        code=f"temporal_{issue.issue_type}",
+                        code=canonical_code_for_temporal_issue(issue.issue_type),
                         severity=issue.severity,
                         message=f"[{issue.sensor_name}] {issue.detail}",
                     )

@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-ins-001",
+  "dataset_id": "ds-ins",
+  "episode_id": "ep-007",
+  "scope": "episode",
+  "code": "instruction_language_mismatch",
+  "category": "instruction_problem",
+  "severity": "warn",
+  "summary": "instruction language conflicts with the declared task type",
+  "detail_target": {
+    "project_id": "proj-1",
+    "run_id": "run-1",
+    "stage_id": "metadata_completeness",
+    "episode_id": "ep-007"
+  },
+  "evidence": [
+    {
+      "kind": "artifact",
+      "artifact_ref": "artifacts/instructions/ep-007.json"
+    }
+  ],
+  "confidence": 0.88,
+  "limitation": "only configured language rules are evaluated",
+  "producer": {
+    "kind": "deterministic",
+    "name": "instruction_consistency",
+    "version": "1.0.0"
+  },
+  "created_at": "2026-12-14T09:00:00Z"
+}

@@ -59,13 +59,23 @@
         "blur",
         "bright",
         "camera_naming",
+        "camera_stream_duplicate",
+        "camera_stream_swap",
         "dark",
         "dimension_metadata_mismatch",
         "dimension_mismatch",
         "empty_episode",
         "episode_incomplete",
         "extreme_value",
+        "extrinsic_mismatch",
+        "field_axis_mismatch",
+        "field_metadata_missing",
+        "field_unit_mismatch",
         "freeze",
+        "gripper_frozen",
+        "instruction_conflict",
+        "instruction_language_mismatch",
+        "instruction_task_mismatch",
         "kinematic_consistency",
         "low_contrast",
         "low_extreme_value",
@@ -87,7 +97,10 @@
         "task_description_missing",
         "temporal_coverage_insufficient",
         "temporal_timestamp_gap",
+        "video_dropped_frames",
         "video_file_missing",
+        "video_repeated_frames",
+        "video_speed_change",
         "visual_quality"
       ]
     },
@@ -96,6 +109,8 @@
       "type": "string",
       "enum": [
         "sudden_change",
+        "temporal_clock_drift",
+        "temporal_low_frequency",
         "time_sync",
         "video_blur",
         "video_bright",
@@ -212,6 +227,11 @@
                   "dimension_metadata_mismatch",
                   "episode_incomplete",
                   "extreme_value",
+                  "extrinsic_mismatch",
+                  "field_axis_mismatch",
+                  "field_metadata_missing",
+                  "field_unit_mismatch",
+                  "gripper_frozen",
                   "kinematic_consistency",
                   "low_extreme_value",
                   "low_sudden_change",
@@ -266,6 +286,9 @@
             "properties": {
               "code": {
                 "enum": [
+                  "instruction_conflict",
+                  "instruction_language_mismatch",
+                  "instruction_task_mismatch",
                   "task_description_missing"
                 ]
               }
@@ -340,6 +363,8 @@
                 "enum": [
                   "blur",
                   "bright",
+                  "camera_stream_duplicate",
+                  "camera_stream_swap",
                   "dark",
                   "low_contrast",
                   "low_multimodal_alignment",
@@ -350,7 +375,10 @@
                   "state_action_alignment",
                   "temporal_coverage_insufficient",
                   "temporal_timestamp_gap",
+                  "video_dropped_frames",
                   "video_file_missing",
+                  "video_repeated_frames",
+                  "video_speed_change",
                   "visual_quality"
                 ]
               }
@@ -982,6 +1010,11 @@
                   "dimension_metadata_mismatch",
                   "episode_incomplete",
                   "extreme_value",
+                  "extrinsic_mismatch",
+                  "field_axis_mismatch",
+                  "field_metadata_missing",
+                  "field_unit_mismatch",
+                  "gripper_frozen",
                   "kinematic_consistency",
                   "low_extreme_value",
                   "low_sudden_change",
@@ -1036,6 +1069,9 @@
             "properties": {
               "code": {
                 "enum": [
+                  "instruction_conflict",
+                  "instruction_language_mismatch",
+                  "instruction_task_mismatch",
                   "task_description_missing"
                 ]
               }
@@ -1110,6 +1146,8 @@
                 "enum": [
                   "blur",
                   "bright",
+                  "camera_stream_duplicate",
+                  "camera_stream_swap",
                   "dark",
                   "low_contrast",
                   "low_multimodal_alignment",
@@ -1120,7 +1158,10 @@
                   "state_action_alignment",
                   "temporal_coverage_insufficient",
                   "temporal_timestamp_gap",
+                  "video_dropped_frames",
                   "video_file_missing",
+                  "video_repeated_frames",
+                  "video_speed_change",
                   "visual_quality"
                 ]
               }

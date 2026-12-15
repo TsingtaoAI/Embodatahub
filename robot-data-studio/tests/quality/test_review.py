@@ -8,6 +8,7 @@ import pytest
 from robot_data_studio.identity import Actor
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
 from robot_data_studio.projects.models import Project
+from robot_data_studio.projects.provenance_boundary import persist_provenance_binding
 from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality import (
     ReviewTransitionError,
@@ -82,13 +83,32 @@ class FakeReader:
         )
 
 
-def _service(tmp_path: Path, episode_count: int = 2) -> ProjectService:
+def _service(tmp_path: Path, episode_count: int = 2, *, provenance: bool = True) -> ProjectService:
     service = ProjectService(tmp_path)
     reader = FakeReader(episode_count)
     project = Project(id="proj-1", dataset=reader.metadata())
     service.project_artifact_dir(project.id).mkdir(parents=True, exist_ok=True)
     service._projects[project.id] = (project, reader)  # type: ignore[assignment]
+    if provenance:
+        _bind_real_provenance(service)
     return service
+
+
+def _bind_real_provenance(service: ProjectService) -> None:
+    """落一份真机声明: 人工批准要放行成 passed, 门禁要求 real + recorded 信号。"""
+    persist_provenance_binding(
+        {
+            "schema_version": "1.0",
+            "asset_type": "dataset",
+            "asset_id": "proj-1",
+            "source": "real",
+            "signals": [
+                {"signal": "observation.state", "derivation": "recorded"},
+                {"signal": "action", "derivation": "recorded"},
+            ],
+        },
+        service.project_artifact_dir("proj-1") / "provenance",
+    )
 
 
 def _seed(service: ProjectService, statuses: dict[int, str]) -> None:
@@ -146,6 +166,26 @@ def test_approving_without_verifying_is_rejected(tmp_path: Path) -> None:
         service.update_episode_decision(
             "proj-1", 0, EpisodeDecisionRequest(action="approve"), APPROVER
         )
+
+
+def test_approval_without_provenance_cannot_reach_passed(tmp_path: Path) -> None:
+    """没有 real + recorded 声明时, 人工批准也不得把数据标成 real-data passed。"""
+    service = _service(tmp_path, provenance=False)
+    _seed(service, {0: "review", 1: "review"})
+    service.update_episode_decision("proj-1", 0, EpisodeDecisionRequest(action="verify"), REVIEWER)
+
+    approved = service.update_episode_decision(
+        "proj-1", 0, EpisodeDecisionRequest(action="approve", note="ok"), APPROVER
+    )
+
+    assert approved.status == "review"
+    assert approved.review is not None
+    # 被门禁拦下的是 status, 不是「谁批准了」: 裁决留痕必须还在。
+    assert approved.review.approval is not None
+    assert approved.review_note is not None
+    assert "ok" in approved.review_note
+    assert "passed gate denied" in approved.review_note
+    assert "origin=real" in approved.review_note
 
 
 def test_a_decided_episode_is_terminal(tmp_path: Path) -> None:

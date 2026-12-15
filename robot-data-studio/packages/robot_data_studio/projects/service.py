@@ -28,9 +28,10 @@ from robot_data_studio.quality import (
     CleaningRun,
     CleaningSummary,
     EpisodeDecisionRequest,
-    EpisodeQualityScorer,
     EpisodeQualityResult,
+    EpisodeQualityScorer,
     EpisodeReview,
+    FieldRuleProfile,
     FilterConfig,
     FilterConfigPatch,
     FilterDetail,
@@ -46,6 +47,8 @@ from robot_data_studio.quality.artifact_reader import (
     ConvertedFinding,
     load_filter_summary_artifact,
 )
+from robot_data_studio.quality.audit_adapter import EventContext
+from robot_data_studio.quality.filter_models import FilterCheckReport, not_run_check_results
 from robot_data_studio.quality.filter_service import (
     DatasetFilterService,
     ProgressCallback,
@@ -1021,10 +1024,24 @@ class ProjectService:
             filter_config = filter_config.model_copy(
                 update={"enabled_filter_stages": enabled_filter_stages}
             )
-        result = DatasetFilterService(self.reader(project_id), filter_config).run(
+        service = DatasetFilterService(
+            self.reader(project_id),
+            filter_config,
+            event_context=EventContext(
+                project_id=project_id,
+                run_id="",
+                dataset_id=project_id,
+                stage_id="visual_quality",
+            ),
+            check_store_root=self.project_artifact_dir(project_id) / "filters" / "runs",
+        )
+        result = service.run(
             on_progress=on_progress,
             episode_indexes=episode_indexes,
         )
+        if filter_config.field_rules is not None:
+            self._save_field_rules_snapshot(project_id, result.run_id, filter_config.field_rules)
+        self._save_filter_checks_snapshot(project_id, result, service.check_events)
         if episode_indexes is None:
             self._filter_summary_store(project_id).write_text(
                 result.summary.model_dump_json(indent=2),
@@ -1036,7 +1053,11 @@ class ProjectService:
         self.project(project_id)
         store = self._filter_summary_store(project_id)
         if store.is_file():
-            return FilterSummary.model_validate_json(store.read_text())
+            document = json.loads(store.read_text(encoding="utf-8"))
+            summary = FilterSummary.model_validate(document)
+            if "checks" not in document:
+                summary = summary.model_copy(update={"checks": not_run_check_results()})
+            return summary
         return self._filter_service(project_id).summary()
 
     def filter_summary_normalized(self, project_id: str) -> list[ConvertedFinding]:
@@ -1121,6 +1142,8 @@ class ProjectService:
             update["metadata_completeness"] = config.metadata_completeness.model_copy(
                 update=patch.metadata_completeness.model_dump(exclude_unset=True)
             )
+        if patch.field_rules is not None:
+            update["field_rules"] = patch.field_rules
         updated = config.model_copy(update=update)
         self._save_filter_config(project_id, updated)
         self._remember_filter_config(project_id, updated)
@@ -1226,6 +1249,58 @@ class ProjectService:
 
     def _filter_summary_store(self, project_id: str) -> Path:
         return self.project_artifact_dir(project_id) / "filter_summary.json"
+
+    def _filter_run_dir(self, project_id: str, run_id: str) -> Path:
+        return self.project_artifact_dir(project_id) / "filters" / "runs" / run_id
+
+    def _save_field_rules_snapshot(
+        self,
+        project_id: str,
+        run_id: str,
+        profile: FieldRuleProfile,
+    ) -> Path:
+        path = self._filter_run_dir(project_id, run_id) / "field_rules.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        document = {
+            "profile_id": profile.profile_id,
+            "version": profile.version,
+            "digest": profile.content_digest(),
+            "profile": profile.model_dump(mode="json"),
+        }
+        path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
+        return path
+
+    def field_rules_snapshot(self, project_id: str, run_id: str) -> dict[str, object] | None:
+        """Return the rule profile applied by a completed filter run, if any."""
+        self.project(project_id)
+        path = self._filter_run_dir(project_id, run_id) / "field_rules.json"
+        if not path.is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def _save_filter_checks_snapshot(
+        self,
+        project_id: str,
+        run: FilterRun,
+        events: tuple[dict[str, object], ...],
+    ) -> Path:
+        path = self._filter_run_dir(project_id, run.run_id) / "checks.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        report = FilterCheckReport(
+            run_id=run.run_id,
+            checks=run.summary.checks,
+            events=[dict(event) for event in events],
+        )
+        path.write_text(report.model_dump_json(indent=2), encoding="utf-8")
+        return path
+
+    def filter_check_report(self, project_id: str, run_id: str) -> FilterCheckReport | None:
+        """Return the deterministic check results and events for one run."""
+        self.project(project_id)
+        path = self._filter_run_dir(project_id, run_id) / "checks.json"
+        if not path.is_file():
+            return None
+        return FilterCheckReport.model_validate_json(path.read_text(encoding="utf-8"))
 
     def _infer_kinematics_config(self, project_id: str) -> FilterKinematicsConfig:
         metadata = self.project(project_id).dataset

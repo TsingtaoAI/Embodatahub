@@ -185,6 +185,7 @@ def test_upload_filename_cannot_escape_the_samples_dir(tmp_path: Path, monkeypat
     response = client.post(
         "/api/datasets/upload",
         files={"file": ("../../pwned.hdf5", b"not empty", "application/octet-stream")},
+        data={"origin": "real", "signals_json": '{"observation.state": "recorded", "action": "recorded"}'},
     )
 
     assert response.status_code == 200
@@ -201,6 +202,7 @@ def test_archive_with_traversal_members_is_rejected(tmp_path: Path, monkeypatch)
     response = client.post(
         "/api/datasets/upload",
         files={"file": ("evil.zip", payload.getvalue(), "application/zip")},
+        data={"origin": "real", "signals_json": '{"observation.state": "recorded", "action": "recorded"}'},
     )
 
     assert response.status_code == 400
@@ -215,6 +217,7 @@ def test_archive_with_traversal_members_is_rejected(tmp_path: Path, monkeypatch)
     accepted = client.post(
         "/api/datasets/upload",
         files={"file": ("good.zip", good.getvalue(), "application/zip")},
+        data={"origin": "real", "signals_json": '{"observation.state": "recorded", "action": "recorded"}'},
     )
     assert accepted.status_code == 200
     assert accepted.json()["extracted"] is True
@@ -233,6 +236,7 @@ def test_upload_folder_rejects_relative_paths_pointing_outside(
             ("files", ("top/ok.txt", b"x", "text/plain")),
             ("files", ("top/../../escape.txt", b"x", "text/plain")),
         ],
+        data={"origin": "real", "signals_json": '{"observation.state": "recorded", "action": "recorded"}'},
     )
 
     assert response.status_code == 400
@@ -252,6 +256,7 @@ def test_upload_folder_accepts_a_normal_tree(tmp_path: Path, monkeypatch) -> Non
             ("files", ("top/inner/a.txt", b"a", "text/plain")),
             ("files", ("top/inner/b.txt", b"b", "text/plain")),
         ],
+        data={"origin": "real", "signals_json": '{"observation.state": "recorded", "action": "recorded"}'},
     )
 
     assert response.status_code == 200

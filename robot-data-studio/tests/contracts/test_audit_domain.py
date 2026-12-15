@@ -66,6 +66,90 @@ class AuditContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             taxonomy.canonical_code_for("temporal_drift")
 
+    def test_deterministic_check_codes_are_registered(self) -> None:
+        expected = {
+            "camera_stream_swap": (
+                taxonomy.EventCategory.RECORDING_FAULT,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "camera_stream_duplicate": (
+                taxonomy.EventCategory.RECORDING_FAULT,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "video_speed_change": (
+                taxonomy.EventCategory.RECORDING_FAULT,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "video_dropped_frames": (
+                taxonomy.EventCategory.RECORDING_FAULT,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "video_repeated_frames": (
+                taxonomy.EventCategory.RECORDING_FAULT,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "gripper_frozen": (
+                taxonomy.EventCategory.DATA_QUALITY,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "field_unit_mismatch": (
+                taxonomy.EventCategory.DATA_QUALITY,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "field_axis_mismatch": (
+                taxonomy.EventCategory.DATA_QUALITY,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "extrinsic_mismatch": (
+                taxonomy.EventCategory.DATA_QUALITY,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "field_metadata_missing": (
+                taxonomy.EventCategory.DATA_QUALITY,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "instruction_language_mismatch": (
+                taxonomy.EventCategory.INSTRUCTION_PROBLEM,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "instruction_task_mismatch": (
+                taxonomy.EventCategory.INSTRUCTION_PROBLEM,
+                taxonomy.EventSeverity.WARN,
+            ),
+            "instruction_conflict": (
+                taxonomy.EventCategory.INSTRUCTION_PROBLEM,
+                taxonomy.EventSeverity.WARN,
+            ),
+        }
+        for code, (category, severity) in expected.items():
+            with self.subTest(code=code):
+                entry = taxonomy.entry_for(code)
+                self.assertIs(entry.category, category)
+                self.assertIs(entry.severity, severity)
+
+        self.assertEqual(
+            taxonomy.resolve_legacy_alias("temporal_low_frequency"),
+            "temporal_coverage_insufficient",
+        )
+        self.assertEqual(
+            taxonomy.resolve_legacy_alias("temporal_clock_drift"),
+            "multimodal_alignment",
+        )
+        self.assertEqual(
+            taxonomy.canonical_code_for_temporal_issue("timestamp_gap"),
+            "temporal_timestamp_gap",
+        )
+        self.assertEqual(
+            taxonomy.canonical_code_for_temporal_issue("clock_drift"),
+            "multimodal_alignment",
+        )
+        with self.assertRaises(ValueError):
+            taxonomy.canonical_code_for_temporal_issue("unknown_issue")
+        with self.assertRaises(ValueError):
+            taxonomy.canonical_code_for("temporal_low_frequency")
+        with self.assertRaises(ValueError):
+            taxonomy.canonical_code_for("camera_swapped")
+
     def test_event_factory_fills_registry_classification(self) -> None:
         producer = events.EventProducer("vlm", "blur-check", "1.0", "vlm-model", "2.0", "p1")
         target = events.DetailTarget("p", "r", "visual_quality", "ep-1")
