@@ -1,0 +1,164 @@
+{
+  "artifact_ref": "artifacts/label-timeline/label-cccc.json",
+  "canonical_inputs": [
+    "dataset://proj/ep-0/frames",
+    "dataset://proj/ep-0/state"
+  ],
+  "episode_id": "proj/ep-0",
+  "execution_score": {
+    "limitation": "no execution score producer was recorded",
+    "producer_name": null,
+    "value": null
+  },
+  "instruction_verifications": [
+    {
+      "confidence": null,
+      "declared_language": null,
+      "declared_task_type": null,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": null,
+        "end_seconds": null,
+        "frame": null,
+        "resolved": true,
+        "start_frame": null,
+        "start_seconds": null,
+        "unresolved_references": []
+      },
+      "limitation": "instruction verdict is indeterminate: vlm provider is not configured",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "reason": "semantic verification did not produce a usable result",
+      "reference": "instruction-unavailable",
+      "verdict": "indeterminate"
+    },
+    {
+      "confidence": null,
+      "declared_language": null,
+      "declared_task_type": null,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": null,
+        "end_seconds": null,
+        "frame": null,
+        "resolved": true,
+        "start_frame": null,
+        "start_seconds": null,
+        "unresolved_references": []
+      },
+      "limitation": "instruction verdict is indeterminate: provider returned a stub result",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "reason": "semantic verification did not produce a usable result",
+      "reference": "instruction-stub",
+      "verdict": "indeterminate"
+    }
+  ],
+  "label_version": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "linked_event_ids": [],
+  "mistakes": [],
+  "outcome": {
+    "confidence": null,
+    "evidence": {
+      "artifact_ref": null,
+      "end_frame": null,
+      "end_seconds": null,
+      "frame": null,
+      "resolved": true,
+      "start_frame": null,
+      "start_seconds": null,
+      "unresolved_references": []
+    },
+    "limitation": "no subgoal outcomes were recorded",
+    "producer": {
+      "confidence_semantics": "gripper and displacement anchors",
+      "inputs": [
+        "observation.state",
+        "frame"
+      ],
+      "kind": "deterministic",
+      "name": "deterministic-stage",
+      "output": "annotation",
+      "provenance": {
+        "model": null,
+        "model_version": null,
+        "prompt_version": null,
+        "source": "label-timeline-acceptance",
+        "taxonomy_version": "label-timeline-v1"
+      }
+    },
+    "progress": 0.0,
+    "status": "indeterminate"
+  },
+  "producer_identity": "deterministic-v1",
+  "stages": [
+    {
+      "confidence": null,
+      "end_frame": 0,
+      "end_seconds": 0.0,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": null,
+        "end_seconds": null,
+        "frame": null,
+        "resolved": true,
+        "start_frame": null,
+        "start_seconds": null,
+        "unresolved_references": []
+      },
+      "limitation": "no trajectory frames were supplied",
+      "name": "indeterminate",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 0,
+      "start_seconds": 0.0
+    }
+  ],
+  "subgoals": [],
+  "view": "v1"
+}

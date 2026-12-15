@@ -125,6 +125,7 @@ def save_structured_results(
     filter_summary: FilterSummary,
     project_uuid: str | None = None,
     provenance_index: list[dict[str, Any]] | None = None,
+    timeline_summaries: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Save the complete structured processing results to NestJS.
 
@@ -140,6 +141,9 @@ def save_structured_results(
         provenance_index: ``ProjectService.provenance_index`` 的结果。NestJS
             ``saveResults`` 对每个 episode 强制要求 ``origin``, 缺声明必然 400;
             这里补来源并拒绝发送未声明的 episode, 而不是静默失败。
+        timeline_summaries: discriminator-tagged LabelTimeline summaries written
+            through the existing subtasks JSONB channel; legacy subtask items are
+            copied unchanged and are never rewritten into v1 timelines.
     """
     provenance_by_index = {
         record["episode_index"]: record
@@ -164,7 +168,12 @@ def save_structured_results(
                 "tasks": ep.tasks,
                 "subtasks": [
                     subtask.model_dump(mode="json") for subtask in (ep.subtasks or [])
-                ],
+                ]
+                + (
+                    [timeline_summaries[ep.episode_index]]
+                    if timeline_summaries and ep.episode_index in timeline_summaries
+                    else []
+                ),
                 "dataFile": ep.data_file,
                 "videoFiles": ep.video_files,
                 "origin": origin,

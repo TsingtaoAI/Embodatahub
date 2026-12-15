@@ -16,7 +16,7 @@ PACKAGES = REPO_ROOT / "robot-data-studio" / "packages"
 FIXTURES = REPO_ROOT / "contracts" / "audit-provenance" / "v1" / "fixtures"
 sys.path.insert(0, str(PACKAGES))
 
-from robot_data_studio.audit import events, taxonomy  # noqa: E402
+from robot_data_studio.audit import events, taxonomy
 
 QUALITY_DIR = PACKAGES / "robot_data_studio" / "quality"
 LEROBOT_DIR = PACKAGES / "robot_data_studio" / "lerobot"
@@ -31,35 +31,55 @@ def _load_module(name: str, path: Path) -> Any:
     return module
 
 
-# The real quality package __init__ imports pydantic, which these contract tests
-# intentionally do not install.  A minimal package shell keeps relative imports
-# working while loading the stdlib-only modules directly from their files.
-quality_pkg = types.ModuleType("robot_data_studio.quality")
-quality_pkg.__path__ = [str(QUALITY_DIR)]
-sys.modules["robot_data_studio.quality"] = quality_pkg
-
-adapter = _load_module(
-    "robot_data_studio.quality.audit_adapter", QUALITY_DIR / "audit_adapter.py"
+_STUBBED_MODULE_NAMES = (
+    "robot_data_studio.quality",
+    "robot_data_studio.quality.audit_adapter",
+    "robot_data_studio.quality.artifact_reader",
+    "robot_data_studio.quality.models",
+    "robot_data_studio.quality.store",
+    "robot_data_studio.lerobot",
+    "robot_data_studio.lerobot.models",
 )
-reader = _load_module(
-    "robot_data_studio.quality.artifact_reader", QUALITY_DIR / "artifact_reader.py"
-)
+_original_modules = {name: sys.modules.get(name) for name in _STUBBED_MODULE_NAMES}
 
-placeholder = type("_Placeholder", (), {})
-models_stub = types.ModuleType("robot_data_studio.quality.models")
-for _name in ("CleaningConfig", "CleaningSummary", "EpisodeQualityResult", "VlmSettings"):
-    setattr(models_stub, _name, placeholder)
-models_stub.utc_now = lambda: "stub"
-sys.modules["robot_data_studio.quality.models"] = models_stub
+try:
+    # The real quality package __init__ imports pydantic, which these contract
+    # tests intentionally do not install.  A minimal package shell keeps relative
+    # imports working while loading stdlib-only modules from their files.
+    quality_pkg = types.ModuleType("robot_data_studio.quality")
+    quality_pkg.__path__ = [str(QUALITY_DIR)]
+    sys.modules["robot_data_studio.quality"] = quality_pkg
 
-lerobot_pkg = types.ModuleType("robot_data_studio.lerobot")
-lerobot_pkg.__path__ = [str(LEROBOT_DIR)]
-sys.modules["robot_data_studio.lerobot"] = lerobot_pkg
-lerobot_models_stub = types.ModuleType("robot_data_studio.lerobot.models")
-lerobot_models_stub.EpisodeSummary = placeholder
-sys.modules["robot_data_studio.lerobot.models"] = lerobot_models_stub
+    adapter = _load_module(
+        "robot_data_studio.quality.audit_adapter", QUALITY_DIR / "audit_adapter.py"
+    )
+    reader = _load_module(
+        "robot_data_studio.quality.artifact_reader", QUALITY_DIR / "artifact_reader.py"
+    )
 
-store = _load_module("robot_data_studio.quality.store", QUALITY_DIR / "store.py")
+    placeholder = type("_Placeholder", (), {})
+    models_stub = types.ModuleType("robot_data_studio.quality.models")
+    for _name in ("CleaningConfig", "CleaningSummary", "EpisodeQualityResult", "VlmSettings"):
+        setattr(models_stub, _name, placeholder)
+    models_stub.utc_now = lambda: "stub"
+    sys.modules["robot_data_studio.quality.models"] = models_stub
+
+    lerobot_pkg = types.ModuleType("robot_data_studio.lerobot")
+    lerobot_pkg.__path__ = [str(LEROBOT_DIR)]
+    sys.modules["robot_data_studio.lerobot"] = lerobot_pkg
+    lerobot_models_stub = types.ModuleType("robot_data_studio.lerobot.models")
+    lerobot_models_stub.EpisodeSummary = placeholder
+    sys.modules["robot_data_studio.lerobot.models"] = lerobot_models_stub
+
+    store = _load_module("robot_data_studio.quality.store", QUALITY_DIR / "store.py")
+finally:
+    # Keep the stdlib-only stubs local to this module so other suites still see
+    # the real pydantic-backed models when pytest collects multiple directories.
+    for _name, _original in _original_modules.items():
+        if _original is None:
+            sys.modules.pop(_name, None)
+        else:
+            sys.modules[_name] = _original
 
 
 def _fixture(name: str) -> dict[str, Any]:

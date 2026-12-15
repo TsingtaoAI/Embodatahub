@@ -154,6 +154,7 @@ class ProjectService:
         # (文件名, mission) —— 那会撞主站的唯一索引, 也会互相删掉对方的行。
         self._archive_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        self._timeline_summaries: dict[str, dict[int, dict]] = {}
 
     def formats(self):
         return self._formats.list_formats()
@@ -287,6 +288,10 @@ class ProjectService:
 
     def project_artifact_dir(self, project_id: str) -> Path:
         return self.artifact_root / "projects" / project_id
+
+    def remember_timeline_summary(self, project_id: str, episode_index: int, summary: dict) -> None:
+        """Keep a discriminator-tagged timeline summary for the subtasks JSONB channel."""
+        self._timeline_summaries.setdefault(project_id, {})[episode_index] = summary
 
     def provenance_index(self, project_id: str) -> list[dict]:
         """Resolve stored provenance sidecars to the dataset's episodes.
@@ -1164,6 +1169,20 @@ class ProjectService:
         self._remember_filter_config(project_id, updated)
         return {"filename": safe_name, "path": str(output)}
 
+    def persist_timeline_summary(
+        self,
+        project_id: str,
+        episode_index: int,
+        summary: dict,
+    ) -> dict[str, object]:
+        """Persist one produced timeline summary through the subtasks channel immediately."""
+        return self._write_structured_results(
+            project_id,
+            self.cleaning_summary(project_id),
+            self.filter_summary(project_id),
+            {episode_index: summary},
+        )
+
     def _persist_to_nestjs(
         self,
         project_id: str,
@@ -1176,6 +1195,20 @@ class ProjectService:
         了界面照样显示「完成」。现在失败以 ``status="failed"`` 出现在响应里, 不再
         只能翻日志。
         """
+        return self._write_structured_results(
+            project_id,
+            cleaning,
+            filters,
+            self._timeline_summaries.get(project_id),
+        )
+
+    def _write_structured_results(
+        self,
+        project_id: str,
+        cleaning: CleaningRun,
+        filters: FilterRun,
+        timeline_summaries: dict[int, dict] | None,
+    ) -> dict[str, object]:
         nestjs_dataset_uuid = self._nestjs_dataset_uuids.get(project_id)
         if not nestjs_dataset_uuid:
             return {"status": "skipped", "reason": "dataset is not registered in NestJS"}
@@ -1202,6 +1235,7 @@ class ProjectService:
                 # 主站 saveResults 对每一集强制要求 origin; 未声明来源的集会在
                 # save_structured_results 里直接拒绝, 而不是发出去被 400 吞掉。
                 provenance_index=self.provenance_index(project_id),
+                timeline_summaries=timeline_summaries,
             )
         except Exception as error:
             logger.warning(

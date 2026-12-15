@@ -1,0 +1,17 @@
+{
+  "episode_id": "proj/ep-0",
+  "missing_v1_fields": [],
+  "subtasks": [
+    {
+      "end_frame": 2,
+      "end_seconds": 0.2,
+      "is_mistake": false,
+      "prompt": "reach",
+      "skill": "approach",
+      "start_frame": 0,
+      "start_seconds": 0.0,
+      "track": "arm"
+    }
+  ],
+  "view": "legacy"
+}

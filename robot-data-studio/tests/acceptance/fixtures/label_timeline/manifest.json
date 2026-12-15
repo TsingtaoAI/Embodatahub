@@ -1,0 +1,397 @@
+{
+  "fixtures": [
+    {
+      "assertions": {
+        "stage_count": 2,
+        "view": "v1"
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_full.json",
+      "fixture_id": "v1_validation",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "v1_validation",
+      "schema": "label-timeline.schema.json",
+      "sha256": "751b057f3be8fd2ada014bf8f85fb014f69647167c80e5033c78876a7d5ce160"
+    },
+    {
+      "assertions": {
+        "stage_intervals": [
+          [
+            0,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            2,
+            5
+          ],
+          [
+            5,
+            5
+          ],
+          [
+            5,
+            6
+          ]
+        ],
+        "stage_names": [
+          "approach",
+          "indeterminate",
+          "transport",
+          "indeterminate",
+          "indeterminate"
+        ]
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_deterministic_stages.json",
+      "fixture_id": "deterministic_stages",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "deterministic_stages",
+      "schema": "label-timeline.schema.json",
+      "sha256": "ab0e796620850b5b45c20787534d817d8b29bd920167f6ba9a11844055af02e4"
+    },
+    {
+      "assertions": {
+        "subgoal_statuses": [
+          "achieved",
+          "partial",
+          "failed",
+          "indeterminate"
+        ]
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_subgoal_statuses.json",
+      "fixture_id": "subgoal_statuses",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "subgoal_statuses",
+      "schema": "label-timeline.schema.json",
+      "sha256": "43571fde95dc5d668d0c98fba0adc051077dc9c930e22f03a09381368e7073dd"
+    },
+    {
+      "assertions": {
+        "outcome_status": "partial",
+        "progress": 0.75
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_outcome_progress.json",
+      "fixture_id": "outcome_progress",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "outcome_progress",
+      "schema": "label-timeline.schema.json",
+      "sha256": "39cc2d767354824243688093b748dc968a2b97ce4a538abdd9b4f83a0f18363d"
+    },
+    {
+      "assertions": {
+        "mistake_types": [
+          "drop",
+          "slip",
+          "missed_grasp",
+          "ineffective_attempt",
+          "repeated_attempt",
+          "collision"
+        ],
+        "recovery_count": 3
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_mistake_types_recovery.json",
+      "fixture_id": "mistake_types_recovery",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "mistake_types_recovery",
+      "schema": "label-timeline.schema.json",
+      "sha256": "9e3473c7b76cc0666280f4b87b4179fdd62ae1afd027509c2c774bbd221f5dc7"
+    },
+    {
+      "assertions": {
+        "verdicts": [
+          "match",
+          "partial_match",
+          "mismatch",
+          "indeterminate"
+        ]
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_instruction_verdicts.json",
+      "fixture_id": "instruction_verdicts",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "instruction_verdicts",
+      "schema": "label-timeline.schema.json",
+      "sha256": "31d90751c64ae4de76d32d4002755aee45a63b2a1b9598d93026387961d5e69e"
+    },
+    {
+      "assertions": {
+        "evidence_paths": [
+          "artifacts/label-timeline/thumb.png"
+        ],
+        "resolved": true
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_evidence_resolved.json",
+      "fixture_id": "evidence_references",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "evidence_references",
+      "schema": "label-timeline.schema.json",
+      "sha256": "82c8f834b6791089b263b0adb8b79feb46e9e68abac908e25ceddaa82d47526a"
+    },
+    {
+      "assertions": {
+        "resolved": false,
+        "semantic_name": "indeterminate",
+        "unresolved_reference": "artifacts/label-timeline/missing.png"
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "timeline_invalid_unresolved_evidence.json",
+      "fixture_id": "evidence_unresolved",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "evidence_references",
+      "schema": "label-timeline.schema.json",
+      "sha256": "b74ac20b3b1bed905beed46b3dc94ecfef43fec9bc250f9be66809089eb2a6ef"
+    },
+    {
+      "assertions": {
+        "event_ids": [
+          "evt-01",
+          "evt-02"
+        ]
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_event_linkage.json",
+      "fixture_id": "event_linkage_valid",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "event_linkage",
+      "schema": "label-timeline.schema.json",
+      "sha256": "2f11f24ea5e3e76d7694f0d49ff20cc47655ea982c85f569f16e18c8659ef0f6"
+    },
+    {
+      "assertions": {
+        "unresolved_event": "evt-unknown"
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "timeline_invalid_unresolved_event.json",
+      "fixture_id": "event_linkage_unresolved",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "event_linkage",
+      "schema": "label-timeline.schema.json",
+      "sha256": "f6d5038a62ddfc27c1629843425c5dea3b5fefcf657980e029e01d3466ee88a3"
+    },
+    {
+      "assertions": {},
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "timeline_invalid_inverted_stage.json",
+      "fixture_id": "cross_reference_inverted",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "cross_reference_validation",
+      "schema": "label-timeline.schema.json",
+      "sha256": "179d590d86e1847a26c2254a05d92b4a7fef8b60b294e3dd0a46ac9455623c7f"
+    },
+    {
+      "assertions": {},
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "timeline_invalid_overlapping_stages.json",
+      "fixture_id": "cross_reference_overlap",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "cross_reference_validation",
+      "schema": "label-timeline.schema.json",
+      "sha256": "43f69ea517cafb1d034c6c419e004b9a9c906858a5940a9ee13427e019c5335e"
+    },
+    {
+      "assertions": {},
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "timeline_invalid_negative_frame.json",
+      "fixture_id": "cross_reference_negative_frame",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "cross_reference_validation",
+      "schema": "label-timeline.schema.json",
+      "sha256": "7f0c93aa8b854741155a414d04894b3adbe32b66af563f629ccd7370e30ee115"
+    },
+    {
+      "assertions": {},
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "timeline_invalid_model_producer_versions.json",
+      "fixture_id": "cross_reference_producer_versions",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "cross_reference_validation",
+      "schema": "label-timeline.schema.json",
+      "sha256": "88f7b5a16ca185b71f3818576de2189e664328b6c7ab460eaa86d547bec8c40d"
+    },
+    {
+      "assertions": {
+        "score_value": null,
+        "stage_names": [
+          "indeterminate"
+        ],
+        "verdicts": [
+          "indeterminate",
+          "indeterminate"
+        ]
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "timeline_valid_unavailable_semantics.json",
+      "fixture_id": "unavailable_semantics",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "unavailable_semantics",
+      "schema": "label-timeline.schema.json",
+      "sha256": "86f6d8cd8e683cf364020ad3d368cbc540ee4e095287459a16e5773b24233546"
+    },
+    {
+      "assertions": {
+        "subtasks": [
+          {
+            "end_frame": 2,
+            "end_seconds": 0.2,
+            "is_mistake": false,
+            "prompt": "reach",
+            "skill": "approach",
+            "start_frame": 0,
+            "start_seconds": 0.0,
+            "track": "arm"
+          }
+        ]
+      },
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "file": "legacy_valid_subtasks.json",
+      "fixture_id": "legacy_read_valid",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "legacy_read",
+      "schema": "label-timeline.schema.json",
+      "sha256": "a11c3ad6db5570b97991450226331d4497be4f490073ef813abc6554f3a9e2c5"
+    },
+    {
+      "assertions": {},
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "file": "legacy_invalid_missing_fields.json",
+      "fixture_id": "legacy_read_missing_fields",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "scenario": "legacy_read",
+      "schema": "label-timeline.schema.json",
+      "sha256": "f9cbd7bc1d8a0d5a001d4b33fb309124097928f692c9e6d928d6289557c645d8"
+    }
+  ],
+  "generator": {
+    "name": "rds-label-timeline-fixtures",
+    "seed": 20240101,
+    "version": "1"
+  },
+  "manifest_version": "1"
+}

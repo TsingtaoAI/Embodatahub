@@ -1,0 +1,235 @@
+{
+  "artifact_ref": "artifacts/label-timeline/label-cccc.json",
+  "canonical_inputs": [
+    "dataset://proj/ep-0/frames",
+    "dataset://proj/ep-0/state"
+  ],
+  "episode_id": "proj/ep-0",
+  "execution_score": {
+    "limitation": "no score producer",
+    "producer_name": null,
+    "value": null
+  },
+  "instruction_verifications": [],
+  "label_version": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "linked_event_ids": [],
+  "mistakes": [],
+  "outcome": {
+    "confidence": 0.9,
+    "evidence": {
+      "artifact_ref": "artifacts/label-timeline/thumb.png",
+      "end_frame": 2,
+      "end_seconds": 0.2,
+      "frame": 1,
+      "resolved": true,
+      "start_frame": 0,
+      "start_seconds": 0.0,
+      "unresolved_references": []
+    },
+    "limitation": "constructed contract fixture",
+    "producer": {
+      "confidence_semantics": "deterministic anchor strength",
+      "inputs": [
+        "observation.state",
+        "frame"
+      ],
+      "kind": "deterministic",
+      "name": "deterministic-producer",
+      "output": "annotation",
+      "provenance": {
+        "model": null,
+        "model_version": null,
+        "prompt_version": null,
+        "source": "contract-fixture",
+        "taxonomy_version": "label-timeline-v1"
+      }
+    },
+    "progress": 0.5,
+    "status": "partial"
+  },
+  "producer_identity": "deterministic-v1",
+  "stages": [
+    {
+      "confidence": 0.9,
+      "end_frame": 2,
+      "end_seconds": 0.2,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": 2,
+        "end_seconds": 0.2,
+        "frame": null,
+        "resolved": true,
+        "start_frame": 0,
+        "start_seconds": 0.0,
+        "unresolved_references": []
+      },
+      "limitation": "deterministic signal anchor",
+      "name": "approach",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 0,
+      "start_seconds": 0.0
+    },
+    {
+      "confidence": null,
+      "end_frame": 2,
+      "end_seconds": 0.2,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": null,
+        "end_seconds": null,
+        "frame": null,
+        "resolved": true,
+        "start_frame": null,
+        "start_seconds": null,
+        "unresolved_references": []
+      },
+      "limitation": "no gripper close event",
+      "name": "indeterminate",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 2,
+      "start_seconds": 0.2
+    },
+    {
+      "confidence": 0.9,
+      "end_frame": 5,
+      "end_seconds": 0.5,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": 5,
+        "end_seconds": 0.5,
+        "frame": null,
+        "resolved": true,
+        "start_frame": 2,
+        "start_seconds": 0.2,
+        "unresolved_references": []
+      },
+      "limitation": "deterministic signal anchor",
+      "name": "transport",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 2,
+      "start_seconds": 0.2
+    },
+    {
+      "confidence": null,
+      "end_frame": 5,
+      "end_seconds": 0.5,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": null,
+        "end_seconds": null,
+        "frame": null,
+        "resolved": true,
+        "start_frame": null,
+        "start_seconds": null,
+        "unresolved_references": []
+      },
+      "limitation": "no gripper open event",
+      "name": "indeterminate",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 5,
+      "start_seconds": 0.5
+    },
+    {
+      "confidence": null,
+      "end_frame": 6,
+      "end_seconds": 0.6000000000000001,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": null,
+        "end_seconds": null,
+        "frame": null,
+        "resolved": true,
+        "start_frame": null,
+        "start_seconds": null,
+        "unresolved_references": []
+      },
+      "limitation": "no release anchor for the retreat segment",
+      "name": "indeterminate",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 5,
+      "start_seconds": 0.5
+    }
+  ],
+  "subgoals": [],
+  "view": "v1"
+}

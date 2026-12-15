@@ -1,0 +1,257 @@
+{
+  "artifact_ref": "artifacts/label-timeline/label-cccc.json",
+  "canonical_inputs": [
+    "dataset://proj/ep-0/frames",
+    "dataset://proj/ep-0/state"
+  ],
+  "episode_id": "proj/ep-0",
+  "execution_score": {
+    "limitation": "no score producer",
+    "producer_name": null,
+    "value": null
+  },
+  "instruction_verifications": [
+    {
+      "confidence": 0.9,
+      "declared_language": "en",
+      "declared_task_type": "pick_and_place",
+      "evidence": {
+        "artifact_ref": "artifacts/label-timeline/thumb.png",
+        "end_frame": 2,
+        "end_seconds": 0.2,
+        "frame": 1,
+        "resolved": true,
+        "start_frame": 0,
+        "start_seconds": 0.0,
+        "unresolved_references": []
+      },
+      "limitation": "constructed contract fixture",
+      "producer": {
+        "confidence_semantics": "deterministic anchor strength",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-producer",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "contract-fixture",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "reason": "placed near the target",
+      "reference": "instruction-1",
+      "verdict": "partial_match"
+    }
+  ],
+  "label_version": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "linked_event_ids": [
+    "evt-01"
+  ],
+  "mistakes": [
+    {
+      "confidence": 0.9,
+      "end_frame": 6,
+      "end_seconds": 0.6,
+      "evidence": {
+        "artifact_ref": "artifacts/label-timeline/thumb.png",
+        "end_frame": 2,
+        "end_seconds": 0.2,
+        "frame": 1,
+        "resolved": true,
+        "start_frame": 0,
+        "start_seconds": 0.0,
+        "unresolved_references": []
+      },
+      "limitation": "constructed contract fixture",
+      "producer": {
+        "confidence_semantics": "deterministic anchor strength",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-producer",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "contract-fixture",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "recovery": {
+        "end_frame": 8,
+        "end_seconds": 0.8,
+        "evidence": {
+          "artifact_ref": "artifacts/label-timeline/thumb.png",
+          "end_frame": 2,
+          "end_seconds": 0.2,
+          "frame": 1,
+          "resolved": true,
+          "start_frame": 0,
+          "start_seconds": 0.0,
+          "unresolved_references": []
+        },
+        "start_frame": 6,
+        "start_seconds": 0.9
+      },
+      "start_frame": 4,
+      "start_seconds": 0.4,
+      "type": "slip"
+    }
+  ],
+  "outcome": {
+    "confidence": 0.9,
+    "evidence": {
+      "artifact_ref": "artifacts/label-timeline/thumb.png",
+      "end_frame": 2,
+      "end_seconds": 0.2,
+      "frame": 1,
+      "resolved": true,
+      "start_frame": 0,
+      "start_seconds": 0.0,
+      "unresolved_references": []
+    },
+    "limitation": "constructed contract fixture",
+    "producer": {
+      "confidence_semantics": "deterministic anchor strength",
+      "inputs": [
+        "observation.state",
+        "frame"
+      ],
+      "kind": "deterministic",
+      "name": "deterministic-producer",
+      "output": "annotation",
+      "provenance": {
+        "model": null,
+        "model_version": null,
+        "prompt_version": null,
+        "source": "contract-fixture",
+        "taxonomy_version": "label-timeline-v1"
+      }
+    },
+    "progress": 0.5,
+    "status": "partial"
+  },
+  "producer_identity": "deterministic-v1",
+  "stages": [
+    {
+      "confidence": 0.9,
+      "end_frame": 2,
+      "end_seconds": 0.2,
+      "evidence": {
+        "artifact_ref": "artifacts/label-timeline/thumb.png",
+        "end_frame": 2,
+        "end_seconds": 0.2,
+        "frame": 1,
+        "resolved": true,
+        "start_frame": 0,
+        "start_seconds": 0.0,
+        "unresolved_references": []
+      },
+      "limitation": "constructed contract fixture",
+      "name": "approach",
+      "producer": {
+        "confidence_semantics": "deterministic anchor strength",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-producer",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "contract-fixture",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 0,
+      "start_seconds": 0.0
+    },
+    {
+      "confidence": 0.9,
+      "end_frame": 4,
+      "end_seconds": 0.4,
+      "evidence": {
+        "artifact_ref": "artifacts/label-timeline/thumb.png",
+        "end_frame": 2,
+        "end_seconds": 0.2,
+        "frame": 1,
+        "resolved": true,
+        "start_frame": 0,
+        "start_seconds": 0.0,
+        "unresolved_references": []
+      },
+      "limitation": "constructed contract fixture",
+      "name": "grasp",
+      "producer": {
+        "confidence_semantics": "deterministic anchor strength",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-producer",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "contract-fixture",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 2,
+      "start_seconds": 0.2
+    }
+  ],
+  "subgoals": [
+    {
+      "confidence": 0.9,
+      "end_frame": 4,
+      "end_seconds": 0.4,
+      "evidence": {
+        "artifact_ref": "artifacts/label-timeline/thumb.png",
+        "end_frame": 2,
+        "end_seconds": 0.2,
+        "frame": 1,
+        "resolved": true,
+        "start_frame": 0,
+        "start_seconds": 0.0,
+        "unresolved_references": []
+      },
+      "limitation": "constructed contract fixture",
+      "name": "grasp_cup",
+      "producer": {
+        "confidence_semantics": "deterministic anchor strength",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-producer",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "contract-fixture",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 2,
+      "start_seconds": 0.2,
+      "status": "achieved"
+    }
+  ],
+  "view": "v1"
+}

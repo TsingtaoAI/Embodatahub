@@ -1,0 +1,547 @@
+"""Boundary service that produces and reads LabelTimeline packages.
+
+This module resolves dataset and artifact context; the pure `labeling` package
+never performs IO. API handlers delegate to this service without implementing
+annotation decisions inline.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from robot_data_studio.audit import events
+from robot_data_studio.labeling import generator, instructions, models, store, validator
+from robot_data_studio.labeling.declarations import (
+    ProducerRegistry,
+    ReplayPlan,
+    validate_declaration,
+)
+from robot_data_studio.labeling.evidence import collect_evidence_paths, resolve_evidence
+from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
+from robot_data_studio.quality.vlm import VlmTaskSuccessEvaluator
+
+from .labeling_vlm import LabelTimelineSemanticResult, LabelTimelineVlmAdapter
+
+_LEGACY_SUMMARY_VIEW = "label-timeline-summary"
+_MISSING_V1_FIELDS = (
+    "confidence",
+    "limitation",
+    "producer",
+    "evidence",
+    "status",
+    "label_version",
+    "artifact_ref",
+    "linked_event_ids",
+)
+_PRODUCER_VERSION_KEYS = ("model", "model_version", "prompt_version", "taxonomy_version")
+
+
+class SemanticVerifierLike(Protocol):
+    def verify(
+        self, declaration: instructions.InstructionDeclaration
+    ) -> instructions.SemanticVerdict: ...
+
+
+@dataclass(frozen=True)
+class TimelineProduction:
+    timeline: dict[str, Any]
+    reference: str
+    label_version: str
+    artifact: dict[str, Any]
+    evidence_paths: tuple[str, ...]
+    writeback: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "timeline": self.timeline,
+            "reference": self.reference,
+            "label_version": self.label_version,
+            "artifact": self.artifact,
+            "evidence_paths": list(self.evidence_paths),
+            "writeback": self.writeback,
+        }
+
+
+class _MappedVerifier:
+    """Expose model-produced verdicts through the domain verifier protocol."""
+
+    def __init__(self, verdicts: Mapping[str, instructions.SemanticVerdict]) -> None:
+        self._verdicts = dict(verdicts)
+
+    def verify(
+        self, declaration: instructions.InstructionDeclaration
+    ) -> instructions.SemanticVerdict:
+        return self._verdicts.get(
+            declaration.reference,
+            instructions.SemanticVerdict(
+                "indeterminate",
+                "no model verdict was produced for this instruction",
+                None,
+                available=False,
+                cause="missing instruction verdict",
+            ),
+        )
+
+
+class LabelingBoundaryService:
+    """Resolve external context and orchestrate the stdlib-only labeling domain."""
+
+    def __init__(self, project_service: Any, artifact_root: Path) -> None:
+        self._projects = project_service
+        self._root = Path(artifact_root).resolve()
+        self._packages = store.TimelinePackageStore(self._root)
+        self._registry = ProducerRegistry()
+
+    @staticmethod
+    def episode_id(project_id: str, episode_index: int) -> str:
+        return f"{project_id}/ep-{episode_index}"
+
+    def _artifact_exists(self, reference: str) -> bool:
+        target = (self._root / reference).resolve()
+        if target != self._root and self._root not in target.parents:
+            return False
+        return target.is_file()
+
+    def _known_event_ids(self, project_id: str) -> set[str]:
+        return {
+            finding.event.event_id
+            for finding in self._projects.filter_summary_normalized(project_id)
+            if isinstance(finding.event, events.AuditEvent)
+        }
+
+    def _episode_event_ids(self, project_id: str, episode_index: int) -> tuple[str, ...]:
+        candidates = []
+        for finding in self._projects.filter_summary_normalized(project_id):
+            event = finding.event
+            if not isinstance(event, events.AuditEvent):
+                continue
+            if event.scope != "episode" or str(event.episode_id) != str(episode_index):
+                continue
+            if event.dataset_id == project_id:
+                candidates.append(event.event_id)
+        resolved, _unresolved = instructions.resolve_event_links(
+            candidates, self._known_event_ids(project_id)
+        )
+        return resolved
+
+    def _producer_declaration(self, producer: models.ProducerDeclaration) -> dict[str, Any]:
+        return producer.as_dict()
+
+    def _deterministic_producer(self) -> models.ProducerDeclaration:
+        return models.ProducerDeclaration(
+            name="deterministic-stage",
+            kind="deterministic",
+            inputs=("observation.state", "action"),
+            output="stage/subgoal/outcome",
+            confidence_semantics="gripper open/close and displacement anchors",
+            source="label-timeline-service",
+        )
+
+    def _semantic_result(
+        self,
+        project_id: str,
+        episode_index: int,
+        anchors: tuple[generator.StageAnchor, ...],
+        frames: tuple[generator.TrajectoryFrame, ...],
+        declarations: tuple[instructions.InstructionDeclaration, ...],
+    ) -> LabelTimelineSemanticResult:
+        reader = self._projects.reader(project_id)
+        settings = self._projects.vlm_settings(project_id)
+        result = LabelTimelineVlmAdapter(
+            reader, episode_index, settings, anchors, frames, declarations
+        ).analyze()
+        if result.available and result.producer is not None:
+            self._registry.register(self._producer_declaration(result.producer))
+        return result
+
+    def _producer_versions(
+        self,
+        producer: models.ProducerDeclaration,
+        override: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        declaration = self._producer_declaration(producer)
+        if override:
+            for key in _PRODUCER_VERSION_KEYS:
+                if key in override:
+                    declaration["provenance"][key] = override[key]
+        result = validate_declaration(declaration)
+        if not result.valid:
+            raise ValueError(f"producer declaration is invalid: {result.first_error}")
+        versions = dict(declaration["provenance"])
+        versions["kind"] = declaration["kind"]
+        versions["declaration"] = declaration
+        return versions
+
+    def _thumbnail_timestamp(
+        self,
+        evidence: Mapping[str, Any],
+        frames: tuple[generator.TrajectoryFrame, ...],
+    ) -> float | None:
+        seconds = evidence.get("start_seconds")
+        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
+            return float(seconds)
+        frame = evidence.get("start_frame")
+        if isinstance(frame, int):
+            matches = [item.timestamp for item in frames if item.frame_index == frame]
+            return matches[0] if matches else None
+        return None
+
+    def _write_thumbnail(
+        self,
+        video_path: Path | None,
+        timestamp: float | None,
+        cache: dict[tuple[str, float], str | None],
+    ) -> str | None:
+        if video_path is None or timestamp is None:
+            return None
+        key = (str(video_path), round(timestamp, 3))
+        if key in cache:
+            return cache[key]
+        try:
+            image = extract_video_frame_jpeg(video_path, timestamp, 320)
+        except Exception:  # noqa: BLE001 - evidence artifacts are optional when decoding fails
+            cache[key] = None
+            return None
+        digest = hashlib.sha256(image).hexdigest()
+        reference = f"artifacts/label-timeline/evidence/{digest}.jpg"
+        target = self._root / reference
+        if not target.exists():
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(image)
+            except OSError:
+                cache[key] = None
+                return None
+        cache[key] = reference
+        return reference
+
+    def _resolve_item_evidence(
+        self,
+        item: dict[str, Any],
+        semantic_key: str | None,
+        frame_count: int,
+        cache: dict[tuple[str, float], str | None],
+        video_path: Path | None,
+    ) -> None:
+        evidence = item.get("evidence")
+        if not isinstance(evidence, dict):
+            return
+        timestamp = self._thumbnail_timestamp(evidence, ())
+        reference = self._write_thumbnail(video_path, timestamp, cache)
+        if reference:
+            evidence["artifact_ref"] = reference
+        resolution = resolve_evidence(
+            item,
+            artifact_exists=self._artifact_exists,
+            frame_count=frame_count,
+        )
+        updated = resolution.apply(item, semantic_key)
+        item.clear()
+        item.update(updated)
+
+    def _attach_evidence_paths(
+        self,
+        timeline: dict[str, Any],
+        reader: Any,
+        episode: Any,
+        frames: tuple[generator.TrajectoryFrame, ...],
+    ) -> None:
+        video_path = VlmTaskSuccessEvaluator()._select_video_path(reader.root, episode.video_files)
+        cache: dict[tuple[str, float], str | None] = {}
+        frame_count = len(frames)
+        groups: tuple[tuple[str, str | None], ...] = (
+            ("stages", "name"),
+            ("subgoals", "status"),
+            ("mistakes", "type"),
+            ("instruction_verifications", "verdict"),
+        )
+        for key, semantic_key in groups:
+            for item in timeline.get(key, []):
+                if not isinstance(item, dict):
+                    continue
+                self._resolve_item_evidence(item, semantic_key, frame_count, cache, video_path)
+                recovery = item.get("recovery")
+                if isinstance(recovery, dict):
+                    self._resolve_item_evidence(recovery, None, frame_count, cache, video_path)
+        outcome = timeline.get("outcome")
+        if isinstance(outcome, dict):
+            self._resolve_item_evidence(outcome, "status", frame_count, cache, video_path)
+
+    def produce(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        semantic: LabelTimelineSemanticResult | None = None,
+        producer_override: Mapping[str, Any] | None = None,
+        publish_current: bool = True,
+    ) -> TimelineProduction:
+        """Produce, validate and publish a v1 timeline for one episode."""
+        self._projects.project(project_id)
+        reader = self._projects.reader(project_id)
+        episode = reader.episode(episode_index)
+        raw_frames = reader.read_episode_frames(episode_index)
+        frames = tuple(
+            generator.TrajectoryFrame(
+                frame_index=frame.frame_index,
+                timestamp=frame.timestamp,
+                state=tuple(float(value) for value in frame.observation_state),
+                action=tuple(float(value) for value in frame.action),
+            )
+            for frame in raw_frames
+        )
+        episode_id = self.episode_id(project_id, episode_index)
+        deterministic = self._deterministic_producer()
+        self._registry.register(self._producer_declaration(deterministic))
+
+        declarations = tuple(
+            instructions.InstructionDeclaration(
+                reference=f"task-{index}",
+                text=task,
+                declared_language=None,
+                declared_task_type=None,
+            )
+            for index, task in enumerate(episode.tasks)
+        )
+        anchors = generator.derive_stage_anchors(frames)
+        semantic_result = semantic or self._semantic_result(
+            project_id, episode_index, anchors, frames, declarations
+        )
+        producer = semantic_result.producer or deterministic
+        if producer_override:
+            declaration = self._producer_declaration(producer)
+            for key in _PRODUCER_VERSION_KEYS:
+                if key in producer_override:
+                    declaration["provenance"][key] = producer_override[key]
+            producer = models.ProducerDeclaration.from_dict(declaration)
+            self._registry.register(self._producer_declaration(producer))
+
+        stages = generator.stages_from_anchors(anchors, producer)
+        if semantic_result.available and semantic_result.stage_names:
+            stages = generator.apply_stage_names(
+                stages, anchors, semantic_result.stage_names, producer
+            )
+        subgoals = generator.derive_subgoals(anchors, frames, producer)
+        outcome = generator.derive_outcome(subgoals, producer)
+        mistakes = generator.annotate_mistakes(
+            semantic_result.mistakes if semantic_result.available else (), producer
+        )
+        verifier: SemanticVerifierLike | None
+        if semantic_result.available:
+            verifier = _MappedVerifier(semantic_result.verdicts)
+        else:
+            verifier = instructions.UnavailableVerifier(
+                semantic_result.reason or "vlm provider is unavailable"
+            )
+        verifications = instructions.verify_instructions(declarations, verifier, producer)
+        if semantic_result.available and semantic_result.score:
+            score_value, score_reason = semantic_result.score
+            execution = generator.build_execution_score(score_value, producer.name, score_reason)
+        else:
+            limitation = (
+                f"no execution score producer: {semantic_result.reason}"
+                if semantic_result.reason
+                else "no execution score producer was recorded"
+            )
+            execution = generator.build_execution_score(None, None, limitation)
+
+        canonical_inputs = generator.timeline_inputs(episode_id, frames)
+        timeline = models.LabelTimeline(
+            episode_id=episode_id,
+            label_version="0" * 64,
+            artifact_ref="artifacts/label-timeline/pending.json",
+            producer_identity=producer.name,
+            canonical_inputs=canonical_inputs,
+            stages=stages,
+            subgoals=subgoals,
+            mistakes=mistakes,
+            outcome=outcome,
+            execution_score=execution,
+            linked_event_ids=self._episode_event_ids(project_id, episode_index),
+            instruction_verifications=verifications,
+        ).as_dict()
+        self._attach_evidence_paths(timeline, reader, episode, frames)
+
+        result = validator.validate_document(
+            timeline,
+            known_event_ids=self._known_event_ids(project_id),
+            artifact_exists=self._artifact_exists,
+            frame_count=len(frames),
+        )
+        if not result.valid:
+            raise ValueError(f"generated timeline is invalid: {result.first_error}")
+
+        published = self._packages.publish(
+            timeline,
+            producer_identity=producer.name,
+            producer_versions=self._producer_versions(producer, producer_override),
+            canonical_inputs=canonical_inputs,
+            set_current=publish_current,
+        )
+        artifact = self._packages.resolve(published.reference)
+        evidence_paths = collect_evidence_paths(artifact["timeline"])
+        summary = {
+            "view": _LEGACY_SUMMARY_VIEW,
+            "reference": published.reference,
+            "label_version": published.label_version,
+            "episode_id": episode_id,
+            "evidence_paths": list(evidence_paths),
+        }
+        writeback: dict[str, Any] = {"status": "skipped", "reason": "replay does not write back"}
+        if publish_current:
+            persister = getattr(self._projects, "persist_timeline_summary", None)
+            writeback = (
+                persister(project_id, episode_index, summary)
+                if persister
+                else {"status": "skipped", "reason": "project service has no summary writer"}
+            )
+        else:
+            self._projects.remember_timeline_summary(project_id, episode_index, summary)
+        return TimelineProduction(
+            artifact["timeline"],
+            published.reference,
+            published.label_version,
+            artifact,
+            evidence_paths,
+            writeback,
+        )
+
+    def read(self, project_id: str, episode_index: int) -> dict[str, Any]:
+        """Read the current timeline, failing explicitly when none was produced."""
+        self._projects.project(project_id)
+        reference = self._packages.current_ref(self.episode_id(project_id, episode_index))
+        if reference is None:
+            raise KeyError(f"no label timeline for project {project_id} episode {episode_index}")
+        return self._packages.resolve(reference)["timeline"]
+
+    def replay(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        reference: str | None = None,
+        producer_version: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Re-run a recorded producer version without replacing the current package."""
+        episode_id = self.episode_id(project_id, episode_index)
+        selected = reference or self._packages.current_ref(episode_id)
+        if selected is None:
+            raise KeyError(f"no label timeline for project {project_id} episode {episode_index}")
+        package = self._packages.resolve(selected)
+        declaration = dict((package.get("producer_versions") or {}).get("declaration") or {})
+        if not declaration:
+            plan = ReplayPlan(
+                str(package.get("producer_identity", "")),
+                str((package.get("producer_versions") or {}).get("version", "")),
+                tuple(package.get("canonical_inputs", ())),
+                False,
+                "recorded producer declaration is missing",
+            )
+            return {
+                "reference": selected,
+                "current_ref": self._packages.current_ref(episode_id),
+                "replay": plan.as_dict(),
+                "semantic": {"available": False, "reason": plan.unavailable_reason},
+            }
+        if producer_version:
+            provenance = dict(declaration.get("provenance") or {})
+            for key in _PRODUCER_VERSION_KEYS:
+                if key in producer_version:
+                    provenance[key] = producer_version[key]
+            declaration["provenance"] = provenance
+        validation = validate_declaration(declaration)
+        if not validation.valid:
+            plan = ReplayPlan(
+                str(declaration.get("name", "")),
+                "",
+                tuple(package.get("canonical_inputs", ())),
+                False,
+                f"invalid recorded producer: {validation.first_error}",
+            )
+            return {
+                "reference": selected,
+                "current_ref": self._packages.current_ref(episode_id),
+                "replay": plan.as_dict(),
+                "semantic": {"available": False, "reason": plan.unavailable_reason},
+            }
+        self._registry.register(declaration)
+        plan = self._registry.plan_replay(package)
+        if not plan.available:
+            return {
+                "reference": selected,
+                "current_ref": self._packages.current_ref(episode_id),
+                "replay": plan.as_dict(),
+                "semantic": {"available": False, "reason": plan.unavailable_reason},
+            }
+
+        declared_producer = models.ProducerDeclaration.from_dict(declaration)
+        semantic = LabelTimelineSemanticResult(
+            True,
+            None,
+            declared_producer if declared_producer.kind == "model" else None,
+        )
+        if declared_producer.kind == "model":
+            reader = self._projects.reader(project_id)
+            episode = reader.episode(episode_index)
+            frames = tuple(
+                generator.TrajectoryFrame(
+                    frame_index=frame.frame_index,
+                    timestamp=frame.timestamp,
+                    state=tuple(float(value) for value in frame.observation_state),
+                    action=tuple(float(value) for value in frame.action),
+                )
+                for frame in reader.read_episode_frames(episode_index)
+            )
+            anchors = generator.derive_stage_anchors(frames)
+            declarations = tuple(
+                instructions.InstructionDeclaration(reference=f"task-{index}", text=task)
+                for index, task in enumerate(episode.tasks)
+            )
+            discovered = self._semantic_result(
+                project_id, episode_index, anchors, frames, declarations
+            )
+            semantic = LabelTimelineSemanticResult(
+                discovered.available,
+                discovered.reason,
+                declared_producer,
+                discovered.stage_names,
+                discovered.verdicts,
+                discovered.mistakes,
+                discovered.score,
+            )
+        produced = self.produce(
+            project_id,
+            episode_index,
+            semantic=semantic,
+            producer_override=declaration["provenance"],
+            publish_current=False,
+        )
+        replayed = self._packages.resolve(produced.reference)
+        return {
+            "reference": produced.reference,
+            "current_ref": self._packages.current_ref(episode_id),
+            "replay": self._registry.plan_replay(replayed).as_dict(),
+            "semantic": {
+                "available": semantic.available,
+                "reason": semantic.reason,
+            },
+        }
+
+    def legacy_view(self, project_id: str, episode_index: int) -> dict[str, Any]:
+        """Expose dataset-provided subtasks as a read-only legacy view."""
+        reader = self._projects.reader(project_id)
+        episode = reader.episode(episode_index)
+        subtasks = [
+            dict(item)
+            for item in (episode.subtasks or [])
+            if not (isinstance(item, dict) and item.get("view") == _LEGACY_SUMMARY_VIEW)
+        ]
+        return models.legacy_view(
+            self.episode_id(project_id, episode_index),
+            subtasks,
+            _MISSING_V1_FIELDS,
+        )

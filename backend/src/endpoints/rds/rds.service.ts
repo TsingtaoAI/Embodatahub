@@ -9,7 +9,6 @@ import {
 // RDS service: handles dataset metadata, cleaning & filter result persistence
 import {
     CreateRdsDatasetDto,
-    CreateRdsEpisodeDto,
     CreateRdsFilterResultDto,
     RdsCleaningResultDto,
     RdsCleaningSummaryDto,
@@ -42,6 +41,24 @@ function readOrigin(origin: string | null | undefined): 'real' | 'synthetic' | '
     return 'unclassified';
 }
 
+const CLEANING_STATUSES: ReadonlySet<string> = new Set([
+    'passed',
+    'review',
+    'excluded',
+    'unscored',
+]);
+
+function isCleaningStatus(status: string): status is CleaningStatus {
+    return CLEANING_STATUSES.has(status);
+}
+
+function parseCleaningStatus(status: string, label: string): CleaningStatus {
+    if (!isCleaningStatus(status)) {
+        throw new BadRequestException(`Invalid cleaning status for ${label}: ${status}`);
+    }
+    return status;
+}
+
 /** Validate only declarations actually supplied at the RDS ingestion boundary. */
 function assertValidOriginDeclaration(label: string, declaration: OriginDeclaration | undefined | null): void {
     if (!declaration) {
@@ -62,7 +79,7 @@ function assertValidOriginDeclaration(label: string, declaration: OriginDeclarat
 }
 
 function assertRequiredOriginDeclaration(label: string, declaration: OriginDeclaration | undefined | null): void {
-    if (!declaration || declaration.origin === undefined || declaration.origin === null) {
+    if (!declaration?.origin) {
         throw new BadRequestException(`Missing required origin for ${label}`);
     }
     assertValidOriginDeclaration(label, declaration);
@@ -86,9 +103,9 @@ function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
         provenanceSha256: entity.provenanceSha256 ?? null,
         videoKeys: entity.videoKeys,
         features: entity.features,
-        episodes: entity.episodes?.map(episodeEntityToDto),
-        cleaningResults: entity.cleaningResults?.map(cleaningResultEntityToDto),
-        filterResults: entity.filterResults?.map(filterResultEntityToDto),
+        episodes: entity.episodes?.map((episode) => episodeEntityToDto(episode)),
+        cleaningResults: entity.cleaningResults?.map((result) => cleaningResultEntityToDto(result)),
+        filterResults: entity.filterResults?.map((result) => filterResultEntityToDto(result)),
     };
 }
 
@@ -120,7 +137,8 @@ function episodeEntityToDto(entity: RdsEpisodeEntity): RdsEpisodeDto {
         durationSeconds: entity.durationSeconds,
         length: entity.length,
         tasks: entity.tasks,
-        subtasks: entity.subtasks,
+        subtasks:
+            entity.subtasks?.filter((item) => item.view !== 'label-timeline-summary') ?? null,
         dataFile: entity.dataFile,
         origin: readOrigin(entity.origin),
         provenanceRef: entity.provenanceRef ?? null,
@@ -197,33 +215,31 @@ export class RdsService {
     /** 保存完整的结构化处理结果（RDS Python 回写） */
     async saveResults(datasetUuid: string, dto: SaveRdsResultsDto): Promise<RdsDatasetDto> {
         assertValidOriginDeclaration('dataset', dto.dataset);
-        dto.episodes?.forEach((episode: CreateRdsEpisodeDto, index: number) => {
-            assertRequiredOriginDeclaration(`episodes[${index}]`, episode);
-        });
+        for (const [index, episode] of dto.episodes.entries()) {
+            assertRequiredOriginDeclaration(`episodes[${String(index)}]`, episode);
+        }
         return this.dataSource.transaction(async (manager) => {
             const dataset = await manager.findOneOrFail(RdsDatasetEntity, {
                 where: { uuid: datasetUuid },
             });
 
             // 更新数据集元信息
-            if (dto.dataset) {
-                dataset.totalEpisodes = dto.dataset.totalEpisodes;
-                dataset.totalFrames = dto.dataset.totalFrames;
-                dataset.fps = dto.dataset.fps;
-                if (dto.dataset.origin !== undefined) {
-                    dataset.origin = dto.dataset.origin ?? null;
-                }
-                if (dto.dataset.provenanceRef !== undefined) {
-                    dataset.provenanceRef = dto.dataset.provenanceRef ?? null;
-                }
-                if (dto.dataset.provenanceSha256 !== undefined) {
-                    dataset.provenanceSha256 = dto.dataset.provenanceSha256 ?? null;
-                }
-                await manager.save(RdsDatasetEntity, dataset);
+            dataset.totalEpisodes = dto.dataset.totalEpisodes;
+            dataset.totalFrames = dto.dataset.totalFrames;
+            dataset.fps = dto.dataset.fps;
+            if (dto.dataset.origin !== undefined) {
+                dataset.origin = dto.dataset.origin ?? null;
             }
+            if (dto.dataset.provenanceRef !== undefined) {
+                dataset.provenanceRef = dto.dataset.provenanceRef ?? null;
+            }
+            if (dto.dataset.provenanceSha256 !== undefined) {
+                dataset.provenanceSha256 = dto.dataset.provenanceSha256 ?? null;
+            }
+            await manager.save(RdsDatasetEntity, dataset);
 
             // 保存 Episodes
-            if (dto.episodes?.length) {
+            if (dto.episodes.length > 0) {
                 await manager.delete(RdsEpisodeEntity, { dataset: { uuid: datasetUuid } });
                 const episodes = dto.episodes.map((ep) => {
                     const entity = new RdsEpisodeEntity();
@@ -244,14 +260,17 @@ export class RdsService {
             }
 
             // 保存清洗结果
-            if (dto.cleaningResults?.length) {
+            if (dto.cleaningResults.length > 0) {
                 await manager.delete(RdsCleaningResultEntity, { dataset: { uuid: datasetUuid } });
-                const results = dto.cleaningResults.map((r) => {
+                const results = dto.cleaningResults.map((r, index) => {
                     const entity = new RdsCleaningResultEntity();
                     entity.dataset = dataset;
                     entity.episodeIndex = r.episodeIndex;
                     entity.score = r.score ?? null;
-                    entity.status = (r.status as CleaningStatus) ?? 'unscored';
+                    entity.status = parseCleaningStatus(
+                        r.status,
+                        `cleaningResults[${String(index)}]`,
+                    );
                     entity.source = r.source;
                     entity.perAttributeScores = r.perAttributeScores ?? null;
                     entity.findings = r.findings ?? null;
@@ -263,7 +282,7 @@ export class RdsService {
             }
 
             // 保存过滤结果
-            if (dto.filterResults?.length) {
+            if (dto.filterResults.length > 0) {
                 await manager.delete(RdsFilterResultEntity, { dataset: { uuid: datasetUuid } });
                 const filters = dto.filterResults.map((f) => {
                     const entity = new RdsFilterResultEntity();
@@ -296,7 +315,7 @@ export class RdsService {
             relations: ['cleaningResults'],
         });
 
-        return datasets.map(datasetEntityToSummary);
+        return datasets.map((dataset) => datasetEntityToSummary(dataset));
     }
 
     /** 获取数据集详情（含 episodes 和结果） */
@@ -324,11 +343,16 @@ export class RdsService {
             relations: ['cleaningResults'],
         });
 
-        const results = (dataset.cleaningResults ?? []).map(cleaningResultEntityToDto);
-        const scored = results.filter((r) => r.score !== null && r.score !== undefined);
-        const averageScore = scored.length > 0
-            ? scored.reduce((sum, r) => sum + (r.score ?? 0), 0) / scored.length
-            : 0;
+        const results = (dataset.cleaningResults ?? []).map((result) =>
+            cleaningResultEntityToDto(result),
+        );
+        const scored = results.filter(
+            (r): r is RdsCleaningResultDto & { score: number } => r.score !== null,
+        );
+        const averageScore =
+            scored.length > 0
+                ? scored.reduce((sum, r) => sum + r.score, 0) / scored.length
+                : 0;
 
         return {
             total: results.length,
@@ -355,12 +379,16 @@ export class RdsService {
             await manager.delete(RdsFilterResultEntity, { dataset: { uuid: datasetUuid } });
             const entities = results.map((r) =>
                 manager.create(RdsFilterResultEntity, {
-                    ...r,
+                    episodeIndex: r.episodeIndex,
+                    stageId: r.stageId,
+                    count: r.count,
+                    skippedReason: r.skippedReason ?? '',
+                    findings: r.findings ?? null,
                     dataset,
                 }),
             );
             const saved = await manager.save(RdsFilterResultEntity, entities);
-            return saved.map(filterResultEntityToDto);
+            return saved.map((result) => filterResultEntityToDto(result));
         });
     }
 
@@ -370,6 +398,6 @@ export class RdsService {
             where: { dataset: { uuid: datasetUuid } },
         });
 
-        return results.map(filterResultEntityToDto);
+        return results.map((result) => filterResultEntityToDto(result));
     }
 }

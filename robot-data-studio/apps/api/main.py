@@ -58,6 +58,7 @@ from robot_data_studio.projects.models import (
     ExportRequest,
     Project,
 )
+from robot_data_studio.projects.labeling_service import LabelingBoundaryService
 from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
 from robot_data_studio.video_inspection import (
     VideoArchiveRequest,
@@ -301,6 +302,7 @@ def create_app(
     )
 
     service = ProjectService(Path(artifact_root))
+    labeling = LabelingBoundaryService(service, Path(artifact_root))
     # 训练任务注册表也落在 artifact_root 下, 但产物(25G/ckpt)不进这里 —— 见 out_root。
     training_launcher = _build_training_launcher()
     training = TrainingService(
@@ -1351,6 +1353,76 @@ def create_app(
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         return [converted_finding_to_dict(finding) for finding in findings]
+
+    class TimelineReplayRequest(BaseModel):
+        reference: str | None = None
+        model: str | None = None
+        model_version: str | None = None
+        prompt_version: str | None = None
+        taxonomy_version: str | None = None
+
+    @project_router.post(
+        "/api/projects/{project_id}/episodes/{episode_index}/label-timeline",
+        status_code=201,
+    )
+    def produce_label_timeline(project_id: str, episode_index: int) -> dict[str, object]:
+        """Produce a validated v1 timeline; handlers only delegate to the service."""
+        try:
+            return labeling.produce(project_id, episode_index).as_dict()
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/label-timeline"
+    )
+    def read_label_timeline(project_id: str, episode_index: int) -> dict[str, object]:
+        try:
+            return labeling.read(project_id, episode_index)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.post(
+        "/api/projects/{project_id}/episodes/{episode_index}/label-timeline/replay"
+    )
+    def replay_label_timeline(
+        project_id: str,
+        episode_index: int,
+        request: TimelineReplayRequest | None = None,
+    ) -> dict[str, object]:
+        try:
+            producer_version = None
+            if request:
+                producer_version = {
+                    key: value
+                    for key, value in {
+                        "model": request.model,
+                        "model_version": request.model_version,
+                        "prompt_version": request.prompt_version,
+                        "taxonomy_version": request.taxonomy_version,
+                    }.items()
+                    if value is not None
+                }
+            return labeling.replay(
+                project_id,
+                episode_index,
+                reference=request.reference if request else None,
+                producer_version=producer_version,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/subtasks/legacy"
+    )
+    def legacy_subtasks(project_id: str, episode_index: int) -> dict[str, object]:
+        try:
+            return labeling.legacy_view(project_id, episode_index)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
 
     @project_router.get(
         "/api/projects/{project_id}/filters/{stage_id}/episodes/{episode_index}",

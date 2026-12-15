@@ -67,6 +67,7 @@ class VlmSettings(BaseModel):
     enabled: bool = False
     provider: VlmProvider = "OpenAI"
     model: str = "gpt-4o-mini"
+    model_version: str | None = None
     api_base_url: str | None = None
     api_key: str | None = Field(default=None, exclude=True)
     prompt: str = DEFAULT_VLM_PROMPT

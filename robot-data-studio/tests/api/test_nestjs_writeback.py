@@ -424,3 +424,44 @@ def test_an_undeclared_dataset_is_not_registered(
 
     assert calls == []
     assert service._nestjs_dataset_uuids.get(project.id) is None
+
+
+def test_label_timeline_summary_uses_the_existing_subtasks_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from robot_data_studio.lerobot.models import EpisodeSubtask
+
+    sent = _capture(monkeypatch)
+    summary = {
+        "view": "label-timeline-summary",
+        "reference": "artifacts/label-timeline/label-" + "c" * 64 + ".json",
+        "label_version": "c" * 64,
+        "episode_id": "proj/ep-0",
+        "evidence_paths": [],
+    }
+    episodes = _episodes()
+    episodes[0].subtasks = [
+        EpisodeSubtask(
+            start_frame=0,
+            end_frame=10,
+            start_seconds=0.0,
+            end_seconds=1.0,
+            prompt="click the bell",
+        )
+    ]
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=episodes,
+        cleaning_summary=_cleaning(),
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+        timeline_summaries={0: summary},
+    )
+
+    subtasks = sent[0][1]["episodes"][0]["subtasks"]
+    assert subtasks[-1] == summary
+    assert subtasks[0]["prompt"] == "click the bell"
