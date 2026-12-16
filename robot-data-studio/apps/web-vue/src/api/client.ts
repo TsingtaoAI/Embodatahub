@@ -1,5 +1,49 @@
+import type { BudgetPaused } from "./types";
+
 export function normalizeFilesystemPath(path: string) {
   return path.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+}
+
+type RequestError = Error & { budgetPaused?: BudgetPaused };
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function errorDetail(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  const record = asRecord(detail);
+  if (!record) return fallback;
+  const message = [record.message, record.error, record.detail].find(
+    (value): value is string => typeof value === "string" && value.trim().length > 0,
+  );
+  if (message) return message;
+  try {
+    return JSON.stringify(detail) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function requestError(body: unknown, fallback: string): RequestError {
+  const root = asRecord(body);
+  const detail = root?.detail;
+  const detailRecord = asRecord(detail);
+  const source = detailRecord ?? root;
+  const error = new Error(errorDetail(detail ?? root?.message ?? fallback, fallback)) as RequestError;
+  const estimatedCost = finiteNumber(source?.estimated_cost);
+  const budget = finiteNumber(source?.budget);
+  if (estimatedCost !== undefined && budget !== undefined) {
+    error.budgetPaused = { message: error.message, estimated_cost: estimatedCost, budget };
+  }
+  return error;
 }
 
 /** Standalone RDS builds follow their Vite base; the host overrides this for embedded use. */
@@ -52,7 +96,7 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: response.statusText }));
-    throw new Error(body.detail ?? "Request failed");
+    throw requestError(body, response.statusText || "Request failed");
   }
   return response.json();
 }

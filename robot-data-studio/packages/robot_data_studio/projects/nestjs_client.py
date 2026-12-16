@@ -236,6 +236,21 @@ def save_structured_results(
                 if result.review is not None
                 else None
             ),
+            "cost": (
+                {
+                    "episodeIndex": result.cost.episode_index,
+                    "imageCount": result.cost.image_count,
+                    "durationSeconds": result.cost.duration_seconds,
+                    "inputTokens": result.cost.input_tokens,
+                    "outputTokens": result.cost.output_tokens,
+                    "inputPricePerMillion": result.cost.input_price_per_million,
+                    "outputPricePerMillion": result.cost.output_price_per_million,
+                    "cost": result.cost.cost,
+                    "costSource": result.cost.cost_source,
+                }
+                if result.cost is not None
+                else None
+            ),
             "scorerVersion": cleaning_summary.scorer_version,
         }
         for result in cleaning_summary.results

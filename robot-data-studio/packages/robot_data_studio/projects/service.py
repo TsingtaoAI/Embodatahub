@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -24,9 +26,11 @@ from robot_data_studio.identity import ANONYMOUS, Actor
 from robot_data_studio.lerobot.features import feature_dim_names
 from robot_data_studio.quality import (
     BenefitReport,
+    BudgetPausedError,
     CleaningConfig,
     CleaningRun,
     CleaningSummary,
+    CostSettings,
     EpisodeDecisionRequest,
     EpisodeQualityResult,
     EpisodeQualityScorer,
@@ -54,13 +58,25 @@ from robot_data_studio.quality.filter_service import (
     ProgressCallback,
     infer_gripper_indices,
 )
-from robot_data_studio.quality.models import CleaningStatus, ReviewAction, utc_now
+from robot_data_studio.quality.models import (
+    BudgetContinuation,
+    CleaningStatus,
+    ReviewAction,
+    utc_now,
+)
 from robot_data_studio.quality.review_trace import (
     ReviewTraceParts,
     build_review_trace_parts,
     finding_matches_episode,
 )
-from robot_data_studio.quality.store import CleaningStateStore, VlmSettingsStore, build_summary
+from robot_data_studio.quality.store import (
+    BudgetContinuationStore,
+    CleaningStateStore,
+    CostSettingsStore,
+    VlmSettingsStore,
+    build_summary,
+    continuation_filename,
+)
 from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
 from robot_data_studio.reports import ReportSignals, build_report_signals
 
@@ -194,6 +210,9 @@ class ProjectService:
         self._archive_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._timeline_summaries: dict[str, dict[int, dict]] = {}
+        # 预算暂停后的显式继续以磁盘记录为准; 这里的字典只是进程内快照, 便于兼容旧调用。
+        self._budget_continuations: dict[str, dict[str, object]] = {}
+        self._budget_continuation_locks: dict[str, threading.Lock] = {}
 
     def formats(self):
         return self._formats.list_formats()
@@ -885,14 +904,223 @@ class ProjectService:
             settings = settings.model_copy(update={"api_key": existing.api_key})
         return self._vlm_settings_store(project_id).save(settings)
 
+    def cost_table(self, project_id: str, fmt: str) -> str:
+        """Generate a per-project cost table artifact and return its downloadable filename."""
+        if fmt not in ("json", "csv"):
+            raise ValueError("format must be json or csv")
+        summary = self._cleaning_store(project_id).load()
+        if summary is None:
+            summary = build_summary(
+                self.reader(project_id).list_episodes(),
+                [],
+                CleaningConfig(),
+                self._scorer.scorer_version,
+            )
+        rows = [
+            {
+                "episode_index": result.episode_index,
+                "image_count": result.cost.image_count if result.cost else 0,
+                "duration_seconds": result.cost.duration_seconds if result.cost else 0.0,
+                "input_tokens": result.cost.input_tokens if result.cost else 0,
+                "output_tokens": result.cost.output_tokens if result.cost else 0,
+                "cost": result.cost.cost if result.cost else 0.0,
+                "cost_source": result.cost.cost_source if result.cost else "unrecorded",
+            }
+            for result in summary.results
+        ]
+        payload = {"project_id": project_id, "total_cost": summary.total_cost, "rows": rows}
+        filename = f"cost-table-{project_id}.{fmt}"
+        target = self.artifact_root / filename
+        if fmt == "json":
+            target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        else:
+            import csv
+
+            columns = [
+                "episode_index", "image_count", "duration_seconds", "input_tokens",
+                "output_tokens", "cost", "cost_source",
+            ]
+            with target.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(columns)
+                for row in rows:
+                    writer.writerow([row[key] for key in columns])
+                writer.writerow([])
+                writer.writerow(["total_cost", summary.total_cost])
+        return filename
+
+    def cost_settings(self, project_id: str) -> CostSettings:
+        self.project(project_id)
+        return self._cost_settings_store(project_id).load()
+
+    def update_cost_settings(self, project_id: str, settings: CostSettings) -> CostSettings:
+        self.project(project_id)
+        return self._cost_settings_store(project_id).save(settings)
+
+    def attach_labeling_cost(
+        self,
+        project_id: str,
+        episode_index: int,
+        usage: Mapping[str, int] | None,
+        *,
+        prompt: str,
+        image_count: int,
+        duration_seconds: float,
+    ) -> None:
+        """Record a labeling-chain cost entry without rewriting an existing measured one.
+
+        Both VLM paths cost money. A successful labeling call without usable usage still
+        receives an explicitly estimated entry. Existing measured cost is left intact.
+        """
+        store = self._cleaning_store(project_id)
+        settings = self.cost_settings(project_id)
+        summary = store.load()
+        if summary is None:
+            summary = build_summary(
+                self.reader(project_id).list_episodes(),
+                [],
+                CleaningConfig(cost=settings),
+                self._scorer.scorer_version,
+            )
+        results = []
+        changed = False
+        for result in summary.results:
+            if result.episode_index != episode_index:
+                results.append(result)
+                continue
+            if result.cost is not None and result.cost.cost_source == "measured":
+                results.append(result)
+                continue
+            from robot_data_studio.quality.cost import build_cost_entry
+
+            result = result.model_copy(
+                update={
+                    "cost": build_cost_entry(
+                        episode_index=episode_index,
+                        image_count=image_count,
+                        duration_seconds=duration_seconds,
+                        usage=usage,
+                        settings=settings,
+                        prompt=prompt,
+                    )
+                }
+            )
+            changed = True
+            results.append(result)
+        if not changed:
+            return
+        updated = summary.model_copy(
+            update={
+                "results": results,
+                "total_cost": round(sum(r.cost.cost for r in results if r.cost), 8),
+            }
+        )
+        store.save(updated)
+
+    def budget_preflight(
+        self,
+        project_id: str,
+        config: CleaningConfig,
+        *,
+        consume_continuation: bool = True,
+        episode_indexes: list[int] | None = None,
+    ) -> dict[str, object]:
+        """Estimate the actual selected batch before any model call.
+
+        A persisted continuation from an explicit continue action lifts the pause
+        once. Acceptance is consumed atomically only after it covers this estimate.
+        """
+        self.project(project_id)
+        settings = self.cost_settings(project_id)
+        vlm = config.vlm if "vlm" in config.model_fields_set else self.vlm_settings(project_id)
+        if not vlm.enabled or settings.budget is None:
+            return {"status": "ok", "estimated_cost": 0.0, "budget": settings.budget}
+        from robot_data_studio.quality.cost import estimate_batch_cost
+
+        episodes = self.reader(project_id).list_episodes()
+        selected = (
+            episode_indexes
+            if episode_indexes is not None
+            else getattr(config, "episode_indexes", None)
+        )
+        if selected:
+            selected_indexes = set(selected)
+            episodes = [
+                episode for episode in episodes if episode.episode_index in selected_indexes
+            ]
+        estimate, _ = estimate_batch_cost(episodes=episodes, settings=settings, vlm=vlm)
+        if estimate <= settings.budget:
+            return {"status": "ok", "estimated_cost": estimate, "budget": settings.budget}
+
+        store = self._budget_continuation_store(project_id)
+        with self._budget_continuation_lock(project_id):
+            if consume_continuation:
+                record = store.consume_if_accepts(estimate)
+            else:
+                candidate = store.load()
+                record = (
+                    candidate
+                    if candidate is not None and candidate.estimate >= estimate
+                    else None
+                )
+            if record is not None:
+                self._budget_continuations.pop(project_id, None)
+                return {
+                    "status": "continued",
+                    "estimated_cost": estimate,
+                    "budget": settings.budget,
+                    "accepted_estimate": record.estimate,
+                    "actor": record.actor.model_dump(mode="json"),
+                    "accepted_at": record.accepted_at.isoformat(),
+                }
+        raise BudgetPausedError(estimate, settings.budget)
+
+    def continue_budget(
+        self, project_id: str, estimate: float, actor: Actor | None
+    ) -> dict[str, object]:
+        """Persist an explicit, attributed decision to accept an estimate once."""
+        self.project(project_id)
+        if isinstance(estimate, bool) or not isinstance(estimate, (int, float)):
+            raise TypeError("estimate must be a finite positive number")
+        accepted_estimate = float(estimate)
+        if not math.isfinite(accepted_estimate) or accepted_estimate <= 0:
+            raise ValueError("estimate must be a finite positive number")
+        if not isinstance(actor, Actor) or actor.anonymous:
+            raise ValueError("budget continuation requires an authenticated actor")
+
+        record = BudgetContinuation(
+            project_id=project_id,
+            estimate=accepted_estimate,
+            actor=actor,
+            accepted_at=utc_now(),
+        )
+        with self._budget_continuation_lock(project_id):
+            self._budget_continuation_store(project_id).save(record)
+            self._budget_continuations[project_id] = {
+                "estimate": accepted_estimate,
+                "actor": actor.model_dump(mode="json"),
+                "accepted_at": record.accepted_at.isoformat(),
+            }
+        return {
+            "status": "continuation_recorded",
+            "estimate": accepted_estimate,
+            "project_id": project_id,
+            "actor": actor.model_dump(mode="json"),
+            "accepted_at": record.accepted_at.isoformat(),
+        }
+
     def run_cleaning(
         self,
         project_id: str,
         config: CleaningConfig,
         on_progress: ProgressCallback | None = None,
         filter_summary: FilterSummary | None = None,
+        *,
+        _skip_budget_check: bool = False,
     ) -> CleaningRun:
         episode_indexes = getattr(config, "episode_indexes", None)
+        if not _skip_budget_check:
+            self.budget_preflight(project_id, config)
         scoring_config = CleaningConfig.model_validate(
             config.model_dump(exclude={"episode_indexes"})
         )
@@ -904,6 +1132,7 @@ class ProjectService:
             )
         else:
             scoring_config = scoring_config.model_copy(update={"vlm": self.vlm_settings(project_id)})
+        scoring_config = scoring_config.model_copy(update={"cost": self.cost_settings(project_id)})
         reader = self.reader(project_id)
         episodes = reader.list_episodes()
         if episode_indexes is not None:
@@ -921,6 +1150,7 @@ class ProjectService:
             filter_summary = self.run_filters(
                 project_id,
                 enabled_filter_stages=scoring_config.enabled_filter_stages,
+                _skip_budget_check=True,
             ).summary
         results = self._scorer.score_dataset(
             reader,
@@ -984,17 +1214,20 @@ class ProjectService:
         filters_progress: ProgressCallback | None = None,
     ) -> tuple[CleaningRun, FilterRun, dict[str, object]]:
         episode_indexes = getattr(config, "episode_indexes", None)
+        self.budget_preflight(project_id, config)
         filters = self.run_filters(
             project_id,
             on_progress=filters_progress,
             enabled_filter_stages=config.enabled_filter_stages,
             episode_indexes=episode_indexes,
+            _skip_budget_check=True,
         )
         cleaning = self.run_cleaning(
             project_id,
             config,
             on_progress=cleaning_progress,
             filter_summary=filters.summary,
+            _skip_budget_check=True,
         )
 
         # 结构化处理完成后，回写到 NestJS 数据库。回写状态随结果一起交出去 ——
@@ -1085,8 +1318,16 @@ class ProjectService:
         on_progress: ProgressCallback | None = None,
         enabled_filter_stages: list[str] | None = None,
         episode_indexes: list[int] | None = None,
+        *,
+        _skip_budget_check: bool = False,
     ) -> FilterRun:
         self.project(project_id)
+        if not _skip_budget_check:
+            self.budget_preflight(
+                project_id,
+                CleaningConfig(),
+                episode_indexes=episode_indexes,
+            )
         filter_config = self.filter_config(project_id)
         if enabled_filter_stages is not None:
             filter_config = filter_config.model_copy(
@@ -1263,7 +1504,7 @@ class ProjectService:
         summary: dict,
     ) -> dict[str, object]:
         """Persist one produced timeline summary through the subtasks channel immediately."""
-        return self._write_structured_results(
+        return self._write_structured_result_summaries(
             project_id,
             self.cleaning_summary(project_id),
             self.filter_summary(project_id),
@@ -1418,8 +1659,23 @@ class ProjectService:
         with self._locks_guard:
             return self._archive_locks.setdefault(project_id, threading.Lock())
 
+    def _budget_continuation_lock(self, project_id: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._budget_continuation_locks.setdefault(project_id, threading.Lock())
+
+    def _budget_continuation_store(self, project_id: str) -> BudgetContinuationStore:
+        path = (
+            self.project_artifact_dir(project_id)
+            / "budget-continuations"
+            / continuation_filename(project_id)
+        )
+        return BudgetContinuationStore(path)
+
     def _vlm_settings_store(self, project_id: str) -> VlmSettingsStore:
         return VlmSettingsStore(self.project_artifact_dir(project_id) / "vlm_settings.json")
+
+    def _cost_settings_store(self, project_id: str) -> CostSettingsStore:
+        return CostSettingsStore(self.project_artifact_dir(project_id) / "cost_settings.json")
 
     def _filter_service(self, project_id: str) -> DatasetFilterService:
         return DatasetFilterService(self.reader(project_id), self.filter_config(project_id))

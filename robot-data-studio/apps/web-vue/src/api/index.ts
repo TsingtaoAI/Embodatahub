@@ -21,6 +21,9 @@ import type {
   ExportResult,
   ReportSignals,
   VlmSettings,
+  CostSettings,
+  CostTableDownload,
+  BudgetPaused,
   FilterStageId,
   FilterDetail,
   FilterRun,
@@ -278,6 +281,28 @@ export function getVlmSettings(projectId: string) {
   return request<VlmSettings>(`/api/projects/${projectId}/vlm-settings`);
 }
 
+export function getCostSettings(projectId: string) {
+  return request<CostSettings>(`/api/projects/${projectId}/cost-settings`);
+}
+
+export function saveCostSettings(projectId: string, settings: CostSettings) {
+  return request<CostSettings>(`/api/projects/${projectId}/cost-settings`, {
+    method: "PATCH",
+    body: JSON.stringify(settings),
+  });
+}
+
+export function continueBudget(projectId: string, estimate: number) {
+  return request<{ status: string; estimate: number }>(
+    `/api/projects/${projectId}/cost-continue`,
+    { method: "POST", body: JSON.stringify({ estimate }) },
+  );
+}
+
+export function getCostTable(projectId: string, format: "json" | "csv") {
+  return request<CostTableDownload>(`/api/projects/${projectId}/cost-table?format=${format}`);
+}
+
 function writableVlmSettings(settings: VlmSettings) {
   const { api_key_configured: _apiKeyConfigured, ...writable } = settings;
   return writable;
@@ -324,6 +349,7 @@ export async function runPipelineStream(
   episodeIndexes: number[] | undefined,
   ruleConfig: CleaningRuleConfig | undefined,
   onProgress: (progress: PipelineProgress) => void,
+  onBudgetPaused?: (pause: BudgetPaused) => void,
 ): Promise<PipelineRunResult> {
   const response = await fetchWithAuth(apiUrl(`/api/projects/${projectId}/pipeline/runs/stream`), {
     method: "POST",
@@ -349,6 +375,7 @@ export async function runPipelineStream(
   let buffer = "";
   let result: PipelineRunResult | null = null;
   let errorMessage: string | null = null;
+  let paused: BudgetPaused | null = null;
 
   while (true) {
     const { value, done } = await reader.read();
@@ -371,6 +398,13 @@ export async function runPipelineStream(
             cleaning: event.data.cleaning as CleaningRun,
             filters: event.data.filters as FilterRun,
           };
+        } else if (event.name === "budget_paused") {
+          paused = {
+            message: String(event.data.message ?? "Pipeline paused"),
+            estimated_cost: Number(event.data.estimated_cost),
+            budget: Number(event.data.budget),
+          };
+          if (onBudgetPaused) onBudgetPaused(paused);
         } else if (event.name === "error") {
           errorMessage = String(event.data.message ?? "Pipeline failed");
         }
@@ -380,6 +414,11 @@ export async function runPipelineStream(
   }
 
   if (errorMessage) throw new Error(errorMessage);
+  if (paused && !result) {
+    const error = new Error(paused.message) as Error & { budgetPaused?: BudgetPaused };
+    error.budgetPaused = paused;
+    throw error;
+  }
   if (!result) throw new Error("Pipeline stream ended without result");
   return result;
 }

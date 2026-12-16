@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from urllib.error import HTTPError, URLError
 
 from robot_data_studio.formats.models import DatasetAdapter
 
+from .cost import extract_token_usage, normalize_provider_response, normalize_token_usage
 from .models import VlmEvaluation, VlmSettings
 
 
@@ -93,7 +96,14 @@ class VlmTaskSuccessEvaluator:
                 "temperature": 0.0,
             },
         )
-        return self._parse_evaluation(response.text)
+        raw_response = normalize_provider_response(response)
+        return self._parse_evaluation(
+            str(raw_response.get("text") or ""),
+            raw_response=raw_response,
+            token_usage=extract_token_usage(raw_response),
+            # Gemini receives one video media item in this request.
+            image_count=1,
+        )
 
     def _evaluate_openai_compatible(
         self,
@@ -116,13 +126,14 @@ class VlmTaskSuccessEvaluator:
         )
         if not sampled_frames:
             raise VlmEvaluationError("Could not sample frames for OpenAI-compatible VLM scoring.")
-        if sample_times and supplemental_video_paths:
+        if supplemental_video_paths:
+            supplemental_time = sample_times[-1] if sample_times else max(duration_seconds, 0.0)
             for label, path in supplemental_video_paths:
                 supplemental_frames = self._sample_video_frames(
                     path,
                     duration_seconds,
                     1,
-                    sample_times=[sample_times[-1]],
+                    sample_times=[supplemental_time],
                 )
                 for frame in supplemental_frames:
                     sampled_frames.append(
@@ -151,6 +162,9 @@ class VlmTaskSuccessEvaluator:
                     },
                 }
             )
+        actual_image_count = sum(
+            1 for item in content if isinstance(item, Mapping) and item.get("type") == "image_url"
+        )
         payload = {
             "model": settings.model,
             "messages": [
@@ -187,8 +201,13 @@ class VlmTaskSuccessEvaluator:
             raise VlmEvaluationError(f"OpenAI-compatible VLM request failed: {detail}") from error
         except (OSError, URLError, json.JSONDecodeError) as error:
             raise VlmEvaluationError(f"OpenAI-compatible VLM request failed: {error}") from error
-        content_text = result["choices"][0]["message"]["content"]
-        return self._parse_evaluation(content_text, raw_response=result)
+        content_text = self._response_content_text(result)
+        return self._parse_evaluation(
+            content_text,
+            raw_response=result,
+            token_usage=extract_token_usage(result),
+            image_count=actual_image_count,
+        )
 
     def _sample_video_frames(
         self,
@@ -265,7 +284,7 @@ class VlmTaskSuccessEvaluator:
                 return (2, key)
             return (3, key)
 
-        return sorted(existing, key=priority)[0][1]
+        return min(existing, key=priority)[1]
 
     def _supplemental_video_paths(
         self,
@@ -287,7 +306,7 @@ class VlmTaskSuccessEvaluator:
                 return (1, key)
             return (2, key)
 
-        return sorted(candidates, key=priority)[:1]
+        return sorted(candidates, key=priority)
 
     def _keyframe_times(self, trajectory_frames: list[Any], sample_frames: int) -> list[float]:
         if not trajectory_frames or sample_frames <= 0:
@@ -315,8 +334,12 @@ class VlmTaskSuccessEvaluator:
                 break
         return sorted(deduped)
 
+    @staticmethod
+    def _frame_observation_state(frame: Any) -> Any:
+        return getattr(frame, "observation_state", None) or getattr(frame, "state", None)
+
     def _last_gripper_event_times(self, trajectory_frames: list[Any]) -> list[float]:
-        first_values = trajectory_frames[0].observation_state or trajectory_frames[0].action
+        first_values = self._frame_observation_state(trajectory_frames[0]) or trajectory_frames[0].action
         if not first_values:
             return []
         gripper_indices = [index for index in range(6, len(first_values), 7)]
@@ -324,7 +347,7 @@ class VlmTaskSuccessEvaluator:
         for gripper_index in gripper_indices:
             values = []
             for frame in trajectory_frames:
-                source = frame.observation_state or frame.action
+                source = self._frame_observation_state(frame) or frame.action
                 if len(source) <= gripper_index:
                     break
                 values.append(float(source[gripper_index]))
@@ -376,20 +399,73 @@ class VlmTaskSuccessEvaluator:
             '{"success": true, "score": 1.0, "reason": "brief explanation"}.'
         )
 
-    def _parse_evaluation(self, text: str, raw_response: dict | None = None) -> VlmEvaluation:
+    @staticmethod
+    def _response_content_text(result: object) -> str:
+        """Read the chat-completion message without crashing on malformed payloads."""
+        if not isinstance(result, Mapping):
+            raise VlmEvaluationError("VLM response is not a JSON object")
+        choices = result.get("choices")
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], Mapping):
+            raise VlmEvaluationError("VLM response has no usable choice")
+        message = choices[0].get("message")
+        if not isinstance(message, Mapping):
+            raise VlmEvaluationError("VLM response has no usable message")
+        text = message.get("content")
+        if not isinstance(text, str) or not text.strip():
+            raise VlmEvaluationError("VLM response has no usable content")
+        return text
+
+    def _parse_evaluation(
+        self,
+        text: str,
+        *,
+        raw_response: dict | None = None,
+        token_usage: dict | None = None,
+        image_count: int | None = None,
+    ) -> VlmEvaluation:
+        if not isinstance(text, str) or not text.strip():
+            raise VlmEvaluationError("VLM returned empty content")
         try:
-            parsed = json.loads(text)
+            parsed: object = json.loads(text)
         except json.JSONDecodeError:
             start = text.find("{")
             end = text.rfind("}")
             if start == -1 or end == -1 or end <= start:
                 raise VlmEvaluationError(f"VLM returned non-JSON content: {text[:160]}")
-            parsed = json.loads(text[start : end + 1])
+            try:
+                parsed = json.loads(text[start : end + 1])
+            except json.JSONDecodeError as error:
+                raise VlmEvaluationError(f"VLM returned non-JSON content: {text[:160]}") from error
+        if not isinstance(parsed, Mapping):
+            raise VlmEvaluationError("VLM response is not a JSON object")
+
         score_value = parsed.get("score")
         if isinstance(score_value, bool) or score_value is None:
             score = 1.0 if bool(parsed.get("success")) else 0.0
-        else:
+        elif isinstance(score_value, (int, float)) and math.isfinite(float(score_value)):
             score = max(0.0, min(1.0, float(score_value)))
-        success = bool(parsed.get("success", score >= 0.5))
+        else:
+            raise VlmEvaluationError("VLM returned an invalid score")
+        success_value = parsed.get("success", score >= 0.5)
+        if not isinstance(success_value, bool):
+            raise VlmEvaluationError("VLM returned an invalid success flag")
         reason = str(parsed.get("reason", "")).strip()
-        return VlmEvaluation(success=success, score=score, reason=reason, raw_response=raw_response)
+
+        validated_usage = (
+            normalize_token_usage(token_usage)
+            if token_usage is not None
+            else extract_token_usage(raw_response)
+        )
+        actual_images = (
+            image_count
+            if isinstance(image_count, int) and not isinstance(image_count, bool) and image_count >= 0
+            else None
+        )
+        return VlmEvaluation(
+            success=success_value,
+            score=score,
+            reason=reason,
+            raw_response=raw_response,
+            token_usage=validated_usage,
+            image_count=actual_images,
+        )

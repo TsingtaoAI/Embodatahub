@@ -551,6 +551,49 @@ def test_writeback_serializes_review_trace_without_overloading_review_note(
     assert trace["manual"] is None
 
 
+def test_writeback_serializes_cost_without_touching_review_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from robot_data_studio.quality.models import CostEntry
+
+    sent = _capture(monkeypatch)
+    cleaning = _cleaning()
+    result = cleaning.results[0].model_copy(
+        update={
+            "review_note": "keep me",
+            "cost": CostEntry(
+                episode_index=0,
+                image_count=4,
+                duration_seconds=2.5,
+                input_tokens=1000,
+                output_tokens=200,
+                input_price_per_million=1.5,
+                output_price_per_million=3.0,
+                cost=0.0021,
+                cost_source="measured",
+            ),
+        }
+    )
+    cleaning = cleaning.model_copy(update={"results": [result]})
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=cleaning,
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+    )
+
+    payload = sent[0][1]["cleaningResults"][0]
+    assert payload["reviewNote"] == "keep me"
+    assert payload["cost"]["costSource"] == "measured"
+    assert payload["cost"]["imageCount"] == 4
+    assert payload["cost"]["cost"] == pytest.approx(0.0021)
+
+
 def test_decision_sync_sends_updated_trace_and_reports_synced(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

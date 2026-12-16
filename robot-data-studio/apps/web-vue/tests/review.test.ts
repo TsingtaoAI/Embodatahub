@@ -15,9 +15,86 @@ function result(stage: 'pending' | 'verified' | 'approved'): EpisodeQualityResul
     findings: [],
     review_note: null,
     review: { stage, verification: null, approval: null, manual: null, rejected_at: null },
+    cost: null,
     updated_at: '2026-01-01',
   }
 }
+
+test('displays per-episode cost with measured marker and unrecorded state', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const withCost = {
+    ...result('verified'),
+    cost: {
+      episode_index: 1,
+      image_count: 4,
+      duration_seconds: 2.5,
+      input_tokens: 1000,
+      output_tokens: 200,
+      input_price_per_million: 1.5,
+      output_price_per_million: 3,
+      cost: 0.0021,
+      cost_source: 'measured' as const,
+    },
+  }
+  const app = createApp(ReviewPanel, {
+    copy: translations.en,
+    quality: withCost,
+    pending: false,
+    'onReview': vi.fn(),
+  })
+  app.mount(host)
+  await nextTick()
+  expect(host.textContent).toContain(translations.en.cost.perEpisode)
+  expect(host.textContent).toContain(translations.en.cost.measured)
+  expect(host.textContent).toContain('1000 in / 200 out')
+  app.unmount()
+  host.remove()
+
+  const emptyHost = document.createElement('div')
+  document.body.append(emptyHost)
+  const emptyApp = createApp(ReviewPanel, {
+    copy: translations.en,
+    quality: result('pending'),
+    pending: false,
+    'onReview': vi.fn(),
+  })
+  emptyApp.mount(emptyHost)
+  await nextTick()
+  expect(emptyHost.textContent).toContain(translations.en.cost.unrecorded)
+  emptyApp.unmount()
+  emptyHost.remove()
+})
+
+test('marks estimated per-episode cost without presenting it as measured', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(ReviewPanel, {
+    copy: translations.en,
+    quality: {
+      ...result('verified'),
+      cost: {
+        episode_index: 1,
+        image_count: 4,
+        duration_seconds: 2.5,
+        input_tokens: 1000,
+        output_tokens: 200,
+        input_price_per_million: 1.5,
+        output_price_per_million: 3,
+        cost: 0.0021,
+        cost_source: 'estimated' as const,
+      },
+    },
+    pending: false,
+    onReview: vi.fn(),
+  })
+  app.mount(host)
+  await nextTick()
+  expect(host.textContent).toContain(translations.en.cost.estimatedTag)
+  expect(host.textContent).not.toContain(translations.en.cost.measured)
+  app.unmount()
+  host.remove()
+})
 
 test('offers verification before approval and hides actions after approval', async () => {
   const host = document.createElement('div')

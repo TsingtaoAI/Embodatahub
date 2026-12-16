@@ -26,6 +26,7 @@ from robot_data_studio.labeling.generator import (
 )
 from robot_data_studio.labeling.instructions import InstructionDeclaration, SemanticVerdict
 from robot_data_studio.labeling.models import EvidenceRef, ProducerDeclaration, Recovery
+from robot_data_studio.quality.cost import extract_token_usage, normalize_provider_response
 from robot_data_studio.quality.models import VlmSettings
 from robot_data_studio.quality.vlm import VlmTaskSuccessEvaluator
 
@@ -44,6 +45,8 @@ class LabelTimelineSemanticResult:
     verdicts: Mapping[str, SemanticVerdict] = field(default_factory=dict)
     mistakes: tuple[MistakeObservation, ...] = ()
     score: tuple[float, str] | None = None
+    token_usage: Mapping[str, int] | None = None
+    image_count: int | None = None
 
     @classmethod
     def unavailable(cls, reason: str) -> LabelTimelineSemanticResult:
@@ -82,8 +85,12 @@ class LabelTimelineVlmAdapter:
         self._anchors = anchors
         self._frames = frames
         self._declarations = declarations
+        self._last_token_usage: Mapping[str, int] | None = None
+        self._last_image_count: int | None = None
 
     def analyze(self) -> LabelTimelineSemanticResult:
+        self._last_token_usage = None
+        self._last_image_count = None
         blocker = self._availability_blocker()
         if blocker:
             return LabelTimelineSemanticResult.unavailable(blocker)
@@ -100,7 +107,10 @@ class LabelTimelineVlmAdapter:
             verdicts=self._verdicts(parsed),
             mistakes=self._mistakes(parsed),
             score=self._score(parsed),
+            token_usage=self._last_token_usage,
+            image_count=self._last_image_count,
         )
+
 
     def _availability_blocker(self) -> str | None:
         if not self._settings.enabled:
@@ -230,7 +240,10 @@ class LabelTimelineVlmAdapter:
                 "temperature": 0.0,
             },
         )
-        return str(response.text)
+        raw_response = normalize_provider_response(response)
+        self._last_token_usage = extract_token_usage(raw_response)
+        self._last_image_count = 1
+        return str(raw_response.get("text") or "")
 
     def _call_openai_compatible(
         self,
@@ -261,6 +274,9 @@ class LabelTimelineVlmAdapter:
                     "image_url": {"url": f"data:image/jpeg;base64,{encoded}", "detail": "high"},
                 }
             )
+        actual_image_count = sum(
+            1 for item in content if isinstance(item, Mapping) and item.get("type") == "image_url"
+        )
         payload = {
             "model": self._settings.model,
             "messages": [
@@ -299,7 +315,9 @@ class LabelTimelineVlmAdapter:
             raise RuntimeError(f"OpenAI-compatible VLM request failed: {detail}") from error
         except (OSError, URLError, json.JSONDecodeError) as error:
             raise RuntimeError(f"OpenAI-compatible VLM request failed: {error}") from error
-        return str(result["choices"][0]["message"]["content"])
+        self._last_token_usage = extract_token_usage(result)
+        self._last_image_count = actual_image_count
+        return evaluator._response_content_text(result)
 
     @staticmethod
     def _parse_response(text: str) -> dict[str, Any]:

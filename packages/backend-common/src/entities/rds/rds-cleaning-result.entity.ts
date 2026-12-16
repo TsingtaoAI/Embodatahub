@@ -48,6 +48,10 @@ export class RdsCleaningResultEntity extends BaseEntity {
     @Column({ type: 'simple-json', nullable: true })
     reviewTrace!: RdsReviewTraceDto | null;
 
+    /** 逐集模型调用成本 (token/图像数/时长/单价/成本及实测标记) */
+    @Column({ type: 'simple-json', nullable: true })
+    cost!: object | null;
+
     /** 评分器版本 */
     @Column({ default: '' })
     scorerVersion!: string;

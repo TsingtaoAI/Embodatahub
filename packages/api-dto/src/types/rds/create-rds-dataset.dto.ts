@@ -12,6 +12,7 @@ import {
     ValidateNested,
 } from 'class-validator';
 import { RdsReviewTraceDto } from './rds-review-trace.dto';
+import { RdsCostEntryDto } from './rds-cost.dto';
 
 export class CreateRdsDatasetDto {
     @ApiProperty({ description: '数据集名称' })
@@ -166,6 +167,12 @@ export class CreateRdsCleaningResultDto {
     @ValidateNested()
     @Type(() => RdsReviewTraceDto)
     reviewTrace?: RdsReviewTraceDto | null;
+
+    @ApiProperty({ description: '逐集模型调用成本', required: false, type: () => RdsCostEntryDto })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => RdsCostEntryDto)
+    cost?: RdsCostEntryDto | null;
 
     @ApiProperty({ description: '评分器版本' })
     @IsString()

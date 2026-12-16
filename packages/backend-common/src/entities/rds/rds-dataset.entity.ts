@@ -64,6 +64,10 @@ export class RdsDatasetEntity extends BaseEntity {
     @Column({ type: 'simple-json', nullable: true })
     features!: Record<string, unknown> | null;
 
+    /** 逐集模型调用成本汇总 */
+    @Column({ type: 'float', nullable: true })
+    totalCost!: number | null;
+
     /** 所属 RSLStudio 项目 */
     @ManyToOne(() => ProjectEntity, { nullable: false, onDelete: 'CASCADE' })
     project!: ProjectEntity;

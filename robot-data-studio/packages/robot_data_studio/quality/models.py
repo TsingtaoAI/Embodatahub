@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -17,6 +18,7 @@ ReviewAction = Literal["verify", "approve", "reject"]
 RejectedAt = Literal["verification", "approval", "manual"]
 FindingSeverity = Literal["info", "warn", "error", "critical"]
 VlmProvider = Literal["OpenAI", "Gemini", "Local"]
+CostSource = Literal["measured", "estimated"]
 FilterStageId = Literal[
     "visual_quality",
     "sudden_change",
@@ -83,6 +85,64 @@ class VlmEvaluation(BaseModel):
     score: float = Field(ge=0, le=1)
     reason: str = ""
     raw_response: dict | None = None
+    token_usage: dict | None = None
+    # Number of visual items actually submitted with the successful provider request.
+    image_count: int | None = None
+
+
+class CostSettings(BaseModel):
+    """Token-based unit prices and an optional per-run budget for one project."""
+
+    input_price_per_million: float = Field(default=0.0, ge=0)
+    output_price_per_million: float = Field(default=0.0, ge=0)
+    budget: float | None = Field(default=None, ge=0)
+
+    @field_validator("input_price_per_million", "output_price_per_million")
+    @classmethod
+    def validate_finite_price(cls, value: float) -> float:
+        if not math.isfinite(value) or value < 0:
+            raise ValueError("prices must be finite and non-negative")
+        return value
+
+    @field_validator("budget")
+    @classmethod
+    def validate_budget(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("budget must be finite and greater than zero when set")
+        return value
+
+
+class CostEntry(BaseModel):
+    """Immutable per-episode cost record. Defaulted so legacy state stays readable."""
+
+    episode_index: int
+    image_count: int = 0
+    duration_seconds: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    input_price_per_million: float = 0.0
+    output_price_per_million: float = 0.0
+    cost: float = 0.0
+    cost_source: CostSource = "estimated"
+
+
+class BudgetContinuation(BaseModel):
+    """Durable, one-shot record of an accepted over-budget estimate."""
+
+    project_id: str
+    estimate: float
+    actor: Actor
+    accepted_at: datetime
+    consumed_at: datetime | None = None
+
+    @field_validator("estimate")
+    @classmethod
+    def validate_estimate(cls, value: float) -> float:
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("estimate must be finite and greater than zero")
+        return value
 
 
 class CleaningConfig(BaseModel):
@@ -94,6 +154,8 @@ class CleaningConfig(BaseModel):
     )
     quality_weights: dict[str, float] = Field(default_factory=lambda: DEFAULT_QUALITY_WEIGHTS.copy())
     vlm: VlmSettings = Field(default_factory=VlmSettings)
+    # 价格来自项目的 CostSettingsStore, 在 run_cleaning 时注入; 默认保证旧状态可读。
+    cost: CostSettings = Field(default_factory=CostSettings)
 
     @field_validator("quality_weights")
     @classmethod
@@ -201,6 +263,18 @@ class EpisodeReview(BaseModel):
         return None
 
 
+class BudgetPausedError(Exception):
+    """批处理前的费用估算超过项目预算, 在调用模型前暂停。"""
+
+    def __init__(self, estimate: float, budget: float) -> None:
+        self.estimate = estimate
+        self.budget = budget
+        super().__init__(
+            f"estimated cost {estimate} exceeds budget {budget}; "
+            "explicit continuation is required before spending"
+        )
+
+
 class ReviewTransitionError(Exception):
     """非法的审核跃迁。main.py 把它映射成 409 —— 这是「和当前状态冲突」, 不是「请求写错了」。"""
 
@@ -217,6 +291,7 @@ class EpisodeQualityResult(BaseModel):
     review_note: str | None = None
     # 有默认值 ⇒ 老的 cleaning_state.json 不用迁移, 读出来就是「没有留痕」。
     review: EpisodeReview | None = None
+    cost: CostEntry | None = None
     updated_at: datetime
 
     @model_validator(mode="after")
@@ -251,6 +326,12 @@ class CleaningSummary(BaseModel):
     scorer_version: str
     requires_rerun: bool = False
     previous_scorer_version: str | None = None
+    total_cost: float = 0.0
+
+    @computed_field
+    @property
+    def cost_count(self) -> int:
+        return sum(1 for result in self.results if result.cost is not None)
 
 
 class CleaningRun(BaseModel):

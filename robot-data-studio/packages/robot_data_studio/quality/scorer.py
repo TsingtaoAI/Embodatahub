@@ -7,6 +7,7 @@ from statistics import median
 from robot_data_studio.formats.models import DatasetAdapter
 from robot_data_studio.lerobot.models import EpisodeFrame
 
+from .cost import build_cost_entry
 from .filter_models import EpisodeFilterSummary, FilterConfig, FilterSummary
 from .filter_service import DatasetFilterService, infer_gripper_indices
 from .models import CleaningConfig, EpisodeQualityResult, QualityFinding, VlmEvaluation, utc_now
@@ -348,11 +349,27 @@ class EpisodeQualityScorer:
         }
         vlm_evaluation = None
         vlm_error = None
+        cost_entry = None
         if config.vlm.enabled:
             try:
                 vlm_evaluation = self._vlm_evaluator.evaluate(reader, episode_index, config.vlm)
             except VlmEvaluationError as error:
                 vlm_error = str(error)
+            # Local is a stub and provider failures never reach here as a usable
+            # evaluation. Only a successful billable call may produce a CostEntry,
+            # even when its usage block is malformed (then the entry is an estimate).
+            billable_call = (
+                vlm_evaluation is not None and config.vlm.provider != "Local"
+            )
+            if billable_call:
+                cost_entry = build_cost_entry(
+                    episode_index=episode_index,
+                    image_count=vlm_evaluation.image_count or 0,
+                    duration_seconds=duration_seconds,
+                    usage=vlm_evaluation.token_usage,
+                    settings=config.cost,
+                    prompt=config.vlm.prompt,
+                )
         integrity_critical = bool(filter_episode.critical_findings)
         score = (
             0.0
@@ -385,5 +402,6 @@ class EpisodeQualityScorer:
                 *_filter_findings(filter_episode, config),
                 *_vlm_findings(vlm_evaluation, vlm_error),
             ],
+            cost=cost_entry,
             updated_at=utc_now(),
         )

@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import shutil
 import tarfile
@@ -28,7 +29,8 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
+from robot_data_studio import identity
 from robot_data_studio.api_auth import (
     build_admin_guard,
     build_dataset_authorizer,
@@ -62,8 +64,10 @@ from robot_data_studio.projects.models import (
 from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
 from robot_data_studio.quality import (
     BenefitReport,
+    BudgetPausedError,
     CleaningRun,
     CleaningSummary,
+    CostSettings,
     CrossModalAligner,
     CrossModalConfig,
     EpisodeDecisionRequest,
@@ -1238,6 +1242,15 @@ def create_app(
             run = service.run_cleaning(project_id, request)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+        except BudgetPausedError as error:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": str(error),
+                    "estimated_cost": error.estimate,
+                    "budget": error.budget,
+                },
+            ) from error
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         # 自动评分跑完顺手 sweep 一遍。挂后台: 上传慢或挂在半路, 都不该拖住这次评分。
@@ -1314,6 +1327,15 @@ def create_app(
                             "rdsSync": rds_sync,
                         }
                     )
+                except BudgetPausedError as error:
+                    emit(
+                        {
+                            "event": "budget_paused",
+                            "message": str(error),
+                            "estimated_cost": error.estimate,
+                            "budget": error.budget,
+                        }
+                    )
                 except Exception as error:  # noqa: BLE001 - surfaced to client via SSE
                     emit({"event": "error", "message": str(error)})
 
@@ -1327,7 +1349,7 @@ def create_app(
                     if event_name == "done":
                         # 流已经收尾, 但进程还活着 —— 归档 sweep 就在这里交出去。
                         _schedule_archive(project_id, token_from_cookies(http_request.cookies))
-                    if event_name in ("done", "error"):
+                    if event_name in ("done", "error", "budget_paused"):
                         break
             finally:
                 if not task.done():
@@ -1532,6 +1554,68 @@ def create_app(
             return service.update_vlm_settings(project_id, request)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get("/api/projects/{project_id}/cost-settings", response_model=CostSettings)
+    def cost_settings(project_id: str) -> CostSettings:
+        try:
+            return service.cost_settings(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.patch("/api/projects/{project_id}/cost-settings", response_model=CostSettings)
+    def update_cost_settings(project_id: str, request: dict[str, object]) -> CostSettings:
+        try:
+            settings = CostSettings.model_validate(request)
+        except ValidationError as error:
+            messages = [str(item.get("msg", "invalid value")) for item in error.errors()]
+            raise HTTPException(
+                status_code=400,
+                detail="invalid cost settings: " + "; ".join(messages),
+            ) from error
+        try:
+            return service.update_cost_settings(project_id, settings)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.post("/api/projects/{project_id}/cost-continue")
+    def cost_continue(
+        project_id: str, request: dict[str, float], http_request: Request
+    ) -> dict[str, object]:
+        """Explicitly accept an over-budget estimate and allow one batch run to proceed."""
+        estimate = request.get("estimate")
+        if (
+            isinstance(estimate, bool)
+            or not isinstance(estimate, (int, float))
+            or not math.isfinite(float(estimate))
+            or estimate <= 0
+        ):
+            raise HTTPException(
+                status_code=400, detail="estimate must be a finite positive number"
+            )
+        try:
+            # 预算放行是一次授权, 匿名/认证服务不可用都不能悄悄放行。
+            actor = identity.require_actor(http_request.cookies)
+            return service.continue_budget(project_id, float(estimate), actor)
+        except identity.Unauthenticated as error:
+            raise HTTPException(status_code=401, detail=str(error)) from error
+        except identity.IdentityUnavailable as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.get("/api/projects/{project_id}/cost-table")
+    def cost_table(project_id: str, format: str = "json") -> dict[str, str]:
+        try:
+            filename = service.cost_table(project_id, format)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {"format": format, "url": _artifact_url(filename)}
 
     @project_router.patch(
         "/api/projects/{project_id}/episodes/{episode_index}/decision",

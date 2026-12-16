@@ -548,6 +548,18 @@ class LabelingBoundaryService:
             )
         else:
             self._projects.remember_timeline_summary(project_id, episode_index, summary)
+        attach_cost = getattr(self._projects, "attach_labeling_cost", None)
+        if attach_cost and semantic_result.available:
+            project_settings = getattr(self._projects, "vlm_settings", None)
+            vlm_settings = project_settings(project_id) if project_settings else None
+            attach_cost(
+                project_id,
+                episode_index,
+                semantic_result.token_usage,
+                prompt=vlm_settings.prompt if vlm_settings else "",
+                image_count=semantic_result.image_count or 0,
+                duration_seconds=episode.duration_seconds,
+            )
         return TimelineProduction(
             artifact["timeline"],
             published.reference,

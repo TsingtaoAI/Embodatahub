@@ -106,6 +106,12 @@ export class RdsDatasetDto {
 
     @ApiProperty({ required: false })
     @IsOptional()
+    @IsNumber()
+    @Expose()
+    totalCost?: number | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
     @IsArray()
     @ValidateNested({ each: true })
     @Type(() => RdsEpisodeDto)
@@ -205,6 +211,12 @@ export class RdsDatasetSummaryDto {
     @IsInt()
     @Expose()
     unscoredCount!: number;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsNumber()
+    @Expose()
+    totalCost?: number | null;
 
     @ApiProperty()
     @IsDate()

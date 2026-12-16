@@ -40,3 +40,24 @@ test('reports an error event instead of silently returning a partial run', async
   await expect(runPipelineStream('project', undefined, undefined, undefined, vi.fn()))
     .rejects.toThrow('pipeline failed')
 })
+
+test('surfaces budget_paused event without throwing a generic result error', async () => {
+  const onBudgetPaused = vi.fn()
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(streamResponse([
+    'event: budget_paused\ndata: {"message":"over budget","estimated_cost":12.5,"budget":10}\n\n',
+  ])))
+  await expect(runPipelineStream('project', undefined, undefined, undefined, vi.fn(), onBudgetPaused))
+    .rejects.toMatchObject({ budgetPaused: { estimated_cost: 12.5, budget: 10 } })
+  expect(onBudgetPaused).toHaveBeenCalledWith({ message: 'over budget', estimated_cost: 12.5, budget: 10 })
+})
+
+test('POSTs an explicit continue-budget request', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: 'continuation_recorded', estimate: 12.5 }) })
+  vi.stubGlobal('fetch', fetchMock)
+  const { continueBudget } = await import('../src/api')
+  const result = await continueBudget('project', 12.5)
+  expect(result.estimate).toBe(12.5)
+  const body = JSON.parse(fetchMock.mock.calls[0][1].body)
+  expect(body).toEqual({ estimate: 12.5 })
+  expect(fetchMock.mock.calls[0][1].method).toBe('POST')
+})

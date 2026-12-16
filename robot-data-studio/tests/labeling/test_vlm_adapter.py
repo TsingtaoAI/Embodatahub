@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from robot_data_studio.labeling.generator import StageAnchor, TrajectoryFrame
 from robot_data_studio.labeling.instructions import InstructionDeclaration
 from robot_data_studio.projects.labeling_vlm import LabelTimelineVlmAdapter
 from robot_data_studio.quality.models import VlmSettings
+from robot_data_studio.quality.vlm import SampledVideoFrame, VlmTaskSuccessEvaluator
 
 
 def _anchors() -> tuple[StageAnchor, ...]:
@@ -129,3 +133,113 @@ def test_model_indeterminate_verdict_is_not_treated_as_produced(
     assert verdict.available is False
     assert verdict.verdict == "indeterminate"
     assert verdict.confidence is None
+
+
+def _video_reader(tmp_path: Path):
+    (tmp_path / "episode.mp4").write_bytes(b"video")
+    return SimpleNamespace(
+        root=tmp_path,
+        episode=lambda _index: SimpleNamespace(
+            video_files={"observation.image": "episode.mp4"},
+            duration_seconds=1.0,
+        ),
+    )
+
+
+def test_gemini_adapter_extracts_usage_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FakeUsage:
+        promptTokenCount = 222
+        candidatesTokenCount = 44
+
+    class FakeResponse:
+        text = "{}"
+        usage_metadata = FakeUsage()
+
+    class FakeModel:
+        def generate_content(self, contents, generation_config=None):
+            return FakeResponse()
+
+    class FakeGenai:
+        @staticmethod
+        def configure(api_key: str) -> None:
+            assert api_key == "gemini-key"
+
+        @staticmethod
+        def GenerativeModel(model: str) -> FakeModel:
+            return FakeModel()
+
+    google_module = ModuleType("google")
+    google_module.generativeai = FakeGenai  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "google", google_module)
+    monkeypatch.setitem(sys.modules, "google.generativeai", FakeGenai)
+    settings = VlmSettings(
+        enabled=True,
+        provider="Gemini",
+        model="gemini-test",
+        model_version="v1",
+        api_key="gemini-key",
+    )
+    adapter = LabelTimelineVlmAdapter(
+        _video_reader(tmp_path), 0, settings, _anchors(), _frames(), _declarations()
+    )
+
+    result = adapter.analyze()
+
+    assert result.available is True
+    assert result.token_usage == {"input_tokens": 222, "output_tokens": 44}
+    assert result.image_count == 1
+
+
+def test_openai_adapter_rejects_malformed_usage_and_records_actual_image_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured_payload: dict = {}
+
+    def fake_sample_frames(self, video_path, duration_seconds, sample_frames, sample_times=None):
+        return [
+            SampledVideoFrame(b"first", 0.0, "start frame"),
+            SampledVideoFrame(b"second", 0.1, "final frame"),
+        ]
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "choices": [{"message": {"content": "{}"}}],
+                    "usage": {"prompt_tokens": "99", "completion_tokens": 11},
+                }
+            ).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        captured_payload.update(json.loads(request.data))
+        return FakeResponse()
+
+    monkeypatch.setattr(VlmTaskSuccessEvaluator, "_sample_video_frames", fake_sample_frames)
+    monkeypatch.setattr("robot_data_studio.projects.labeling_vlm.urlrequest.urlopen", fake_urlopen)
+    settings = VlmSettings(
+        enabled=True,
+        provider="OpenAI",
+        model="test-model",
+        model_version="v1",
+        api_key="key",
+        sample_frames=2,
+    )
+    adapter = LabelTimelineVlmAdapter(
+        _video_reader(tmp_path), 0, settings, _anchors(), _frames(), _declarations()
+    )
+
+    result = adapter.analyze()
+
+    assert result.available is True
+    assert result.token_usage is None
+    assert result.image_count == 2
+    content = captured_payload["messages"][1]["content"]
+    assert sum(1 for item in content if item["type"] == "image_url") == 2

@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 import h5py
+import pytest
 from fastapi.testclient import TestClient
+from robot_data_studio.identity import Actor
 from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality.filter_service import DatasetFilterService
 from robot_data_studio.quality.models import DEFAULT_VLM_PROMPT
@@ -322,6 +324,11 @@ def test_run_cleaning_pipeline_and_fetch_summary(tmp_path: Path) -> None:
     assert summary["passed_count"] + summary["review_count"] + summary["excluded_count"] == 206
     assert summary["unscored_count"] == 0
     assert summary["config"] == {
+        "cost": {
+            "budget": None,
+            "input_price_per_million": 0.0,
+            "output_price_per_million": 0.0,
+        },
         "pass_threshold": 0.85,
         "review_threshold": 0.65,
         "overwrite_manual": False,
@@ -538,6 +545,152 @@ def test_project_vlm_settings_are_persisted_without_returning_api_key(tmp_path: 
     assert stored.json() == body
 
 
+def test_project_cost_settings_roundtrip_and_validation(tmp_path: Path) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+
+    initial = client.get(f"/api/projects/{project['id']}/cost-settings")
+    assert initial.status_code == 200
+    assert initial.json() == {
+        "input_price_per_million": 0.0,
+        "output_price_per_million": 0.0,
+        "budget": None,
+    }
+
+    response = client.patch(
+        f"/api/projects/{project['id']}/cost-settings",
+        json={
+            "input_price_per_million": 1.5,
+            "output_price_per_million": 3.0,
+            "budget": 20.0,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "input_price_per_million": 1.5,
+        "output_price_per_million": 3.0,
+        "budget": 20.0,
+    }
+    assert client.get(f"/api/projects/{project['id']}/cost-settings").json() == response.json()
+
+    invalid = client.patch(
+        f"/api/projects/{project['id']}/cost-settings",
+        json={"input_price_per_million": -1, "output_price_per_million": 0, "budget": None},
+    )
+    assert invalid.status_code in (400, 422)
+    assert client.get(f"/api/projects/{project['id']}/cost-settings").json() == response.json()
+
+
+def test_cost_table_exports_json_and_csv(tmp_path: Path) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+
+    for fmt in ("json", "csv"):
+        response = client.get(
+            f"/api/projects/{project['id']}/cost-table", params={"format": fmt}
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["format"] == fmt
+        filename = f"cost-table-{project['id']}.{fmt}"
+        assert (tmp_path / filename).is_file()
+        parsed = urlparse(body["url"])
+        assert parsed.path == f"/api/artifacts/{filename}"
+        assert parse_qs(parsed.query)["sig"]
+
+    json_body = json.loads((tmp_path / f"cost-table-{project['id']}.json").read_text())
+    assert json_body["project_id"] == project["id"]
+    assert "rows" in json_body and "total_cost" in json_body
+    csv_text = (tmp_path / f"cost-table-{project['id']}.csv").read_text()
+    assert "episode_index" in csv_text and "total_cost" in csv_text
+
+    invalid = client.get(
+        f"/api/projects/{project['id']}/cost-table", params={"format": "xml"}
+    )
+    assert invalid.status_code == 400
+
+
+def test_budget_pause_blocks_cleaning_and_explicit_continue_resumes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from robot_data_studio.quality import (
+        BudgetPausedError,
+        CleaningConfig,
+        CostSettings,
+        VlmSettings,
+    )
+
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+    monkeypatch.setattr(
+        service,
+        "vlm_settings",
+        lambda _project_id: VlmSettings(
+            enabled=True, provider="Local", model_version="v1", sample_frames=4
+        ),
+    )
+    monkeypatch.setattr(
+        service,
+        "cost_settings",
+        lambda _project_id: CostSettings(
+            input_price_per_million=10_000.0,
+            output_price_per_million=10_000.0,
+            budget=0.001,
+        ),
+    )
+    config = CleaningConfig()
+
+    with pytest.raises(BudgetPausedError):
+        service.run_cleaning(project.id, config)
+    assert service._cleaning_store(project.id).load() is None
+
+    from robot_data_studio.quality.cost import estimate_batch_cost
+
+    total, _ = estimate_batch_cost(
+        episodes=service.reader(project.id).list_episodes(),
+        settings=CostSettings(input_price_per_million=10_000.0, output_price_per_million=10_000.0),
+        vlm=VlmSettings(enabled=True, sample_frames=4),
+    )
+    actor = Actor(uuid="budget-actor", name="预算操作人", anonymous=False)
+    service.continue_budget(project.id, total, actor)
+    cleaned = service.run_cleaning(project.id, config)
+    assert cleaned.summary.total > 0
+    assert service._cleaning_store(project.id).load() is not None
+    assert service._budget_continuations.get(project.id) is None
+
+
+def test_budget_pause_also_blocks_filters_and_pipeline(tmp_path: Path, monkeypatch) -> None:
+    from robot_data_studio.quality import (
+        BudgetPausedError,
+        CleaningConfig,
+        CostSettings,
+        VlmSettings,
+    )
+
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+    monkeypatch.setattr(
+        service,
+        "vlm_settings",
+        lambda _project_id: VlmSettings(enabled=True, provider="Local", model_version="v1"),
+    )
+    monkeypatch.setattr(
+        service,
+        "cost_settings",
+        lambda _project_id: CostSettings(
+            input_price_per_million=10_000.0,
+            output_price_per_million=10_000.0,
+            budget=0.001,
+        ),
+    )
+    with pytest.raises(BudgetPausedError):
+        service.run_filters(project.id)
+    with pytest.raises(BudgetPausedError):
+        service.run_pipeline(project.id, CleaningConfig())
+
+
 def test_saved_vlm_api_key_is_used_when_cleaning_runs_without_key(tmp_path: Path) -> None:
     client = TestClient(create_app(artifact_root=tmp_path))
     project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
@@ -674,3 +827,203 @@ def test_pipeline_stream_returns_404_for_unknown_project(tmp_path: Path) -> None
     )
 
     assert response.status_code == 404
+
+
+def test_budget_continuation_is_persisted_recorded_and_consumed_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import robot_data_studio.quality.cost as cost_module
+    from robot_data_studio.quality import (
+        BudgetPausedError,
+        CleaningConfig,
+        CostSettings,
+        VlmSettings,
+    )
+
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+
+    def fake_estimate(*, episodes, settings, vlm):
+        del episodes, settings, vlm
+        return 10.0, []
+
+    monkeypatch.setattr(cost_module, "estimate_batch_cost", fake_estimate)
+    monkeypatch.setattr(
+        service,
+        "cost_settings",
+        lambda _project_id: CostSettings(budget=1.0),
+    )
+    monkeypatch.setattr(
+        service,
+        "vlm_settings",
+        lambda _project_id: VlmSettings(enabled=True, provider="OpenAI"),
+    )
+
+    actor = Actor(uuid="continue-actor", name="继续操作人", anonymous=False)
+    recorded = service.continue_budget(project.id, 20.0, actor)
+    assert recorded["project_id"] == project.id
+
+    store = service._budget_continuation_store(project.id)
+    persisted = store.load()
+    assert persisted is not None
+    assert persisted.project_id == project.id
+    assert persisted.actor.uuid == actor.uuid
+    assert persisted.estimate == 20.0
+    assert persisted.accepted_at is not None
+    assert persisted.consumed_at is None
+
+    preview = service.budget_preflight(
+        project.id, CleaningConfig(), consume_continuation=False
+    )
+    assert preview["status"] == "continued"
+    assert store.load() is not None
+
+    claimed = service.budget_preflight(project.id, CleaningConfig())
+    assert claimed["status"] == "continued"
+    assert claimed["actor"]["uuid"] == actor.uuid
+    assert store.load() is None
+    assert len(list(store.path.parent.glob("*.consumed-*.json"))) == 1
+
+    with pytest.raises(BudgetPausedError):
+        service.budget_preflight(project.id, CleaningConfig())
+
+
+def test_run_filters_budget_estimate_uses_selected_episodes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import robot_data_studio.quality.cost as cost_module
+    from robot_data_studio.quality import CostSettings, VlmSettings
+
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+    captured: list[int] = []
+
+    def fake_estimate(*, episodes, settings, vlm):
+        del settings, vlm
+        captured.extend(episode.episode_index for episode in episodes)
+        return 0.0, []
+
+    monkeypatch.setattr(cost_module, "estimate_batch_cost", fake_estimate)
+    monkeypatch.setattr(
+        service,
+        "cost_settings",
+        lambda _project_id: CostSettings(budget=1.0),
+    )
+    monkeypatch.setattr(
+        service,
+        "vlm_settings",
+        lambda _project_id: VlmSettings(enabled=True, provider="OpenAI"),
+    )
+
+    service.run_filters(project.id, episode_indexes=[1, 2])
+
+    assert captured == [1, 2]
+
+
+def test_attach_labeling_cost_uses_reported_image_count(tmp_path: Path) -> None:
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+    service._cleaning_store(project.id).save(service.cleaning_summary(project.id))
+
+    service.attach_labeling_cost(
+        project.id,
+        0,
+        {"input_tokens": 120, "output_tokens": 30},
+        prompt="label task",
+        image_count=7,
+        duration_seconds=1.0,
+    )
+
+    summary = service._cleaning_store(project.id).load()
+    assert summary is not None
+    cost = next(result.cost for result in summary.results if result.episode_index == 0)
+    assert cost is not None
+    assert cost.image_count == 7
+    assert cost.cost_source == "measured"
+
+
+def test_attach_labeling_cost_without_usage_records_estimated(tmp_path: Path) -> None:
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+    service._cleaning_store(project.id).save(service.cleaning_summary(project.id))
+
+    service.attach_labeling_cost(
+        project.id,
+        0,
+        None,
+        prompt="label task",
+        image_count=3,
+        duration_seconds=1.0,
+    )
+
+    summary = service._cleaning_store(project.id).load()
+    assert summary is not None
+    cost = next(result.cost for result in summary.results if result.episode_index == 0)
+    assert cost is not None
+    assert cost.image_count == 3
+    assert cost.cost_source == "estimated"
+
+
+def test_attach_labeling_cost_initializes_missing_cleaning_summary(tmp_path: Path) -> None:
+    service = ProjectService(tmp_path)
+    project = service.create(str(SAMPLE), format_hint="lerobot_v2_1")
+    assert service._cleaning_store(project.id).load() is None
+
+    service.attach_labeling_cost(
+        project.id,
+        0,
+        {"input_tokens": 50, "output_tokens": 10},
+        prompt="label task",
+        image_count=2,
+        duration_seconds=1.0,
+    )
+
+    summary = service._cleaning_store(project.id).load()
+    assert summary is not None
+    cost = next(result.cost for result in summary.results if result.episode_index == 0)
+    assert cost is not None
+    assert cost.cost_source == "measured"
+
+
+def test_cost_endpoints_reject_non_finite_values(tmp_path: Path) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+
+    settings_response = client.patch(
+        f"/api/projects/{project['id']}/cost-settings",
+        content='{"input_price_per_million": Infinity}',
+        headers={"content-type": "application/json"},
+    )
+    settings = client.get(f"/api/projects/{project['id']}/cost-settings")
+    continue_response = client.post(
+        f"/api/projects/{project['id']}/cost-continue",
+        content='{"estimate": NaN}',
+        headers={"content-type": "application/json"},
+    )
+
+    assert settings_response.status_code == 400
+    assert settings.json() == {
+        "input_price_per_million": 0.0,
+        "output_price_per_million": 0.0,
+        "budget": None,
+    }
+    assert continue_response.status_code == 400
+
+
+def test_cost_continue_requires_authenticated_actor(tmp_path: Path, monkeypatch) -> None:
+    from robot_data_studio import identity
+    from robot_data_studio.identity import Unauthenticated
+
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+
+    def reject(cookies: object) -> Actor:
+        raise Unauthenticated("缺少 authtoken cookie")
+
+    monkeypatch.setattr(identity, "require_actor", reject)
+    response = client.post(
+        f"/api/projects/{project['id']}/cost-continue",
+        json={"estimate": 10.0},
+    )
+
+    assert response.status_code == 401

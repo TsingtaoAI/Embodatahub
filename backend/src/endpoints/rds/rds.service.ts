@@ -8,6 +8,7 @@ import {
 } from '@rslstudio/backend-common';
 // RDS service: handles dataset metadata, cleaning & filter result persistence
 import {
+    CreateRdsCleaningResultDto,
     CreateRdsDatasetDto,
     CreateRdsFilterResultDto,
     RdsCleaningResultDto,
@@ -59,6 +60,28 @@ function parseCleaningStatus(status: string, label: string): CleaningStatus {
     return status;
 }
 
+function assertMatchingCostEpisodeIndex(
+    result: CreateRdsCleaningResultDto,
+    label: string,
+): void {
+    if (!result.cost) {
+        return;
+    }
+    if (result.cost.episodeIndex !== result.episodeIndex) {
+        throw new BadRequestException(
+            `${label}.cost.episodeIndex must match ${label}.episodeIndex`,
+        );
+    }
+}
+
+function calculateTotalCost(results: RdsCleaningResultEntity[]): number {
+    const sum = results.reduce((total, result) => {
+        const cost = result.cost as { cost?: number | null } | null | undefined;
+        return total + (cost?.cost ?? 0);
+    }, 0);
+    return Number(sum.toFixed(8));
+}
+
 /** Validate only declarations actually supplied at the RDS ingestion boundary. */
 function assertValidOriginDeclaration(label: string, declaration: OriginDeclaration | undefined | null): void {
     if (!declaration) {
@@ -103,6 +126,7 @@ function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
         provenanceSha256: entity.provenanceSha256 ?? null,
         videoKeys: entity.videoKeys,
         features: entity.features,
+        totalCost: entity.totalCost ?? null,
         episodes: entity.episodes?.map((episode) => episodeEntityToDto(episode)),
         cleaningResults: entity.cleaningResults?.map((result) => cleaningResultEntityToDto(result)),
         filterResults: entity.filterResults?.map((result) => filterResultEntityToDto(result)),
@@ -126,6 +150,7 @@ function datasetEntityToSummary(entity: RdsDatasetEntity): RdsDatasetSummaryDto 
         reviewCount: results.filter((r) => r.status === 'review').length,
         excludedCount: results.filter((r) => r.status === 'excluded').length,
         unscoredCount: results.filter((r) => r.status === 'unscored').length,
+        totalCost: entity.totalCost ?? null,
         createdAt: entity.createdAt,
     };
 }
@@ -158,6 +183,7 @@ function cleaningResultEntityToDto(entity: RdsCleaningResultEntity): RdsCleaning
         findings: entity.findings,
         reviewNote: entity.reviewNote,
         reviewTrace: entity.reviewTrace ?? null,
+        cost: (entity.cost as RdsCleaningResultDto['cost']) ?? null,
         scorerVersion: entity.scorerVersion,
     };
 }
@@ -219,6 +245,13 @@ export class RdsService {
         for (const [index, episode] of dto.episodes.entries()) {
             assertRequiredOriginDeclaration(`episodes[${String(index)}]`, episode);
         }
+        const cleaningResults = dto.cleaningResults ?? [];
+        for (const [index, result] of cleaningResults.entries()) {
+            assertMatchingCostEpisodeIndex(
+                result,
+                `cleaningResults[${String(index)}]`,
+            );
+        }
         return this.dataSource.transaction(async (manager) => {
             const dataset = await manager.findOneOrFail(RdsDatasetEntity, {
                 where: { uuid: datasetUuid },
@@ -237,7 +270,6 @@ export class RdsService {
             if (dto.dataset.provenanceSha256 !== undefined) {
                 dataset.provenanceSha256 = dto.dataset.provenanceSha256 ?? null;
             }
-            await manager.save(RdsDatasetEntity, dataset);
 
             // 保存 Episodes
             if (dto.episodes.length > 0) {
@@ -260,28 +292,32 @@ export class RdsService {
                 await manager.save(RdsEpisodeEntity, episodes);
             }
 
-            // 保存清洗结果
-            if (dto.cleaningResults.length > 0) {
-                await manager.delete(RdsCleaningResultEntity, { dataset: { uuid: datasetUuid } });
-                const results = dto.cleaningResults.map((r, index) => {
-                    const entity = new RdsCleaningResultEntity();
-                    entity.dataset = dataset;
-                    entity.episodeIndex = r.episodeIndex;
-                    entity.score = r.score ?? null;
-                    entity.status = parseCleaningStatus(
-                        r.status,
-                        `cleaningResults[${String(index)}]`,
-                    );
-                    entity.source = r.source;
-                    entity.perAttributeScores = r.perAttributeScores ?? null;
-                    entity.findings = r.findings ?? null;
-                    entity.reviewNote = r.reviewNote ?? null;
-                    entity.reviewTrace = r.reviewTrace ?? null;
-                    entity.scorerVersion = r.scorerVersion;
-                    return entity;
-                });
-                await manager.save(RdsCleaningResultEntity, results);
-            }
+            // 保存清洗结果（空数组同样代表替换，旧结果必须删除）
+            await manager.delete(RdsCleaningResultEntity, { dataset: { uuid: datasetUuid } });
+            const resultEntities = cleaningResults.map((result, index) => {
+                const entity = new RdsCleaningResultEntity();
+                entity.dataset = dataset;
+                entity.episodeIndex = result.episodeIndex;
+                entity.score = result.score ?? null;
+                entity.status = parseCleaningStatus(
+                    result.status,
+                    `cleaningResults[${String(index)}]`,
+                );
+                entity.source = result.source;
+                entity.perAttributeScores = result.perAttributeScores ?? null;
+                entity.findings = result.findings ?? null;
+                entity.reviewNote = result.reviewNote ?? null;
+                entity.reviewTrace = result.reviewTrace ?? null;
+                entity.cost = result.cost ?? null;
+                entity.scorerVersion = result.scorerVersion;
+                return entity;
+            });
+            const savedResults =
+                resultEntities.length > 0
+                    ? await manager.save(RdsCleaningResultEntity, resultEntities)
+                    : [];
+            dataset.totalCost = calculateTotalCost(savedResults);
+            await manager.save(RdsDatasetEntity, dataset);
 
             // 保存过滤结果
             if (dto.filterResults.length > 0) {

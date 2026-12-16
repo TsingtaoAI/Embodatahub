@@ -11,6 +11,7 @@ import {
 import { Type } from 'class-transformer';
 import { ValidateNested } from 'class-validator';
 import { RdsReviewTraceDto } from './rds-review-trace.dto';
+import { RdsCostEntryDto } from './rds-cost.dto';
 
 @Expose()
 export class RdsCleaningResultDto {
@@ -63,6 +64,13 @@ export class RdsCleaningResultDto {
     @Type(() => RdsReviewTraceDto)
     @Expose()
     reviewTrace?: RdsReviewTraceDto | null;
+
+    @ApiProperty({ required: false, type: () => RdsCostEntryDto })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => RdsCostEntryDto)
+    @Expose()
+    cost?: RdsCostEntryDto | null;
 
     @ApiProperty()
     @IsString()

@@ -61,9 +61,12 @@ from .filter_models import (
     MultiModalAlignmentConfig,
 )
 from .models import (
+    BudgetPausedError,
     CleaningConfig,
     CleaningRun,
     CleaningSummary,
+    CostEntry,
+    CostSettings,
     EpisodeDecisionRequest,
     EpisodeDecisionResponse,
     EpisodeQualityResult,
@@ -89,6 +92,7 @@ from .temporal_alignment import (
 __all__ = [
     "BenefitReport",
     "BenefitRow",
+    "BudgetPausedError",
     "CameraFrameSample",
     "CameraIdentityReference",
     "CameraStreamCheckResult",
@@ -103,6 +107,8 @@ __all__ = [
     "CleaningConfig",
     "CleaningRun",
     "CleaningSummary",
+    "CostEntry",
+    "CostSettings",
     "CrossModalAligner",
     "CrossModalConfig",
     "CrossModalResult",

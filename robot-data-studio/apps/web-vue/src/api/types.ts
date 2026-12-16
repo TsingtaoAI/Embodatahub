@@ -123,6 +123,41 @@ export type EpisodeReview = {
   rejected_at: "verification" | "approval" | "manual" | null;
 };
 
+export type CostEntry = {
+  episode_index: number;
+  image_count: number;
+  duration_seconds: number;
+  input_tokens: number;
+  output_tokens: number;
+  input_price_per_million: number;
+  output_price_per_million: number;
+  cost: number;
+  cost_source: "measured" | "estimated" | "unrecorded";
+};
+
+export type CostSettings = {
+  input_price_per_million: number;
+  output_price_per_million: number;
+  budget: number | null;
+};
+
+export type BudgetPaused = {
+  message: string;
+  estimated_cost: number;
+  budget: number;
+};
+
+export type CostTable = {
+  project_id: string;
+  total_cost: number;
+  rows: Array<CostEntry & { cost_source: CostEntry["cost_source"] }>;
+};
+
+export type CostTableDownload = {
+  format: "json" | "csv";
+  url: string;
+};
+
 export type EpisodeQualityResult = {
   episode_index: number;
   score: number | null;
@@ -134,6 +169,7 @@ export type EpisodeQualityResult = {
   findings: QualityFinding[];
   review_note: string | null;
   review: EpisodeReview | null;
+  cost: CostEntry | null;
   updated_at: string;
 };
 
@@ -158,6 +194,8 @@ export type CleaningSummary = {
   scorer_version: string;
   requires_rerun: boolean;
   previous_scorer_version: string | null;
+  total_cost: number;
+  cost_count: number;
 };
 
 export type CleaningRun = {

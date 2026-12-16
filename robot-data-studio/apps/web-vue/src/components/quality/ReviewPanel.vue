@@ -323,6 +323,33 @@ function gateReasonsText(decision: StageDecision): string {
       </div>
       <small v-if="quality.review?.manual">{{ copy.review.directHint }}</small>
     </div>
+    <div class="review-cost">
+      <h3>{{ copy.cost.perEpisode }}</h3>
+      <template v-if="quality.cost">
+        <p>
+          <strong>{{ copy.cost.tokens }}</strong>:
+          {{ quality.cost.input_tokens }} in / {{ quality.cost.output_tokens }} out
+        </p>
+        <p>
+          <strong>{{ copy.cost.images }}</strong>: {{ quality.cost.image_count }} ·
+          <strong>{{ copy.cost.duration }}</strong>: {{ quality.cost.duration_seconds }}s
+        </p>
+        <p>
+          <strong>{{ copy.cost.unitPrice }}</strong>:
+          {{ quality.cost.input_price_per_million }} /
+          {{ quality.cost.output_price_per_million }}
+        </p>
+        <p>
+          <strong>{{ copy.cost.total }}</strong>: {{ quality.cost.cost }}
+          <em>(
+          {{ quality.cost.cost_source === "measured" ? copy.cost.measured
+          : quality.cost.cost_source === "estimated" ? copy.cost.estimatedTag
+          : copy.cost.unrecorded }}
+          )</em>
+        </p>
+      </template>
+      <p v-else>{{ copy.cost.unrecorded }}</p>
+    </div>
   </section>
 </template>
 
@@ -338,6 +365,12 @@ dd { margin: 0; }
   gap: 8px;
 }
 .review-basis {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid #eee;
+  border-radius: 6px;
+}
+.review-cost {
   margin: 16px 0;
   padding: 12px;
   border: 1px solid #eee;

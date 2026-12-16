@@ -3,6 +3,8 @@ import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
 import { useMutation, useQuery } from '@tanstack/vue-query'
 import { Alert, Button, Empty, Progress, Spin } from 'antdv-next'
 import {
+  apiUrl,
+  getCostTable,
   listEpisodes,
   updateEpisodeDecision,
   type Project,
@@ -183,6 +185,36 @@ function archiveSelectedEpisode() {
   archiveState.submit.mutate({ indexes: [selectedIndex.value], force: true })
 }
 
+const costTableUnavailable = ref(false)
+
+function openSignedDownload(url: string, filename: string) {
+  const anchor = document.createElement('a')
+  anchor.href = /^https?:\/\//i.test(url) ? url : apiUrl(url)
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+}
+
+const costTable = useMutation({
+  mutationFn: async (format: 'json' | 'csv') => {
+    const projectId = props.project?.id
+    if (!projectId) throw new Error('No dataset is open')
+    const result = await getCostTable(projectId, format)
+    if (!result?.url) throw new Error('Cost table URL missing')
+    return { projectId, ...result }
+  },
+  onMutate: () => {
+    costTableUnavailable.value = false
+  },
+  onError: () => {
+    costTableUnavailable.value = true
+  },
+  onSuccess: ({ projectId, format, url }) => {
+    openSignedDownload(url, `cost-table-${projectId}.${format}`)
+  },
+})
+
 function submitReview(action: ReviewAction) {
   if (!props.project || selectedIndex.value === null) return
   reviewSyncWarning.value = null
@@ -350,6 +382,7 @@ watch(
     if (props.vlm.enabled) findingFilters.value.push('vlm_failed')
     updatedKinematics.value = null
     showReport.value = false
+    costTableUnavailable.value = false
   },
 )
 </script>
@@ -378,9 +411,52 @@ watch(
       <Button v-if="cleaning.summary.value && !showReport" @click="showReport = true">
         {{ copy.report.viewReport }}
       </Button>
+      <span v-if="cleaning.summary.value?.total_cost" class="cost-total">
+        {{ copy.cost.total }}: {{ cleaning.summary.value.total_cost }}
+      </span>
+      <Button
+        v-if="props.project"
+        :loading="costTable.isPending.value && costTable.variables.value === 'json'"
+        :disabled="costTable.isPending.value"
+        @click="costTable.mutate('json')"
+      >
+        {{ copy.cost.exportTable }} (JSON)
+      </Button>
+      <Button
+        v-if="props.project"
+        :loading="costTable.isPending.value && costTable.variables.value === 'csv'"
+        :disabled="costTable.isPending.value"
+        @click="costTable.mutate('csv')"
+      >
+        {{ copy.cost.exportTable }} (CSV)
+      </Button>
       <Progress v-if="cleaning.run.isPending.value" :percent="cleaning.progress.value" />
     </header>
-    <Alert v-if="cleaning.run.error.value" type="error" :title="cleaning.run.error.value.message" />
+    <Alert
+      v-if="cleaning.run.error.value && !cleaning.budgetPause.value"
+      type="error"
+      :title="cleaning.run.error.value.message"
+    />
+    <Alert v-if="costTableUnavailable" type="error" :title="copy.cost.costTableUnavailable" />
+    <Alert
+      v-if="cleaning.budgetPause.value"
+      type="warning"
+      :title="copy.cost.budgetPaused"
+      :description="`${copy.cost.estimated}: ${cleaning.budgetPause.value.estimated_cost} · ${copy.cost.budget}: ${cleaning.budgetPause.value.budget}`"
+    />
+    <Alert
+      v-if="cleaning.continueError.value"
+      type="error"
+      :title="cleaning.continueError.value.message"
+    />
+    <Button
+      v-if="cleaning.budgetPause.value"
+      :loading="cleaning.continuePending.value"
+      :disabled="cleaning.run.isPending.value || cleaning.continuePending.value"
+      @click="cleaning.continueRun()"
+    >
+      {{ copy.cost.continue }}
+    </Button>
     <ExportPanel
       :copy="copy"
       :formats="datasetExport.availableFormats.value"
