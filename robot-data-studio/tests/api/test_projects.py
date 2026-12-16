@@ -1,15 +1,14 @@
+import json
 from pathlib import Path
 
-import json
 import h5py
 from fastapi.testclient import TestClient
-
-from apps.api.main import create_app
-from robot_data_studio.quality.models import DEFAULT_VLM_PROMPT
 from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality.filter_service import DatasetFilterService
-from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
+from robot_data_studio.quality.models import DEFAULT_VLM_PROMPT
 
+from apps.api.main import create_app
+from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
 
 SAMPLE = Path("data/samples/lerobot-pusht").resolve()
 ALOHA_SAMPLE = Path("data/samples/aloha_static_coffee").resolve()
@@ -498,6 +497,7 @@ def test_cleaning_rerun_can_overwrite_manual_decisions(tmp_path: Path) -> None:
     assert first_result["source"] == "auto"
     assert first_result["status"] == "passed"
     assert first_result["review_note"] is None
+    assert first_result["review"] is None
 
 
 def test_project_vlm_settings_are_persisted_without_returning_api_key(tmp_path: Path) -> None:

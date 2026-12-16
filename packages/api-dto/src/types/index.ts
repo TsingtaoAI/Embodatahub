@@ -99,6 +99,7 @@ export * from '@api-dto/rds/rds-cleaning-summary.dto';
 export * from '@api-dto/rds/rds-dataset.dto';
 export * from '@api-dto/rds/rds-episode.dto';
 export * from '@api-dto/rds/rds-filter-result.dto';
+export * from '@api-dto/rds/rds-review-trace.dto';
 export * from '@api-dto/upload.dto';
 export * from '@api-dto/usage/usage-event.dto';
 export * from '@api-dto/usage/usage-page-view.dto';

@@ -1,4 +1,5 @@
 import { BaseEntity } from '@backend-common/entities/base-entity.entity';
+import type { RdsReviewTraceDto } from '@rslstudio/api-dto';
 import { Column, Entity, ManyToOne } from 'typeorm';
 import { RdsDatasetEntity } from './rds-dataset.entity';
 
@@ -42,6 +43,10 @@ export class RdsCleaningResultEntity extends BaseEntity {
     /** 人工审核备注 */
     @Column({ type: 'text', nullable: true })
     reviewNote!: string | null;
+
+    /** 审核全链路留痕 (审核槽位、依据事件、版本与门禁结果) */
+    @Column({ type: 'simple-json', nullable: true })
+    reviewTrace!: RdsReviewTraceDto | null;
 
     /** 评分器版本 */
     @Column({ default: '' })

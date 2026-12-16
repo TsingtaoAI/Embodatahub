@@ -259,6 +259,37 @@ PYTHONPYCACHEPREFIX=/tmp/rds_pycache python3 -m unittest discover -s robot-data-
 node --experimental-strip-types --test backend/tests/provenance/validate-fixtures.ts
 ```
 
+## 10.2 审核全链路留痕
+
+每次核验（`verify`）、批准（`approve`）、驳回（`reject`）以及旧接口直接状态裁决（`status`）都会保留审核留痕，记录 actor（未认证时为既有匿名表示）、时间、动作或状态、备注、有效结果，以及门禁改变请求状态时的拒绝原因。原有两个审核槽位、跃迁规则、`archive_passed` 和真实数据门禁语义保持不变。
+
+在审核面板中，可以从当前 episode 的归一化审计事件选择依据事件，来源合并了：
+
+- 筛选摘要（filter summary）中的归一化 finding；
+- 清洗结果 findings 中的归一化事件。
+
+可引用事件包括当前 episode 的事件以及匹配当前数据集的 dataset 级 v1 事件。旧版视图（legacy view）会显示但不可引用。通过 `GET /api/projects/{project_id}/episodes/{episode_index}/normalized-events` 可读取当前 episode 的合并事件列表。勾选依据只改变本地选择，不会提交裁决；切换 episode 或项目会清空选择，裁决成功后也会清空。若事件列表加载失败，面板会提示依据不可用，但仍允许在不引用依据的情况下核验、批准或驳回。
+
+提交 `basis_event_ids` 时，服务端会在修改任何状态前校验：ID 不能为空或重复，必须解析到当前 episode 可见的 v1 `AuditEvent`（包括 dataset 级事件），旧版视图、未知事件或属于其他 episode/数据集的引用会返回 400，且不会改变审核状态、备注或摘要。不提供引用仍合法，会明确记录空的依据列表，而不会伪造证据。
+
+版本快照全部由服务端根据权威记录生成，忽略调用方提交的版本字段：
+
+- 被引用 v1 事件的 `producer`（kind/name/version 以及适用时的 model/model_version/prompt_version）；
+- 当前 episode 的 v1 标签时间线 producer 声明（若时间线不存在或无法读取则不记录，不阻塞审核）；
+- 已存储清洗摘要 `CleaningSummary.config.vlm` 中已启用的 VLM 评分配置：provider、model、model_version 与由已存 prompt 的 UTF-8 内容计算得到的 `sha256:<hex>` Prompt 版本。不会读取实时项目 `vlm-settings`，也不会在审核时调用 VLM。VLM 未启用时显示“不适用”，缺失字段显示“未记录”或“不适用”，不猜测默认值。
+
+旧审核记录和旧主站数据行保持可读，新字段显示为“未记录”，读取时不会重写原数据。筛选、时间线或清洗重新生成不会改写已记录的依据与版本快照；清洗重跑在 `overwrite_manual=false` 时保留审核留痕，显式 `overwrite_manual=true` 仍按既有规则覆盖人工结果及留痕。
+
+主站 RDS 通过 `rds_cleaning_result.reviewTrace` 可空 JSON 列持久化规范化审核留痕（`verification`/`approval`/`manual` 槽位），`reviewNote` 继续独立保存审核备注。实体将该列声明为 `simple-json` 且允许为 `null`，迁移 `1770000000001-add-review-trace-to-rds-cleaning-result` 在数据库中新增原生 `json` 列，与既有 `perAttributeScores`、`findings` 列的声明方式一致；回滚只删除 `reviewTrace` 列，不影响 `reviewNote`。旧数据行的 `reviewTrace` 为 `null`，读取为未记录且不重写原数据。
+
+每次被接受的裁决都会通过既有结构化结果回写链路同步到主站。裁决响应新增顶层 `review_sync`：
+
+- `synced`：已写入主站 RDS；
+- `skipped`：项目未在主站注册或缺少主站 `project_uuid`，不发起上传；
+- `failed`：主站回写失败并附带错误信息。此时本地审核状态与留痕仍保留，不回滚；后续裁决或清洗回写会携带最新完整摘要重试同步。
+
+工作台在同步失败时显示警告和错误原因，同时继续展示本地已保存的审核状态与留痕。
+
 ## 11. 验证整个流程
 
 如果你想确认本地状态是健康的，执行：

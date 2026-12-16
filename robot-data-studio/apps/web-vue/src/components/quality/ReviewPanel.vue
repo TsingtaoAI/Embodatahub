@@ -1,22 +1,46 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Button } from 'antdv-next'
-import type {
-  EpisodeQualityResult,
-  FilterStageId,
-  QualityFinding,
-  ReviewAction,
-  StageDecision,
+import { Alert, Button, Checkbox } from 'antdv-next'
+import {
+  isLegacyView,
+  type EpisodeQualityResult,
+  type FilterStageId,
+  type NormalizedEventEntry,
+  type QualityFinding,
+  type ReviewAction,
+  type ReviewProducerSnapshot,
+  type ReviewVlmSnapshot,
+  type StageDecision,
 } from '../../api'
 import type { Translation } from '../../i18n'
 import type { EvidenceSelection } from './evidenceSelection'
-import { selectionFromQualityFinding, stageForFindingCode } from './evidenceSelection'
+import { selectionFromQualityFinding } from './evidenceSelection'
 
-const props = defineProps<{ copy: Translation; quality: EpisodeQualityResult; pending: boolean; requiresRerun?: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    copy: Translation
+    quality: EpisodeQualityResult
+    pending: boolean
+    requiresRerun?: boolean
+    basisEvents?: NormalizedEventEntry[]
+    basisEventIds?: string[]
+    basisLoading?: boolean
+    basisError?: string | null
+    syncWarning?: string | null
+  }>(),
+  {
+    basisEvents: () => [],
+    basisEventIds: () => [],
+    basisLoading: false,
+    basisError: null,
+    syncWarning: null,
+  },
+)
 const emit = defineEmits<{
   review: [action: ReviewAction]
   open: [stage: FilterStageId]
   select: [selection: EvidenceSelection]
+  'update:basisEventIds': [ids: string[]]
 }>()
 
 function selectFinding(finding: QualityFinding, index: number) {
@@ -57,6 +81,117 @@ const entries = computed(() => {
   }
   return result
 })
+
+type BasisRow = {
+  key: string
+  eventId: string | null
+  label: string
+  detail: string
+  legacy: boolean
+}
+
+const basisRows = computed<BasisRow[]>(() =>
+  (props.basisEvents ?? []).map((entry, index) => {
+    const event = entry.event
+    if (isLegacyView(event)) {
+      const original = event.original
+      const text =
+        typeof original.message === 'string'
+          ? original.message
+          : typeof original.code === 'string'
+            ? original.code
+            : props.copy.review.legacyNotCitable
+      return {
+        key: `legacy-${index}`,
+        eventId: null,
+        label: text,
+        detail: props.copy.review.legacyNotCitable,
+        legacy: true,
+      }
+    }
+    return {
+      key: event.event_id,
+      eventId: event.event_id,
+      label: `${event.code} · ${event.summary}`,
+      detail: `${event.producer.name} ${event.producer.version}`,
+      legacy: false,
+    }
+  }),
+)
+
+function basisChecked(eventId: string): boolean {
+  return (props.basisEventIds ?? []).includes(eventId)
+}
+
+function toggleBasis(eventId: string, changeEvent: unknown) {
+  const checked = Boolean(
+    (changeEvent as { target?: { checked?: boolean } } | null)?.target?.checked,
+  )
+  const current = props.basisEventIds ?? []
+  const next = checked
+    ? current.includes(eventId)
+      ? current
+      : [...current, eventId]
+    : current.filter((id) => id !== eventId)
+  emit('update:basisEventIds', next)
+}
+
+const selectedBasisCount = computed(() => (props.basisEventIds ?? []).length)
+
+function basisEmptyText(decision: StageDecision): string {
+  if (decision.basis_events?.length) return ''
+  if (decision.basis_event_ids?.length) return decision.basis_event_ids.join(', ')
+  if (decision.basis_event_ids !== undefined) return props.copy.review.noBasisCited
+  return props.copy.review.notRecorded
+}
+
+function producerSourceLabel(snapshot: ReviewProducerSnapshot): string {
+  return snapshot.source === 'label_timeline'
+    ? props.copy.review.sourceLabelTimeline
+    : props.copy.review.sourceAuditEvent
+}
+
+function modelValue(kind: string | null | undefined, value: string | null | undefined): string {
+  if (value) return value
+  return kind === 'deterministic'
+    ? props.copy.review.notApplicable
+    : props.copy.review.notRecorded
+}
+
+function producerVersionText(snapshot: ReviewProducerSnapshot): string {
+  const parts = [
+    `${producerSourceLabel(snapshot)}: ${snapshot.name ?? props.copy.review.notRecorded} ${snapshot.version ?? props.copy.review.notRecorded}`,
+    `${props.copy.review.modelName} ${modelValue(snapshot.kind, snapshot.model_name)}`,
+    `${props.copy.review.modelVersion} ${modelValue(snapshot.kind, snapshot.model_version)}`,
+    `${props.copy.review.promptVersion} ${modelValue(snapshot.kind, snapshot.prompt_version)}`,
+  ]
+  return parts.join(' · ')
+}
+
+function vlmText(snapshot: ReviewVlmSnapshot | null | undefined): string {
+  if (snapshot === undefined) return props.copy.review.notRecorded
+  if (snapshot === null) return props.copy.review.notApplicable
+  const parts = [
+    `${props.copy.review.provider} ${snapshot.provider ?? props.copy.review.notRecorded}`,
+    `${props.copy.review.modelName} ${snapshot.model ?? props.copy.review.notRecorded}`,
+    `${props.copy.review.modelVersion} ${snapshot.model_version ?? props.copy.review.notRecorded}`,
+    `${props.copy.review.promptVersion} ${snapshot.prompt_version ?? props.copy.review.notRecorded}`,
+  ]
+  return parts.join(' · ')
+}
+
+function effectiveStatusText(decision: StageDecision): string {
+  if (decision.effective_status === undefined || decision.effective_status === null) {
+    return props.copy.review.notRecorded
+  }
+  return props.copy.status[decision.effective_status]
+}
+
+function gateReasonsText(decision: StageDecision): string {
+  if (decision.gate_denial_reasons === undefined) return props.copy.review.notRecorded
+  if (!decision.gate_denial_reasons.length) return props.copy.review.noneRecorded
+  return decision.gate_denial_reasons.join('; ')
+}
 </script>
 
 <template>
@@ -65,6 +200,12 @@ const entries = computed(() => {
       <strong>{{ copy.quality.rerunRequired }}</strong>
       <p>{{ copy.quality.rerunExplanation }}</p>
     </div>
+    <Alert
+      v-if="syncWarning"
+      type="warning"
+      :title="copy.review.syncFailedTitle"
+      :description="`${copy.review.syncFailedHint} ${syncWarning}`"
+    />
     <p>
       {{ copy.status[quality.status] }} · {{ quality.score == null ? copy.status.unscored : `${Math.round(quality.score * 100)} / 100` }} · {{ quality.source }}
     </p>
@@ -86,6 +227,35 @@ const entries = computed(() => {
         </Button>
       </li>
     </ul>
+    <div class="review-basis">
+      <h3>{{ copy.review.basisTitle }}</h3>
+      <p>{{ copy.review.basisHint }}</p>
+      <p v-if="basisLoading">{{ copy.review.basisLoading }}</p>
+      <Alert
+        v-else-if="basisError"
+        type="warning"
+        :title="copy.review.basisUnavailable"
+        :description="basisError"
+      />
+      <template v-else>
+        <p v-if="!basisRows.length">{{ copy.review.noBasisEvents }}</p>
+        <ul v-else class="basis-list">
+          <li v-for="row in basisRows" :key="row.key">
+            <Checkbox
+              :checked="row.eventId ? basisChecked(row.eventId) : false"
+              :disabled="row.legacy || pending"
+              @change="row.eventId ? toggleBasis(row.eventId, $event) : undefined"
+            >
+              {{ row.label }}
+            </Checkbox>
+            <small>{{ row.detail }}</small>
+          </li>
+        </ul>
+        <small v-if="selectedBasisCount">
+          {{ copy.review.selectedBasisCount(selectedBasisCount) }}
+        </small>
+      </template>
+    </div>
     <div v-if="stage === 'pending' || stage === 'verified'" class="review-actions">
       <Button v-if="stage === 'pending'" :disabled="pending" @click="emit('review', 'verify')">
         {{ copy.review.verify }}
@@ -101,16 +271,56 @@ const entries = computed(() => {
     <p v-if="!entries.length">{{ copy.review.neverReviewed }}</p>
     <div v-else>
       <h3>{{ copy.review.trail }}</h3>
-      <p v-for="entry in entries" :key="`${entry.label}-${entry.decision.at}`">
-        <strong>{{ entry.label }}</strong>
-        {{
-          entry.decision.actor.anonymous
-            ? copy.review.anonymous
-            : entry.decision.actor.name || entry.decision.actor.email || entry.decision.actor.uuid
-        }}
-        <small>{{ new Date(entry.decision.at).toLocaleString() }}</small>
-        <em v-if="entry.decision.note">{{ entry.decision.note }}</em>
-      </p>
+      <div v-for="entry in entries" :key="`${entry.label}-${entry.decision.at}`" class="review-entry">
+        <p>
+          <strong>{{ entry.label }}</strong>
+          {{
+            entry.decision.actor.anonymous
+              ? copy.review.anonymous
+              : entry.decision.actor.name || entry.decision.actor.email || entry.decision.actor.uuid
+          }}
+          <small>{{ new Date(entry.decision.at).toLocaleString() }}</small>
+          <em v-if="entry.decision.note">{{ entry.decision.note }}</em>
+        </p>
+        <div class="decision-trace">
+          <p>
+            <strong>{{ copy.review.basisEvents }}</strong>:
+            <template v-if="entry.decision.basis_events?.length">
+              <span
+                v-for="basis in entry.decision.basis_events"
+                :key="basis.event_id"
+                class="trace-item"
+              >
+                {{ basis.code }} · {{ basis.summary }}
+                <small>{{ basis.event_id }}</small>
+              </span>
+            </template>
+            <span v-else>{{ basisEmptyText(entry.decision) }}</span>
+          </p>
+          <p>
+            <strong>{{ copy.review.producerSnapshots }}</strong>:
+            <template v-if="entry.decision.producer_snapshots?.length">
+              <span
+                v-for="(snapshot, index) in entry.decision.producer_snapshots"
+                :key="`${snapshot.source}-${snapshot.name ?? 'none'}-${index}`"
+                class="trace-item"
+              >
+                {{ producerVersionText(snapshot) }}
+              </span>
+            </template>
+            <span v-else>{{ copy.review.notRecorded }}</span>
+          </p>
+          <p>
+            <strong>{{ copy.review.vlmSnapshot }}</strong>: {{ vlmText(entry.decision.vlm_snapshot) }}
+          </p>
+          <p>
+            <strong>{{ copy.review.effectiveStatus }}</strong>: {{ effectiveStatusText(entry.decision) }}
+          </p>
+          <p>
+            <strong>{{ copy.review.gateDenialReasons }}</strong>: {{ gateReasonsText(entry.decision) }}
+          </p>
+        </div>
+      </div>
       <small v-if="quality.review?.manual">{{ copy.review.directHint }}</small>
     </div>
   </section>
@@ -126,5 +336,35 @@ dd { margin: 0; }
 .review-actions {
   display: flex;
   gap: 8px;
+}
+.review-basis {
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid #eee;
+  border-radius: 6px;
+}
+.basis-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+.basis-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.review-entry {
+  margin-bottom: 12px;
+}
+.decision-trace {
+  padding-left: 12px;
+  border-left: 2px solid #eee;
+}
+.decision-trace p {
+  margin: 4px 0;
+}
+.trace-item {
+  display: block;
 }
 </style>

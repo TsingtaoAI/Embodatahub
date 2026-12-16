@@ -91,3 +91,162 @@ test('displays verification and rejection history with actor and notes', () => {
   app.unmount()
   host.remove()
 })
+
+
+test('displays basis snapshots, producer and VLM versions, effective status and gate reasons', () => {
+  const quality = result('verified')
+  quality.review!.verification = {
+    action: 'approve',
+    at: '2026-01-02T00:00:00Z',
+    note: 'approved with evidence',
+    actor: { uuid: 'u1', name: 'Alice', email: null, role: null, anonymous: false },
+    basis_event_ids: ['evt-1'],
+    basis_events: [
+      {
+        event_id: 'evt-1',
+        code: 'state_action_alignment',
+        severity: 'warn',
+        summary: 'State drifted',
+        start_seconds: 1,
+        end_seconds: 2,
+        producer: {
+          source: 'audit_event',
+          kind: 'vlm',
+          name: 'vlm-checker',
+          version: '2.0',
+          model_name: 'gpt-4o-mini',
+          model_version: '2026-01',
+          prompt_version: 'prompt-v3',
+        },
+      },
+    ],
+    producer_snapshots: [
+      {
+        source: 'audit_event',
+        kind: 'vlm',
+        name: 'vlm-checker',
+        version: '2.0',
+        model_name: 'gpt-4o-mini',
+        model_version: '2026-01',
+        prompt_version: 'prompt-v3',
+      },
+      {
+        source: 'label_timeline',
+        kind: 'model',
+        name: 'timeline-vlm',
+        version: 'tl-v1',
+        model_name: null,
+        model_version: null,
+        prompt_version: null,
+      },
+    ],
+    vlm_snapshot: {
+      provider: 'OpenAI',
+      model: 'gpt-4o-mini',
+      model_version: null,
+      prompt_version: 'sha256:abc',
+    },
+    effective_status: 'review',
+    gate_denial_reasons: ['passed gate denied: origin=real'],
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(ReviewPanel, { copy: translations.en, quality, pending: false })
+  app.mount(host)
+  const text = host.textContent ?? ''
+  expect(text).toContain('State drifted')
+  expect(text).toContain('evt-1')
+  expect(text).toContain('Model version 2026-01')
+  expect(text).toContain('Prompt version prompt-v3')
+  expect(text).toContain('Provider OpenAI')
+  expect(text).toContain('Prompt version sha256:abc')
+  expect(text).toContain(translations.en.review.effectiveStatus)
+  expect(text).toContain(translations.en.status.review)
+  expect(text).toContain('passed gate denied: origin=real')
+  expect(text).toContain(translations.en.review.notRecorded)
+  app.unmount()
+  host.remove()
+})
+
+test('legacy trace fields are shown as not recorded and not applicable', () => {
+  const quality = result('verified')
+  quality.review!.verification = {
+    action: 'verify',
+    at: '2026-01-01T00:00:00Z',
+    note: null,
+    actor: { uuid: 'u1', name: 'Alice', email: null, role: null, anonymous: false },
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(ReviewPanel, { copy: translations.en, quality, pending: false })
+  app.mount(host)
+  const text = host.textContent ?? ''
+  expect(text).toContain(translations.en.review.notRecorded)
+  expect(text).not.toContain('undefined')
+  app.unmount()
+  host.remove()
+})
+
+test('selecting a basis event emits only selection state and legacy rows stay disabled', () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const onReview = vi.fn()
+  const onBasis = vi.fn()
+  const app = createApp(ReviewPanel, {
+    copy: translations.en,
+    quality: result('pending'),
+    pending: false,
+    basisEvents: [
+      {
+        event: {
+          schema_version: '1.0',
+          event_id: 'evt-1',
+          dataset_id: 'project',
+          scope: 'episode',
+          episode_id: 'project/ep-1',
+          code: 'state_action_alignment',
+          category: 'recording_fault',
+          severity: 'warn',
+          summary: 'State drifted',
+          start_seconds: 1,
+          end_seconds: 2,
+          detail_target: {
+            project_id: 'project',
+            run_id: 'cleaning-state',
+            stage_id: 'cleaning_state',
+            episode_id: '1',
+          },
+          evidence: [{ kind: 'interval', start_seconds: 1, end_seconds: 2 }],
+          confidence: null,
+          limitation: 'test',
+          producer: { kind: 'vlm', name: 'vlm-checker', version: '2.0' },
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        original: {},
+        notes: [],
+      },
+      {
+        event: {
+          view: 'legacy',
+          original: { code: 'blur', message: 'Legacy blur' },
+          taxonomy_status: 'legacy-alias',
+          missing_fields: ['producer'],
+        },
+        original: {},
+        notes: [],
+      },
+    ],
+    basisEventIds: [],
+    onReview,
+    'onUpdate:basisEventIds': onBasis,
+  })
+  app.mount(host)
+  const checkboxes = [...host.querySelectorAll<HTMLInputElement>('.basis-list input[type="checkbox"]')]
+  expect(checkboxes).toHaveLength(2)
+  expect(checkboxes[1].disabled).toBe(true)
+  checkboxes[0].click()
+  expect(onBasis).toHaveBeenCalledWith(['evt-1'])
+  expect(onReview).not.toHaveBeenCalled()
+  app.unmount()
+  host.remove()
+})

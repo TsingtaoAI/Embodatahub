@@ -15,6 +15,7 @@ import type {
   CleaningStatus,
   ReviewAction,
   EpisodeQualityResult,
+  EpisodeDecisionResult,
   CleaningRun,
   BenefitReport,
   ExportResult,
@@ -286,10 +287,14 @@ export function updateEpisodeDecision(
   projectId: string,
   episodeIndex: number,
   decision:
-    | { action: ReviewAction; note?: string }
-    | { status: Exclude<CleaningStatus, "unscored">; note?: string },
+    | { action: ReviewAction; note?: string; basis_event_ids?: string[] }
+    | {
+        status: Exclude<CleaningStatus, "unscored">;
+        note?: string;
+        basis_event_ids?: string[];
+      },
 ) {
-  return request<EpisodeQualityResult>(
+  return request<EpisodeDecisionResult>(
     `/api/projects/${projectId}/episodes/${episodeIndex}/decision`,
     {
       method: "PATCH",

@@ -1,5 +1,5 @@
 import { createApp, nextTick } from 'vue'
-import { VueQueryPlugin } from '@tanstack/vue-query'
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query'
 import QualityPage from '../src/pages/QualityPage.vue'
 import { translations } from '../src/i18n'
 
@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   getReportSignals: vi.fn(),
   getFilterDetail: vi.fn(),
   getNormalizedEvents: vi.fn().mockResolvedValue([]),
+  getEpisodeNormalizedEvents: vi.fn().mockResolvedValue([]),
   getLabelTimeline: vi.fn().mockResolvedValue(null),
   getLegacySubtasks: vi.fn().mockResolvedValue({
     view: 'legacy',
@@ -114,6 +115,7 @@ test('verification updates a result without advancing and approval advances to n
         approval: null,
         manual: null,
       },
+      review_sync: { status: 'skipped', reason: 'dataset is not registered in NestJS' },
     }),
   )
   const host = document.createElement('div')
@@ -400,6 +402,288 @@ test('clicking a finding opens its stage and selects evidence without writing', 
   expect(panel.textContent).toContain('Action jumped')
   expect(panel.textContent).toContain(translations.en.evidence.locationUnavailable)
   expect(api.updateEpisodeDecision).not.toHaveBeenCalled()
+  app.unmount()
+  host.remove()
+})
+
+
+function basisEventEntry() {
+  return {
+    event: {
+      schema_version: '1.0',
+      event_id: 'evt-1',
+      dataset_id: 'project',
+      scope: 'episode',
+      episode_id: 'project/ep-1',
+      code: 'state_action_alignment',
+      category: 'recording_fault',
+      severity: 'warn',
+      summary: 'state and action drifted',
+      start_seconds: 1,
+      end_seconds: 2,
+      detail_target: {
+        project_id: 'project',
+        run_id: 'cleaning-state',
+        stage_id: 'cleaning_state',
+        episode_id: '1',
+      },
+      evidence: [{ kind: 'interval', start_seconds: 1, end_seconds: 2 }],
+      confidence: null,
+      limitation: 'test',
+      producer: {
+        kind: 'vlm',
+        name: 'vlm-checker',
+        version: '2.0',
+        model_name: 'gpt-4o-mini',
+        model_version: '2026-01',
+        prompt_version: 'prompt-v3',
+      },
+      created_at: '2026-01-01T00:00:00Z',
+    },
+    original: {},
+    notes: [],
+  }
+}
+
+function legacyBasisEntry() {
+  return {
+    event: {
+      view: 'legacy',
+      original: { code: 'blur', message: 'Legacy blur event', episode_id: 'project/ep-1' },
+      taxonomy_status: 'legacy-alias',
+      missing_fields: ['producer'],
+    },
+    original: {},
+    notes: [],
+  }
+}
+
+async function mountReviewPage(
+  opts: {
+    episodeCount?: number
+    events?: unknown[]
+    eventsError?: Error
+    decisionImpl?: (projectId: string, episodeIndex: number, body: any) => Promise<unknown>
+  } = {},
+) {
+  const episodes = Array.from({ length: opts.episodeCount ?? 1 }, (_, offset) => ({
+    episode_index: offset + 1,
+    tasks: [],
+    subtasks: [],
+    length: 1,
+    duration_seconds: 1,
+  }))
+  const results = episodes.map((episode) => ({
+    episode_index: episode.episode_index,
+    score: 0.5,
+    data_quality_score: 0.5,
+    task_success_score: null,
+    status: 'review',
+    source: 'auto',
+    per_attribute_scores: {},
+    findings: [],
+    review_note: null,
+    review: null,
+    updated_at: '2026-01-01',
+  }))
+  api.listEpisodes.mockResolvedValue(episodes)
+  api.listFormats.mockResolvedValue([])
+  api.getArchiveState.mockResolvedValue({
+    mission_uuid: null,
+    items: [],
+    summary: { passed: 0, archived: 0, failed: 0 },
+  })
+  api.listProjectMissions.mockResolvedValue({ missions: [] })
+  api.warmRecording.mockResolvedValue({ status: 'warmed' })
+  api.getReportSignals.mockResolvedValue({
+    gripper_series: [],
+    episode_durations: [],
+    mean_episode_duration_seconds: 0,
+    gripper_unavailable_reason: null,
+  })
+  api.runPipelineStream.mockResolvedValue({
+    cleaning: {
+      summary: {
+        total: results.length,
+        results,
+        passed_count: 0,
+        review_count: results.length,
+        excluded_count: 0,
+        unscored_count: 0,
+        scorer_version: '1',
+      },
+    },
+    filters: { summary: { episodes: [], stages: [] } },
+  })
+  api.getEpisodeNormalizedEvents.mockReset()
+  if (opts.eventsError) {
+    api.getEpisodeNormalizedEvents.mockRejectedValue(opts.eventsError)
+  } else {
+    api.getEpisodeNormalizedEvents.mockResolvedValue(opts.events ?? [])
+  }
+  const decision = opts.decisionImpl ?? (async (_projectId, episodeIndex, body) => ({
+    ...results.find((item) => item.episode_index === episodeIndex),
+    episode_index: episodeIndex,
+    review: {
+      stage: body.action === 'reject' ? 'rejected' : 'verified',
+      verification: {
+        action: body.action,
+        actor: { uuid: 'u-1', name: 'Reviewer', email: null, role: null, anonymous: false },
+        at: '2026-01-02T00:00:00Z',
+        note: null,
+        basis_event_ids: body.basis_event_ids ?? [],
+        basis_events: [],
+        producer_snapshots: [],
+        vlm_snapshot: null,
+        effective_status: 'review',
+        gate_denial_reasons: [],
+      },
+      approval: null,
+      manual: null,
+      rejected_at: null,
+    },
+    review_sync: { status: 'skipped', reason: 'dataset is not registered in NestJS' },
+  }))
+  api.updateEpisodeDecision.mockReset()
+  api.updateEpisodeDecision.mockImplementation(decision)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(QualityPage, {
+    copy: translations.en,
+    project: {
+      id: 'project',
+      dataset: {
+        path: '/data',
+        total_episodes: episodes.length,
+        total_frames: episodes.length,
+        fps: 1,
+        features: {},
+        video_keys: [],
+        format: 'hdf5',
+        version: '1',
+      },
+    },
+    vlm: { enabled: false },
+    vlmDirty: false,
+  })
+  app.use(VueQueryPlugin, {
+    queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  })
+  app.mount(host)
+  await waitForUpdates()
+  const clean = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.viewer.runCleaning,
+  )!
+  clean.click()
+  await waitForUpdates()
+  const inspect = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.report.inspectEpisodes,
+  )!
+  inspect.click()
+  await waitForUpdates()
+  return { host, app }
+}
+
+test('selects basis events read-only, submits them with verify and clears after success', async () => {
+  const { host, app } = await mountReviewPage({
+    events: [basisEventEntry(), legacyBasisEntry()],
+  })
+  const panel = host.querySelector('.review-panel')!
+  expect(panel.textContent).toContain(translations.en.review.basisTitle)
+  expect(panel.textContent).toContain('state and action drifted')
+  expect(panel.textContent).toContain(translations.en.review.legacyNotCitable)
+  const checkboxes = [...panel.querySelectorAll<HTMLInputElement>('.basis-list input[type="checkbox"]')]
+  expect(checkboxes).toHaveLength(2)
+  expect(checkboxes[1].disabled).toBe(true)
+  checkboxes[0].click()
+  await nextTick()
+  expect(api.updateEpisodeDecision).not.toHaveBeenCalled()
+  expect(panel.textContent).toContain(translations.en.review.selectedBasisCount(1))
+  const verify = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.review.verify,
+  )!
+  verify.click()
+  await waitForUpdates()
+  expect(api.updateEpisodeDecision).toHaveBeenCalledWith('project', 1, {
+    action: 'verify',
+    basis_event_ids: ['evt-1'],
+  })
+  expect(host.querySelector('.review-panel')!.textContent).not.toContain(
+    translations.en.review.selectedBasisCount(1),
+  )
+  app.unmount()
+  host.remove()
+})
+
+test('clears selected basis events when switching episode without submitting', async () => {
+  const { host, app } = await mountReviewPage({
+    episodeCount: 2,
+    events: [basisEventEntry()],
+  })
+  const panel = host.querySelector('.review-panel')!
+  panel.querySelector<HTMLInputElement>('.basis-list input[type="checkbox"]')!.click()
+  await nextTick()
+  expect(panel.textContent).toContain(translations.en.review.selectedBasisCount(1))
+  const second = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.includes('000002'),
+  )!
+  second.click()
+  await waitForUpdates()
+  expect(api.updateEpisodeDecision).not.toHaveBeenCalled()
+  expect(host.querySelector('.review-panel')!.textContent).not.toContain(
+    translations.en.review.selectedBasisCount(1),
+  )
+  app.unmount()
+  host.remove()
+})
+
+test('event load failure does not block review and failed sync shows a warning', async () => {
+  const { host, app } = await mountReviewPage({
+    eventsError: new Error('events offline'),
+    decisionImpl: async (_projectId, episodeIndex) => ({
+      episode_index: episodeIndex,
+      score: 0.5,
+      data_quality_score: 0.5,
+      task_success_score: null,
+      status: 'review',
+      source: 'auto',
+      per_attribute_scores: {},
+      findings: [],
+      review_note: null,
+      review: {
+        stage: 'verified',
+        verification: {
+          action: 'verify',
+          actor: { uuid: 'u-1', name: 'Reviewer', email: null, role: null, anonymous: false },
+          at: '2026-01-02T00:00:00Z',
+          note: 'local trace kept',
+          basis_event_ids: [],
+          basis_events: [],
+          producer_snapshots: [],
+          vlm_snapshot: null,
+          effective_status: 'review',
+          gate_denial_reasons: [],
+        },
+        approval: null,
+        manual: null,
+        rejected_at: null,
+      },
+      updated_at: '2026-01-02',
+      review_sync: { status: 'failed', error: 'main site down' },
+    }),
+  })
+  const panel = host.querySelector('.review-panel')!
+  expect(panel.textContent).toContain(translations.en.review.basisUnavailable)
+  const verify = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.review.verify,
+  )!
+  expect(verify.disabled).toBe(false)
+  verify.click()
+  await waitForUpdates()
+  const refreshed = host.querySelector('.review-panel')!
+  expect(refreshed.textContent).toContain(translations.en.review.syncFailedTitle)
+  expect(refreshed.textContent).toContain('main site down')
+  expect(refreshed.textContent).toContain('local trace kept')
   app.unmount()
   host.remove()
 })

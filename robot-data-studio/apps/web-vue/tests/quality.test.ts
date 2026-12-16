@@ -33,7 +33,7 @@ test('loads and searches episodes and keeps selection separate from checking', a
   ]
   vi.stubGlobal('fetch', vi.fn().mockImplementation((input: string) => {
     const url = String(input)
-    if (url.includes('/filters/normalized')) {
+    if (url.includes('/filters/normalized') || url.includes('/normalized-events')) {
       return Promise.resolve(new Response(JSON.stringify([])))
     }
     if (url.includes('/subtasks/legacy')) {

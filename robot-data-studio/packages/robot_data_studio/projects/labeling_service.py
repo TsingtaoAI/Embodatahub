@@ -565,6 +565,46 @@ class LabelingBoundaryService:
             raise KeyError(f"no label timeline for project {project_id} episode {episode_index}")
         return self._packages.resolve(reference)["timeline"]
 
+    def current_producer_snapshot(
+        self, project_id: str, episode_index: int
+    ) -> dict[str, Any] | None:
+        """Return the current v1 timeline producer metadata, or None when unavailable."""
+        episode_id = self.episode_id(project_id, episode_index)
+        try:
+            reference = self._packages.current_ref(episode_id)
+            if reference is None:
+                return None
+            package = self._packages.resolve(reference)
+            timeline = package.get("timeline")
+            if not isinstance(timeline, Mapping) or timeline.get("episode_id") != episode_id:
+                return None
+            versions = package.get("producer_versions")
+            if not isinstance(versions, Mapping):
+                return None
+        except (store.TimelinePackageError, OSError, ValueError):
+            return None
+        declaration = versions.get("declaration")
+        provenance: Mapping[str, Any] = {}
+        if isinstance(declaration, Mapping):
+            raw_provenance = declaration.get("provenance")
+            if isinstance(raw_provenance, Mapping):
+                provenance = raw_provenance
+            kind = declaration.get("kind")
+            name = declaration.get("name")
+        else:
+            kind = versions.get("kind")
+            name = package.get("producer_identity")
+            provenance = versions
+        return {
+            "source": "label_timeline",
+            "kind": kind,
+            "name": name or package.get("producer_identity"),
+            "version": versions.get("version"),
+            "model_name": provenance.get("model"),
+            "model_version": provenance.get("model_version"),
+            "prompt_version": provenance.get("prompt_version"),
+        }
+
     def _iter_annotation_items(self, timeline: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
         items: list[Mapping[str, Any]] = []
         for key in ("stages", "subgoals", "mistakes", "instruction_verifications"):

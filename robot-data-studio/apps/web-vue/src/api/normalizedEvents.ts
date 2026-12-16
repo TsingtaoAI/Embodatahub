@@ -123,6 +123,15 @@ export function getNormalizedEvents(projectId: string): Promise<NormalizedEventE
   ).then(validateNormalizedEventEntries)
 }
 
+export function getEpisodeNormalizedEvents(
+  projectId: string,
+  episodeIndex: number,
+): Promise<NormalizedEventEntry[]> {
+  return request<unknown>(
+    `/api/projects/${encodeURIComponent(projectId)}/episodes/${episodeIndex}/normalized-events`,
+  ).then(validateNormalizedEventEntries)
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

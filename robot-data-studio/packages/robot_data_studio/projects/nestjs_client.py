@@ -228,6 +228,14 @@ def save_structured_results(
                 for finding in (result.findings or [])
             ],
             "reviewNote": result.review_note,
+            "reviewTrace": (
+                result.review.model_dump(
+                    mode="json",
+                    exclude={"stage", "rejected_at"},
+                )
+                if result.review is not None
+                else None
+            ),
             "scorerVersion": cleaning_summary.scorer_version,
         }
         for result in cleaning_summary.results

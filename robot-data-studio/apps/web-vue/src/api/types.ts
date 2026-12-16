@@ -68,11 +68,50 @@ export type Actor = {
   anonymous: boolean;
 };
 
+export type ReviewProducerSnapshot = {
+  source: "audit_event" | "label_timeline";
+  kind: string | null;
+  name: string | null;
+  version: string | null;
+  model_name: string | null;
+  model_version: string | null;
+  prompt_version: string | null;
+};
+
+export type ReviewVlmSnapshot = {
+  provider: string | null;
+  model: string | null;
+  model_version: string | null;
+  prompt_version: string | null;
+};
+
+export type ReviewBasisEvent = {
+  event_id: string;
+  code: string;
+  severity: QualityFinding["severity"];
+  summary: string;
+  start_seconds: number | null;
+  end_seconds: number | null;
+  producer: ReviewProducerSnapshot;
+};
+
 export type StageDecision = {
   action: ReviewAction;
   actor: Actor;
   at: string;
   note: string | null;
+  basis_event_ids?: string[];
+  basis_events?: ReviewBasisEvent[];
+  producer_snapshots?: ReviewProducerSnapshot[];
+  vlm_snapshot?: ReviewVlmSnapshot | null;
+  effective_status?: CleaningStatus | null;
+  gate_denial_reasons?: string[];
+};
+
+export type ReviewSyncResult = {
+  status: "synced" | "skipped" | "failed";
+  reason?: string | null;
+  error?: string | null;
 };
 
 /** 两段式留痕。manual 是老接口的直接裁决 —— 它没有经过核验, 界面上要说清这一点。 */
@@ -96,6 +135,10 @@ export type EpisodeQualityResult = {
   review_note: string | null;
   review: EpisodeReview | null;
   updated_at: string;
+};
+
+export type EpisodeDecisionResult = EpisodeQualityResult & {
+  review_sync: ReviewSyncResult;
 };
 
 export type CleaningSummary = {

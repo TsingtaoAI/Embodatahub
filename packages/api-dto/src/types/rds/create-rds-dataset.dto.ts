@@ -11,6 +11,7 @@ import {
     Matches,
     ValidateNested,
 } from 'class-validator';
+import { RdsReviewTraceDto } from './rds-review-trace.dto';
 
 export class CreateRdsDatasetDto {
     @ApiProperty({ description: '数据集名称' })
@@ -155,6 +156,16 @@ export class CreateRdsCleaningResultDto {
     @IsOptional()
     @IsString()
     reviewNote?: string | null;
+
+    @ApiProperty({
+        description: '审核全链路留痕',
+        required: false,
+        type: () => RdsReviewTraceDto,
+    })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => RdsReviewTraceDto)
+    reviewTrace?: RdsReviewTraceDto | null;
 
     @ApiProperty({ description: '评分器版本' })
     @IsString()

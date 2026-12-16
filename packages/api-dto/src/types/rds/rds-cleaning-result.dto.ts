@@ -8,6 +8,9 @@ import {
     IsString,
     IsUUID,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ValidateNested } from 'class-validator';
+import { RdsReviewTraceDto } from './rds-review-trace.dto';
 
 @Expose()
 export class RdsCleaningResultDto {
@@ -53,6 +56,13 @@ export class RdsCleaningResultDto {
     @IsString()
     @Expose()
     reviewNote?: string | null;
+
+    @ApiProperty({ required: false, type: () => RdsReviewTraceDto })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => RdsReviewTraceDto)
+    @Expose()
+    reviewTrace?: RdsReviewTraceDto | null;
 
     @ApiProperty()
     @IsString()

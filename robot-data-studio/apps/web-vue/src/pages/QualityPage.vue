@@ -20,6 +20,7 @@ import EvidencePanel from '../components/quality/EvidencePanel.vue'
 import type { EvidenceSelection } from '../components/quality/evidenceSelection'
 import { buildSignalHighlightBand } from '../components/quality/signalInterval'
 import {
+  getEpisodeNormalizedEvents,
   getFilterDetail,
   getNormalizedEvents,
   saveFilterConfig,
@@ -104,17 +105,32 @@ const replay = useEpisodeReplay(
   computed(() => props.project),
   selectedIndex,
 )
+const selectedBasisEventIds = ref<string[]>([])
+const reviewSyncWarning = ref<string | null>(null)
 const review = useMutation({
   mutationFn: ({
     projectId,
     episodeIndex,
     action,
+    basisEventIds,
   }: {
     projectId: string
     episodeIndex: number
     action: ReviewAction
-  }) => updateEpisodeDecision(projectId, episodeIndex, { action }),
+    basisEventIds: string[]
+  }) =>
+    updateEpisodeDecision(projectId, episodeIndex, {
+      action,
+      basis_event_ids: basisEventIds.length ? basisEventIds : undefined,
+    }),
   onSuccess: (updated, variables) => {
+    reviewSyncWarning.value =
+      updated.review_sync?.status === 'failed'
+        ? updated.review_sync.error ||
+          updated.review_sync.reason ||
+          props.copy.review.syncFailedTitle
+        : null
+    selectedBasisEventIds.value = []
     if (props.project?.id !== variables.projectId || !cleaning.summary.value) return
     const summary = cleaning.summary.value
     const previous = summary.results.find((item) => item.episode_index === updated.episode_index)
@@ -169,7 +185,13 @@ function archiveSelectedEpisode() {
 
 function submitReview(action: ReviewAction) {
   if (!props.project || selectedIndex.value === null) return
-  review.mutate({ projectId: props.project.id, episodeIndex: selectedIndex.value, action })
+  reviewSyncWarning.value = null
+  review.mutate({
+    projectId: props.project.id,
+    episodeIndex: selectedIndex.value,
+    action,
+    basisEventIds: [...selectedBasisEventIds.value],
+  })
 }
 const episodes = useQuery({
   queryKey: computed(() => ['episodes', props.project?.id]),
@@ -209,6 +231,15 @@ const normalizedEvents = useQuery({
   queryFn: () => getNormalizedEvents(props.project!.id),
   enabled: computed(() => Boolean(props.project)),
 })
+const episodeNormalizedEvents = useQuery({
+  queryKey: computed(() => [
+    'episode-normalized-events',
+    props.project?.id,
+    selectedIndex.value,
+  ]),
+  queryFn: () => getEpisodeNormalizedEvents(props.project!.id, selectedIndex.value!),
+  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
+})
 const urdfUpload = useMutation({
   mutationFn: (file: File) => uploadKinematicsUrdf(props.project!.id, file),
   onSuccess: () => detail.refetch(),
@@ -232,6 +263,8 @@ watch(selectedIndex, () => {
 })
 watch([() => props.project?.id, selectedIndex], () => {
   evidenceSelection.value = null
+  selectedBasisEventIds.value = []
+  reviewSyncWarning.value = null
 })
 const filteredEpisodes = computed(() => {
   const term = search.value.trim().toLowerCase()
@@ -548,6 +581,12 @@ watch(
           :quality="selectedResult"
           :pending="review.isPending.value || cleaning.run.isPending.value"
           :requires-rerun="cleaning.summary.value?.requires_rerun"
+          :basis-events="episodeNormalizedEvents.data.value ?? []"
+          :basis-event-ids="selectedBasisEventIds"
+          :basis-loading="episodeNormalizedEvents.isPending.value"
+          :basis-error="episodeNormalizedEvents.error.value?.message ?? null"
+          :sync-warning="reviewSyncWarning"
+          @update:basis-event-ids="selectedBasisEventIds = $event"
           @review="submitReview"
           @open="openFilter"
           @select="selectEvidence"

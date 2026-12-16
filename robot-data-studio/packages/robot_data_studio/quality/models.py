@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from robot_data_studio.identity import Actor
-
 
 CleaningStatus = Literal["passed", "review", "excluded", "unscored"]
 DecisionSource = Literal["auto", "manual"]
@@ -115,13 +114,55 @@ class QualityFinding(BaseModel):
     message: str
 
 
+ProducerSnapshotSource = Literal["audit_event", "label_timeline"]
+
+
+class ReviewProducerSnapshot(BaseModel):
+    """Authoritative producer metadata captured with a review decision."""
+
+    source: ProducerSnapshotSource
+    kind: str | None = None
+    name: str | None = None
+    version: str | None = None
+    model_name: str | None = None
+    model_version: str | None = None
+    prompt_version: str | None = None
+
+
+class ReviewVlmSnapshot(BaseModel):
+    """Recorded VLM scoring configuration used by the stored cleaning run."""
+
+    provider: str | None = None
+    model: str | None = None
+    model_version: str | None = None
+    prompt_version: str | None = None
+
+
+class ReviewBasisEvent(BaseModel):
+    """Immutable snapshot of one cited v1 audit event."""
+
+    event_id: str
+    code: str
+    severity: FindingSeverity
+    summary: str
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+    producer: ReviewProducerSnapshot
+
+
 class StageDecision(BaseModel):
-    """一次留痕: 谁、什么时候、按了哪个键、说了什么。"""
+    """一次留痕: 谁、什么时候、按了哪个键、说了什么、依据了什么。"""
 
     action: ReviewAction
     actor: Actor
     at: datetime
     note: str | None = None
+    basis_event_ids: list[str] = Field(default_factory=list)
+    basis_events: list[ReviewBasisEvent] = Field(default_factory=list)
+    producer_snapshots: list[ReviewProducerSnapshot] = Field(default_factory=list)
+    vlm_snapshot: ReviewVlmSnapshot | None = None
+    effective_status: CleaningStatus | None = None
+    gate_denial_reasons: list[str] = Field(default_factory=list)
 
 
 class EpisodeReview(BaseModel):
@@ -187,6 +228,18 @@ class EpisodeQualityResult(BaseModel):
         return self
 
 
+class ReviewSyncResult(BaseModel):
+    status: Literal["synced", "skipped", "failed"]
+    reason: str | None = None
+    error: str | None = None
+
+
+class EpisodeDecisionResponse(EpisodeQualityResult):
+    """HTTP response for a decision; sync state is transient, not persisted locally."""
+
+    review_sync: ReviewSyncResult
+
+
 class CleaningSummary(BaseModel):
     total: int
     passed_count: int
@@ -215,6 +268,7 @@ class EpisodeDecisionRequest(BaseModel):
     status: Literal["passed", "review", "excluded"] | None = None
     action: ReviewAction | None = None
     note: str | None = None
+    basis_event_ids: list[str] | None = None
 
     @model_validator(mode="after")
     def require_exactly_one_intent(self) -> EpisodeDecisionRequest:
@@ -224,4 +278,4 @@ class EpisodeDecisionRequest(BaseModel):
 
 
 def utc_now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)

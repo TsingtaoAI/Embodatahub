@@ -239,16 +239,17 @@ export function validateMixedExportAudit(raw: unknown): ValidationResult {
     let counts: number[] | null = null;
     const countsRaw = raw.origin_counts;
     if (requireExactOriginKeys(countsRaw, 'origin_counts', errors)) {
-        counts = [];
+        const collected: number[] = [];
         ORIGIN_KEYS.forEach((key: string) => {
             const value = countsRaw[key];
             if (!isNonNegativeInteger(value)) {
                 errors.push(`origin_counts.${key} must be a non-negative integer`);
-                counts.push(0);
+                collected.push(0);
             } else {
-                counts.push(value);
+                collected.push(value);
             }
         });
+        counts = collected;
         if (total > 0 && counts.reduce((sum: number, value: number) => sum + value, 0) !== total) {
             errors.push('origin_counts must sum to total_episodes');
         }

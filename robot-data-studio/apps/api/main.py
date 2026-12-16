@@ -67,7 +67,7 @@ from robot_data_studio.quality import (
     CrossModalAligner,
     CrossModalConfig,
     EpisodeDecisionRequest,
-    EpisodeQualityResult,
+    EpisodeDecisionResponse,
     FilterConfig,
     FilterConfigPatch,
     FilterDetail,
@@ -1351,6 +1351,19 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(error)) from error
         return [converted_finding_to_dict(finding) for finding in findings]
 
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/normalized-events"
+    )
+    def episode_normalized_events(
+        project_id: str, episode_index: int
+    ) -> list[dict[str, object]]:
+        """Merged current-episode filter and cleaning-result normalized findings."""
+        try:
+            findings = service.episode_normalized_events(project_id, episode_index)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return [converted_finding_to_dict(finding) for finding in findings]
+
     class TimelineReplayRequest(BaseModel):
         reference: str | None = None
         model: str | None = None
@@ -1522,7 +1535,7 @@ def create_app(
 
     @project_router.patch(
         "/api/projects/{project_id}/episodes/{episode_index}/decision",
-        response_model=EpisodeQualityResult,
+        response_model=EpisodeDecisionResponse,
     )
     def decision(
         project_id: str,
@@ -1530,18 +1543,25 @@ def create_app(
         request: EpisodeDecisionRequest,
         http_request: Request,
         background: BackgroundTasks,
-    ) -> EpisodeQualityResult:
+    ) -> EpisodeDecisionResponse:
         try:
             # 留痕只认 authtoken cookie。认不出人也要放行 —— 记成匿名, 而不是拦住这次操作。
             actor = resolve_actor(http_request.cookies.get(AUTH_COOKIE))
-            updated = service.update_episode_decision(
-                project_id, episode_index, request, actor
+            timeline_producer = labeling.current_producer_snapshot(project_id, episode_index)
+            updated, review_sync = service.decide_episode(
+                project_id,
+                episode_index,
+                request,
+                actor,
+                timeline_producer=timeline_producer,
             )
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ReviewTransitionError as error:
             # 409 而不是 400: 请求本身没写错, 是它和当前审核状态冲突了。
             raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
         if updated.status == "passed":
             # 「通过即传」。挂后台: 一次 approve 该秒回, 不该等几十兆的导出上传。
             background.add_task(
@@ -1549,7 +1569,10 @@ def create_app(
                 project_id,
                 token=token_from_cookies(http_request.cookies),
             )
-        return updated
+        return EpisodeDecisionResponse(
+            **updated.model_dump(),
+            review_sync=review_sync,  # type: ignore[arg-type]
+        )
 
     @app.get("/api/artifacts/{filename}")
     def artifact(filename: str, exp: int = 0, sig: str = "") -> FileResponse:

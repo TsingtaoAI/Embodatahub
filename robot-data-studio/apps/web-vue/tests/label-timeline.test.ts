@@ -173,7 +173,7 @@ test('loads legacy view, produces timeline, replays and downloads an export', as
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
-    if (url.includes('/filters/normalized')) {
+    if (url.includes('/filters/normalized') || url.includes('/normalized-events')) {
       return new Response(JSON.stringify([]))
     }
     if (url.includes('/evidence/artifact')) {
@@ -302,7 +302,7 @@ test('surfaces API failures without changing the selected episode', async () => 
     if (method === 'POST' && url.endsWith('/label-timeline')) {
       return new Response(JSON.stringify({ detail: 'produce denied' }), { status: 400 })
     }
-    if (url.includes('/filters/normalized')) {
+    if (url.includes('/filters/normalized') || url.includes('/normalized-events')) {
       return new Response(JSON.stringify([]))
     }
     if (url.includes('/subtasks/legacy')) {

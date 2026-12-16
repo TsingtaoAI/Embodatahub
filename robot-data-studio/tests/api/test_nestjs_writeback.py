@@ -19,6 +19,11 @@ from robot_data_studio.quality.models import (
     CleaningConfig,
     CleaningSummary,
     EpisodeQualityResult,
+    EpisodeReview,
+    ReviewBasisEvent,
+    ReviewProducerSnapshot,
+    ReviewVlmSnapshot,
+    StageDecision,
 )
 
 PROJECT_UUID = "6d1a5b3c-9f2e-4a71-8c04-2b7e5f0a1d38"
@@ -465,3 +470,238 @@ def test_label_timeline_summary_uses_the_existing_subtasks_channel(
     subtasks = sent[0][1]["episodes"][0]["subtasks"]
     assert subtasks[-1] == summary
     assert subtasks[0]["prompt"] == "click the bell"
+
+
+def _review_with_trace() -> EpisodeReview:
+    producer = ReviewProducerSnapshot(
+        source="audit_event",
+        kind="vlm",
+        name="vlm-checker",
+        version="2.0",
+        model_name="gpt-4o-mini",
+        model_version="2026-01",
+        prompt_version="prompt-v3",
+    )
+    decision = StageDecision(
+        action="verify",
+        actor={
+            "uuid": "u-1",
+            "name": "Reviewer",
+            "email": "reviewer@example.com",
+            "role": "USER",
+            "anonymous": False,
+        },
+        at="2026-01-02T03:04:05Z",
+        note="checked",
+        basis_event_ids=["evt-1"],
+        basis_events=[
+            ReviewBasisEvent(
+                event_id="evt-1",
+                code="state_action_alignment",
+                severity="warn",
+                summary="drift",
+                start_seconds=1.0,
+                end_seconds=2.0,
+                producer=producer,
+            )
+        ],
+        producer_snapshots=[producer],
+        vlm_snapshot=ReviewVlmSnapshot(
+            provider="OpenAI",
+            model="gpt-4o-mini",
+            model_version="2026-01",
+            prompt_version="sha256:" + "a" * 64,
+        ),
+        effective_status="review",
+        gate_denial_reasons=[],
+    )
+    return EpisodeReview(verification=decision)
+
+
+def test_writeback_serializes_review_trace_without_overloading_review_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+    cleaning = _cleaning()
+    result = cleaning.results[0].model_copy(
+        update={"review": _review_with_trace(), "review_note": "keep me"}
+    )
+    cleaning = cleaning.model_copy(update={"results": [result]})
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=cleaning,
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+    )
+
+    payload = sent[0][1]["cleaningResults"][0]
+    assert payload["reviewNote"] == "keep me"
+    trace = payload["reviewTrace"]
+    assert set(trace) == {"verification", "approval", "manual"}
+    assert trace["verification"]["action"] == "verify"
+    assert trace["verification"]["effective_status"] == "review"
+    assert trace["verification"]["basis_events"][0]["producer"]["model_version"] == "2026-01"
+    assert trace["verification"]["vlm_snapshot"]["prompt_version"] == "sha256:" + "a" * 64
+    assert trace["approval"] is None
+    assert trace["manual"] is None
+
+
+def test_decision_sync_sends_updated_trace_and_reports_synced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from robot_data_studio.identity import Actor
+    from robot_data_studio.quality.models import EpisodeDecisionRequest
+    from robot_data_studio.quality.store import build_summary
+
+    service, project, sent = _service_with_one_project(tmp_path, monkeypatch)
+    filter_summary = FilterSummary(
+        dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+    )
+    service._filter_summary_store(project.id).write_text(
+        filter_summary.model_dump_json(), encoding="utf-8"
+    )
+    reader = service.reader(project.id)
+    seed = EpisodeQualityResult(
+        episode_index=0,
+        score=0.5,
+        status="review",
+        source="auto",
+        per_attribute_scores={},
+        findings=[],
+        updated_at="2026-01-01T00:00:00Z",
+    )
+    service._cleaning_store(project.id).save(
+        build_summary(
+            reader.list_episodes(),
+            [seed],
+            CleaningConfig(),
+            service._scorer.scorer_version,
+        )
+    )
+    actor = Actor(uuid="u-1", name="Reviewer", anonymous=False)
+
+    updated, sync = service.decide_episode(
+        project.id,
+        0,
+        EpisodeDecisionRequest(action="verify", note="checked"),
+        actor,
+    )
+
+    assert sync == {"status": "synced"}
+    assert updated.review is not None
+    assert updated.review.verification is not None
+    assert updated.review.verification.effective_status == "review"
+    assert len(sent) == 1
+    sent_result = sent[0]["cleaning_summary"].results[0]
+    assert sent_result.review is not None
+    assert sent_result.review.verification is not None
+    assert sent_result.review.verification.actor == actor
+
+
+def test_decision_sync_failure_keeps_local_trace_and_can_retry_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from robot_data_studio.identity import Actor
+    from robot_data_studio.projects import service as service_module
+    from robot_data_studio.quality.models import EpisodeDecisionRequest
+    from robot_data_studio.quality.store import build_summary
+
+    service, project, sent = _service_with_one_project(tmp_path, monkeypatch)
+    filter_summary = FilterSummary(
+        dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+    )
+    service._filter_summary_store(project.id).write_text(
+        filter_summary.model_dump_json(), encoding="utf-8"
+    )
+    reader = service.reader(project.id)
+    service._cleaning_store(project.id).save(
+        build_summary(
+            reader.list_episodes(),
+            [
+                EpisodeQualityResult(
+                    episode_index=0,
+                    score=0.5,
+                    status="review",
+                    source="auto",
+                    per_attribute_scores={},
+                    findings=[],
+                    updated_at="2026-01-01T00:00:00Z",
+                )
+            ],
+            CleaningConfig(),
+            service._scorer.scorer_version,
+        )
+    )
+
+    def fail(**_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("main site unavailable")
+
+    monkeypatch.setattr(service_module, "save_structured_results", fail)
+    actor = Actor(uuid="u-1", name="Reviewer", anonymous=False)
+    updated, sync = service.decide_episode(
+        project.id,
+        0,
+        EpisodeDecisionRequest(action="verify", note="checked"),
+        actor,
+    )
+    assert sync == {"status": "failed", "error": "main site unavailable"}
+    assert updated.review is not None and updated.review.verification is not None
+
+    persisted = service.cleaning_summary(project.id).results[0]
+    assert persisted.review is not None and persisted.review.verification is not None
+    assert persisted.review.verification.note == "checked"
+
+    monkeypatch.setattr(
+        service_module,
+        "save_structured_results",
+        lambda **kwargs: sent.append(kwargs) or {},
+    )
+    retried = service.sync_cleaning_results(project.id)
+    assert retried == {"status": "synced"}
+    assert len(sent) == 1
+    retried_review = sent[0]["cleaning_summary"].results[0].review
+    assert retried_review is not None and retried_review.verification is not None
+
+
+def test_unregistered_project_reports_skipped_sync_without_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from robot_data_studio.identity import Actor
+    from robot_data_studio.quality.models import EpisodeDecisionRequest
+    from robot_data_studio.quality.store import build_summary
+
+    service, project, sent = _service_with_one_project(tmp_path, monkeypatch)
+    service._nestjs_dataset_uuids.pop(project.id, None)
+    reader = service.reader(project.id)
+    service._cleaning_store(project.id).save(
+        build_summary(
+            reader.list_episodes(),
+            [
+                EpisodeQualityResult(
+                    episode_index=0,
+                    score=0.5,
+                    status="review",
+                    source="auto",
+                    per_attribute_scores={},
+                    findings=[],
+                    updated_at="2026-01-01T00:00:00Z",
+                )
+            ],
+            CleaningConfig(),
+            service._scorer.scorer_version,
+        )
+    )
+    updated, sync = service.decide_episode(
+        project.id,
+        0,
+        EpisodeDecisionRequest(action="verify"),
+        Actor(uuid="u-1", anonymous=False),
+    )
+    assert sync["status"] == "skipped"
+    assert sent == []
+    assert updated.review is not None

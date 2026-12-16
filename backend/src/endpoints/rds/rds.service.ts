@@ -157,6 +157,7 @@ function cleaningResultEntityToDto(entity: RdsCleaningResultEntity): RdsCleaning
         perAttributeScores: entity.perAttributeScores,
         findings: entity.findings,
         reviewNote: entity.reviewNote,
+        reviewTrace: entity.reviewTrace ?? null,
         scorerVersion: entity.scorerVersion,
     };
 }
@@ -275,6 +276,7 @@ export class RdsService {
                     entity.perAttributeScores = r.perAttributeScores ?? null;
                     entity.findings = r.findings ?? null;
                     entity.reviewNote = r.reviewNote ?? null;
+                    entity.reviewTrace = r.reviewTrace ?? null;
                     entity.scorerVersion = r.scorerVersion;
                     return entity;
                 });

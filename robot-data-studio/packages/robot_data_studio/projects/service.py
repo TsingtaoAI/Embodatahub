@@ -54,7 +54,12 @@ from robot_data_studio.quality.filter_service import (
     ProgressCallback,
     infer_gripper_indices,
 )
-from robot_data_studio.quality.models import utc_now
+from robot_data_studio.quality.models import CleaningStatus, ReviewAction, utc_now
+from robot_data_studio.quality.review_trace import (
+    ReviewTraceParts,
+    build_review_trace_parts,
+    finding_matches_episode,
+)
 from robot_data_studio.quality.store import CleaningStateStore, VlmSettingsStore, build_summary
 from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
 from robot_data_studio.reports import ReportSignals, build_report_signals
@@ -97,27 +102,61 @@ def _is_uuid(value: str) -> bool:
     return True
 
 
+def _build_stage_decision(
+    *,
+    action: ReviewAction,
+    actor: Actor,
+    request: EpisodeDecisionRequest,
+    trace: ReviewTraceParts | None,
+    effective_status: CleaningStatus | None,
+    gate_denial_reasons: tuple[str, ...],
+) -> StageDecision:
+    return StageDecision(
+        action=action,
+        actor=actor,
+        at=utc_now(),
+        note=request.note,
+        basis_event_ids=list(trace.basis_event_ids) if trace else [],
+        basis_events=list(trace.basis_events) if trace else [],
+        producer_snapshots=list(trace.producer_snapshots) if trace else [],
+        vlm_snapshot=trace.vlm_snapshot if trace else None,
+        effective_status=effective_status,
+        gate_denial_reasons=list(gate_denial_reasons),
+    )
+
+
 def _advance_review(
     current: EpisodeReview | None,
     request: EpisodeDecisionRequest,
     actor: Actor,
+    *,
+    trace: ReviewTraceParts | None = None,
+    effective_status: CleaningStatus | None = None,
+    gate_denial_reasons: tuple[str, ...] = (),
 ) -> EpisodeReview:
     review = current or EpisodeReview()
     if request.action is None:
         # 老接口: 一次直接裁决, 记进 manual 槽。"excluded" 以外的取值都算收下。
-        decision = StageDecision(
+        decision = _build_stage_decision(
             action="reject" if request.status == "excluded" else "approve",
             actor=actor,
-            at=utc_now(),
-            note=request.note,
+            request=request,
+            trace=trace,
+            effective_status=effective_status,
+            gate_denial_reasons=gate_denial_reasons,
         )
         return review.model_copy(update={"manual": decision})
 
     stage = review.stage
     if request.action not in _ALLOWED_ACTIONS[stage]:
         raise ReviewTransitionError(f"Cannot {request.action} an episode under review {stage!r}")
-    decision = StageDecision(
-        action=request.action, actor=actor, at=utc_now(), note=request.note
+    decision = _build_stage_decision(
+        action=request.action,
+        actor=actor,
+        request=request,
+        trace=trace,
+        effective_status=effective_status,
+        gate_denial_reasons=gate_denial_reasons,
     )
     if request.action == "verify":
         return review.model_copy(update={"verification": decision})
@@ -970,6 +1009,8 @@ class ProjectService:
         episode_index: int,
         request: EpisodeDecisionRequest,
         actor: Actor | None = None,
+        *,
+        timeline_producer: dict[str, object] | None = None,
     ) -> EpisodeQualityResult:
         reader = self.reader(project_id)
         reader.episode(episode_index)
@@ -977,7 +1018,20 @@ class ProjectService:
         by_index = {result.episode_index: result for result in summary.results}
         existing = by_index[episode_index]
         actor = actor or ANONYMOUS
-        review = _advance_review(existing.review, request, actor)
+        citation_ids = list(request.basis_event_ids or [])
+        findings = (
+            self.episode_normalized_events(project_id, episode_index)
+            if citation_ids
+            else []
+        )
+        trace = build_review_trace_parts(
+            basis_event_ids=citation_ids,
+            findings=findings,
+            project_id=project_id,
+            episode_index=episode_index,
+            vlm_config=summary.config.vlm,
+            timeline_producer=timeline_producer,
+        )
         # 核验不改 status: 它只是「我看过了」, 不构成对数据的裁决。真要改 status 的是
         # 批准(收下)和驳回(剔除) —— 这样一集原本 passed 的数据不会被核验降级回 review。
         status = request.status
@@ -993,6 +1047,15 @@ class ProjectService:
             {"status": requested_status},
             provenance_by_episode_id.get(str(episode_index), {}),
             relevant_signals=_EXPORT_REQUIRED_SIGNALS,
+        )
+        denial_reasons = tuple(reasons) if status != requested_status else ()
+        review = _advance_review(
+            existing.review,
+            request,
+            actor,
+            trace=trace,
+            effective_status=status,
+            gate_denial_reasons=denial_reasons,
         )
         note = request.note
         if status != requested_status:
@@ -1074,6 +1137,30 @@ class ProjectService:
             dataset_id=project_id,
         )
         return findings if findings is not None else []
+
+    def cleaning_state_normalized(self, project_id: str) -> list[ConvertedFinding]:
+        self.project(project_id)
+        findings = self._cleaning_store(project_id).load_normalized(
+            project_id=project_id,
+            run_id="cleaning-state",
+            dataset_id=project_id,
+        )
+        return findings if findings is not None else []
+
+    def episode_normalized_events(
+        self, project_id: str, episode_index: int
+    ) -> list[ConvertedFinding]:
+        self.project(project_id)
+        self.reader(project_id).episode(episode_index)
+        findings = [
+            *self.filter_summary_normalized(project_id),
+            *self.cleaning_state_normalized(project_id),
+        ]
+        return [
+            finding
+            for finding in findings
+            if finding_matches_episode(finding, project_id, episode_index)
+        ]
 
     def filter_detail(self, project_id: str, stage_id: str, episode_index: int) -> FilterDetail:
         self.reader(project_id).episode(episode_index)
@@ -1209,6 +1296,65 @@ class ProjectService:
         filters: FilterRun,
         timeline_summaries: dict[int, dict] | None,
     ) -> dict[str, object]:
+        return self._write_structured_result_summaries(
+            project_id,
+            cleaning.summary,
+            filters.summary,
+            timeline_summaries,
+        )
+
+    def sync_cleaning_results(self, project_id: str) -> dict[str, object]:
+        """Synchronize the current cleaning summary and its review trace to RDS."""
+        if not self._nestjs_dataset_uuids.get(project_id):
+            return {"status": "skipped", "reason": "dataset is not registered in NestJS"}
+        if not self.project_uuid(project_id):
+            logger.warning(
+                "项目 %s 没有主站 project_uuid, 跳过结构化结果回写", project_id
+            )
+            return {"status": "skipped", "reason": "project has no main-site project_uuid"}
+        try:
+            cleaning_summary = self.cleaning_summary(project_id)
+            filter_summary = self.filter_summary(project_id)
+        except Exception as error:
+            logger.warning(
+                "Failed to load structured results to sync for project %s",
+                project_id,
+                exc_info=True,
+            )
+            return {"status": "failed", "error": str(error) or error.__class__.__name__}
+        return self._write_structured_result_summaries(
+            project_id,
+            cleaning_summary,
+            filter_summary,
+            self._timeline_summaries.get(project_id),
+        )
+
+    def decide_episode(
+        self,
+        project_id: str,
+        episode_index: int,
+        request: EpisodeDecisionRequest,
+        actor: Actor | None = None,
+        *,
+        timeline_producer: dict[str, object] | None = None,
+    ) -> tuple[EpisodeQualityResult, dict[str, object]]:
+        """Apply an accepted decision locally, then sync its trace to the main site."""
+        updated = self.update_episode_decision(
+            project_id,
+            episode_index,
+            request,
+            actor,
+            timeline_producer=timeline_producer,
+        )
+        return updated, self.sync_cleaning_results(project_id)
+
+    def _write_structured_result_summaries(
+        self,
+        project_id: str,
+        cleaning_summary: CleaningSummary,
+        filter_summary: FilterSummary,
+        timeline_summaries: dict[int, dict] | None,
+    ) -> dict[str, object]:
         nestjs_dataset_uuid = self._nestjs_dataset_uuids.get(project_id)
         if not nestjs_dataset_uuid:
             return {"status": "skipped", "reason": "dataset is not registered in NestJS"}
@@ -1229,8 +1375,8 @@ class ProjectService:
             save_structured_results(
                 dataset_uuid=nestjs_dataset_uuid,
                 episodes=episodes,
-                cleaning_summary=cleaning.summary,
-                filter_summary=filters.summary,
+                cleaning_summary=cleaning_summary,
+                filter_summary=filter_summary,
                 project_uuid=project_uuid,
                 # 主站 saveResults 对每一集强制要求 origin; 未声明来源的集会在
                 # save_structured_results 里直接拒绝, 而不是发出去被 400 吞掉。
