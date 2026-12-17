@@ -30,7 +30,7 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ValidationError
-from robot_data_studio import identity
+from robot_data_studio import episode_media, identity
 from robot_data_studio.api_auth import (
     build_admin_guard,
     build_dataset_authorizer,
@@ -338,6 +338,13 @@ def create_app(
         return (
             f"/api/artifacts/{filename}"
             f"?exp={expires}&sig={_artifact_signature(filename, expires)}"
+        )
+
+    def _episode_video_url(
+        project_id: str, episode_index: int, camera: str
+    ) -> tuple[str, int]:
+        return episode_media.build_media_url(
+            sign_secret, project_id, episode_index, camera
         )
 
     # ── 归档 sweep 的后台任务 ───────────────────────────────────────────
@@ -1037,6 +1044,33 @@ def create_app(
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/video-url",
+        response_model=episode_media.VideoUrlResponse,
+    )
+    def episode_video_url(
+        project_id: str,
+        episode_index: int,
+        camera: str = Query(min_length=1),
+    ) -> episode_media.VideoUrlResponse:
+        try:
+            episode_media.resolve_video(
+                service.reader(project_id), episode_index, camera, fs_roots
+            )
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        url, expires = _episode_video_url(project_id, episode_index, camera)
+        return episode_media.VideoUrlResponse(
+            url=url,
+            camera=camera,
+            expires_at=expires,
+            boundary=episode_media.SHARED_FILE_BOUNDARY,
+        )
+
     @project_router.get("/api/projects/{project_id}/episodes/{episode_index}/frames")
     def frames(project_id: str, episode_index: int):
         try:
@@ -1663,6 +1697,56 @@ def create_app(
         return EpisodeDecisionResponse(
             **updated.model_dump(),
             review_sync=review_sync,  # type: ignore[arg-type]
+        )
+
+    @app.get("/api/episode-media")
+    def episode_media_stream(
+        request: Request,
+        project_id: str = Query(min_length=1),
+        episode_index: int = Query(ge=0),
+        camera: str = Query(min_length=1),
+        exp: int = 0,
+        sig: str = "",
+    ) -> StreamingResponse:
+        if not episode_media.verify_signature(
+            sign_secret, project_id, episode_index, camera, exp, sig
+        ):
+            raise HTTPException(status_code=403, detail="媒体链接无效或已过期")
+        try:
+            resolved = episode_media.resolve_video(
+                service.reader(project_id), episode_index, camera, fs_roots
+            )
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except PermissionError as error:
+            raise HTTPException(status_code=403, detail=str(error)) from error
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+        size = resolved.path.stat().st_size
+        try:
+            byte_range = episode_media.parse_byte_range(request.headers.get("range"), size)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=416,
+                detail=str(error),
+                headers={"Content-Range": f"bytes */{size}"},
+            ) from error
+        length = size if byte_range is None else byte_range.length
+        headers = {
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(length),
+            "Cache-Control": "private, no-store",
+        }
+        status_code = 200
+        if byte_range is not None:
+            headers["Content-Range"] = f"bytes {byte_range.start}-{byte_range.end}/{size}"
+            status_code = 206
+        return StreamingResponse(
+            episode_media.iter_video_bytes(resolved.path, byte_range),
+            status_code=status_code,
+            media_type=episode_media.media_type(resolved.path),
+            headers=headers,
         )
 
     @app.get("/api/artifacts/{filename}")

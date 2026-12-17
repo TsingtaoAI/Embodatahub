@@ -38,6 +38,13 @@ export type Episode = {
   video_end_seconds: Record<string, number>;
 };
 
+export type EpisodeVideoUrl = {
+  url: string;
+  camera: string;
+  expires_at: number;
+  boundary: string;
+};
+
 export type EpisodeSubtask = {
   start_frame: number;
   end_frame: number;

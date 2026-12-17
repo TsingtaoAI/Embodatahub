@@ -347,6 +347,32 @@ content-addressed package; it never replaces the current reference. The replay r
 may override `model`, `model_version`, `prompt_version` or `taxonomy_version`, and an
 unregistered version is reported as unavailable instead of being silently substituted.
 
+## Linked playback in the quality workbench
+
+The quality workbench renders v1 annotation items and normalized audit events on a
+single episode-relative seconds clock together with raw camera video and the available
+state curve. Clicking a stage, subgoal, mistake, recovery, instruction verification or
+audit event moves the shared cursor, seeks the video when a camera is determinable,
+highlights the item interval on the available curve and selects the same evidence in the
+evidence panel. Dragging the ruler updates all views through animation-frame throttling
+without refetching timeline, event or episode data.
+
+v1 items have no stable id, camera or filter stage of their own. Track identity is
+`${kind}:${index}` for annotation items and `event_id` for audit events; regeneration
+rebuilds selection rather than preserving a false cross-version identity. A frame-only
+item uses its explicit camera or the single declared camera key. With multiple cameras
+and no camera in the evidence, the workbench reports `camera-unavailable` instead of
+guessing. An item carrying a filter stage highlights the filter-detail curve; an unstaged
+item uses the episode report curve when present. When neither curve exists the reason is
+shown explicitly. The raw video file may be shared by multiple episodes through time
+offsets, so playback does not claim byte-level episode isolation.
+
+All timeline interactions are read-only. They do not modify cleaning results, review
+decisions, the stored timeline, archive state or audit events. Constructed 20-minute
+fixtures verify responsiveness and event-click behavior only; they are functional
+verification and make no accuracy claim. Golden-set metrics remain `unavailable` /
+`unverified` until a human-labeled golden set exists.
+
 ## Acceptance corpus and unavailable metrics
 
 The constructed corpus lives in `tests/acceptance/fixtures/label_timeline/` and is

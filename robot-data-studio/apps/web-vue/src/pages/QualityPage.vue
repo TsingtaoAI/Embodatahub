@@ -17,6 +17,7 @@ import FindingFilters from '../components/quality/FindingFilters.vue'
 import FilterDetailView from '../components/quality/FilterDetail.vue'
 import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
 import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
+import LinkedAnnotationTimeline from '../components/quality/LinkedAnnotationTimeline.vue'
 import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
 import EvidencePanel from '../components/quality/EvidencePanel.vue'
 import type { EvidenceSelection } from '../components/quality/evidenceSelection'
@@ -24,7 +25,9 @@ import { buildSignalHighlightBand } from '../components/quality/signalInterval'
 import {
   getEpisodeNormalizedEvents,
   getFilterDetail,
+  getLabelTimeline,
   getNormalizedEvents,
+  getReportSignals,
   saveFilterConfig,
   uploadKinematicsUrdf,
   type FilterConfig,
@@ -38,6 +41,7 @@ import ArchivePanel from '../components/quality/ArchivePanel.vue'
 import { useArchive } from '../composables/useArchive'
 import { useDatasetExport } from '../composables/useDatasetExport'
 import { useEpisodeReplay } from '../composables/useEpisodeReplay'
+import { useAnnotationClock } from '../composables/useAnnotationClock'
 import { useCleaning } from '../composables/useCleaning'
 import type { Translation } from '../i18n'
 
@@ -349,6 +353,24 @@ const archiveState = useArchive(
 const selectedEpisode = computed(() =>
   (episodes.data.value ?? []).find((episode) => episode.episode_index === selectedIndex.value),
 )
+const annotationClock = useAnnotationClock({
+  durationSeconds: computed(() => selectedEpisode.value?.duration_seconds ?? null),
+  frameCount: computed(() => selectedEpisode.value?.length ?? null),
+  fps: computed(() => props.project?.dataset.fps ?? null),
+})
+const labelTimeline = useQuery({
+  queryKey: computed(() => ['label-timeline', props.project?.id, selectedIndex.value]),
+  queryFn: () => getLabelTimeline(props.project!.id, selectedIndex.value!),
+  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
+  retry: false,
+})
+const reportSignals = useQuery({
+  queryKey: computed(() => ['report-signals', props.project?.id, selectedIndex.value]),
+  queryFn: () => getReportSignals(props.project!.id, selectedIndex.value!),
+  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
+  retry: false,
+})
+watch([() => props.project?.id, selectedIndex], () => annotationClock.reset())
 const highlightBand = computed(() =>
   buildSignalHighlightBand(evidenceSelection.value, {
     episodeDurationSeconds: selectedEpisode.value?.duration_seconds ?? null,
@@ -576,6 +598,18 @@ watch(
         <Button :loading="replay.build.isPending.value" @click="startReplay">
           {{ copy.viewer.replay }}
         </Button>
+        <LinkedAnnotationTimeline
+          :project-id="project.id"
+          :episode="selectedEpisode"
+          :timeline="labelTimeline.data.value ?? null"
+          :events="episodeNormalizedEvents.data.value ?? []"
+          :report-signals="reportSignals.data.value ?? null"
+          :selection="evidenceSelection"
+          :clock="annotationClock"
+          :copy="copy"
+          @select="selectEvidence"
+          @stage="openFilter"
+        />
         <NormalizedEventList
           :copy="copy"
           :entries="normalizedEvents.data.value ?? []"

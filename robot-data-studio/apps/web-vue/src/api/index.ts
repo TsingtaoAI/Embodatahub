@@ -12,6 +12,7 @@ import type {
   Project,
   FormatInfo,
   Episode,
+  EpisodeVideoUrl,
   CleaningStatus,
   ReviewAction,
   EpisodeQualityResult,
@@ -153,6 +154,12 @@ export function importDataset(
 
 export function listEpisodes(projectId: string) {
   return request<Episode[]>(`/api/projects/${projectId}/episodes?limit=500`);
+}
+
+export function getEpisodeVideoUrl(projectId: string, episodeIndex: number, camera: string) {
+  return request<EpisodeVideoUrl>(
+    `/api/projects/${projectId}/episodes/${episodeIndex}/video-url?camera=${encodeURIComponent(camera)}`,
+  );
 }
 
 export function getReportSignals(projectId: string, episodeIndex: number) {
