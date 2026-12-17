@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -15,9 +15,10 @@ from pydantic import BaseModel, Field
 from robot_data_studio.formats.mapped_hdf5 import fieldmap_path
 from robot_data_studio.formats.mcap_reader import fieldmap_path as mcap_fieldmap_path
 from robot_data_studio.formats.registry import FormatRegistry
+from robot_data_studio.formats.rosbag2_reader import rosbag2_fieldmap_path
 
 HDF5_SUFFIXES = (".hdf5", ".h5")
-DATASET_FILE_SUFFIXES = HDF5_SUFFIXES + (".mcap",)
+DATASET_FILE_SUFFIXES = HDF5_SUFFIXES + (".mcap", ".db3")
 
 
 class ScannedDataset(BaseModel):
@@ -113,7 +114,7 @@ class MetadataScanner:
             truncated = True
         return ScanResult(
             root=str(base),
-            scanned_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            scanned_at=datetime.now(UTC).isoformat(timespec="seconds"),
             total_size_bytes=sum(row.size_bytes for row in rows),
             dataset_count=sum(1 for row in rows if row.kind == "dataset"),
             unmapped_count=sum(1 for row in rows if row.kind != "dataset"),
@@ -151,17 +152,21 @@ class MetadataScanner:
         """单个文件能否独立被某个 adapter 打开(用于判断"文件即数据集"还是"文件只是一集")。"""
         try:
             self.registry.open_dataset(str(path))
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
         return True
 
     def _inspect(self, path: Path) -> ScannedDataset | None:
         # 两种 sidecar 文件名不同, 但对用户来说都只是「这份数据集配过映射」。
-        has_fieldmap = fieldmap_path(path).is_file() or mcap_fieldmap_path(path).is_file()
+        has_fieldmap = (
+            fieldmap_path(path).is_file()
+            or mcap_fieldmap_path(path).is_file()
+            or rosbag2_fieldmap_path(path).is_file()
+        )
         size_bytes = _path_size(path)
         try:
             metadata = self.registry.open_dataset(str(path)).metadata()
-        except Exception as error:  # 探任意用户目录, 单个条目的异常不能拖垮整次扫描
+        except Exception as error:  # noqa: BLE001 - 探任意用户目录, 异常不能拖垮整次扫描
             if not (_looks_like_hdf5(path) or (path.is_dir() and _dir_has_hdf5(path))):
                 return None
             return ScannedDataset(

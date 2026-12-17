@@ -1,9 +1,8 @@
 import io
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 import pytest
-
 from robot_data_studio.formats.mcap_reader import (
     McapDatasetAdapter,
     McapFieldMapping,
@@ -15,11 +14,11 @@ from robot_data_studio.formats.registry import FormatRegistry
 pytest.importorskip("mcap")
 pytest.importorskip("mcap_ros2")
 
-from mcap.reader import make_reader  # noqa: E402
-from mcap.well_known import MessageEncoding, SchemaEncoding  # noqa: E402
-from mcap.writer import Writer  # noqa: E402
-from mcap_ros2._cdr import CdrWriter  # noqa: E402
-from mcap_ros2.decoder import DecoderFactory  # noqa: E402
+from mcap.reader import make_reader
+from mcap.well_known import MessageEncoding, SchemaEncoding
+from mcap.writer import Writer
+from mcap_ros2._cdr import CdrWriter
+from mcap_ros2.decoder import DecoderFactory
 
 JOINT_STATE_DEF = """std_msgs/Header header
 string[] name
@@ -83,6 +82,10 @@ def write_bag(
     action_topic: str | None = None,
     action_schema: str = "sensor_msgs/msg/JointState",
     action_payload: Callable[[int], bytes] | None = None,
+    action_frames: int | None = None,
+    action_period_ns: int | None = None,
+    extra_topic: str | None = None,
+    extra_timestamps: list[int] | None = None,
     start_ns: int = 1_000_000_000,
 ) -> Path:
     """按给定周期写一段 ros2 profile 的 mcap。
@@ -113,16 +116,17 @@ def write_bag(
         action_channel = writer.register_channel(
             topic=action_topic, message_encoding=MessageEncoding.CDR, schema_id=schema_id
         )
+    entries: list[tuple[int, int, int, bytes, int]] = []
     for index in range(frames):
         stamp = start_ns + index * period_ns
-        writer.add_message(
-            channel_id=state_channel,
-            log_time=stamp,
-            publish_time=stamp,
-            data=_joint_state([float(index), float(index) * 2]),
-            sequence=index,
+        entries.append(
+            (stamp, 0, state_channel, _joint_state([float(index), float(index) * 2]), index)
         )
-        if action_channel is not None:
+    if action_channel is not None:
+        action_total = frames if action_frames is None else action_frames
+        action_period = period_ns if action_period_ns is None else action_period_ns
+        for index in range(action_total):
+            stamp = start_ns + index * action_period
             # 载荷要和话题声明的 schema 对得上; 对不上是坏包, 由测试显式构造。
             if action_payload is not None:
                 data = action_payload(index)
@@ -130,13 +134,27 @@ def write_bag(
                 data = _twist(float(index), -float(index))
             else:
                 data = _joint_state([float(index), -float(index)])
-            writer.add_message(
-                channel_id=action_channel,
-                log_time=stamp,
-                publish_time=stamp,
-                data=data,
-                sequence=index,
-            )
+            entries.append((stamp, 1, action_channel, data, index))
+    if extra_topic and extra_timestamps:
+        extra_schema = writer.register_schema(
+            name="std_msgs/msg/String",
+            encoding=SchemaEncoding.ROS2,
+            data=b"string data\n",
+        )
+        extra_channel = writer.register_channel(
+            topic=extra_topic, message_encoding=MessageEncoding.CDR, schema_id=extra_schema
+        )
+        for index, stamp in enumerate(extra_timestamps):
+            entries.append((stamp, 2, extra_channel, b"\x00\x01\x00\x00\x00", index))
+    entries.sort(key=lambda item: item[0])
+    for stamp, _order, channel_id, data, index in entries:
+        writer.add_message(
+            channel_id=channel_id,
+            log_time=stamp,
+            publish_time=stamp,
+            data=data,
+            sequence=index,
+        )
     writer.finish()
     path.write_bytes(buffer.getvalue())
     return path
@@ -270,3 +288,43 @@ def test_registry_opens_a_bag_by_path_and_by_hint(tmp_path: Path):
     assert next(
         info for info in registry.list_formats() if info.id == "mcap_ros2"
     ).can_export is False
+
+
+def test_extra_longer_topic_does_not_change_episode_timeline(tmp_path: Path):
+    bag = write_bag(
+        tmp_path / "with_extra.mcap",
+        frames=10,
+        period_ns=100_000_000,
+        extra_topic="/camera/info",
+        extra_timestamps=[1_000_000_000 + index * 100_000_000 for index in range(16)],
+    )
+    adapter = McapDatasetAdapter(bag)
+
+    metadata = adapter.metadata()
+    assert metadata.fps == 10.0
+    assert metadata.total_frames == 10
+    episode = adapter.list_episodes()[0]
+    assert episode.length == 10
+    frames = adapter.read_episode_frames(0)
+    assert len(frames) == 10
+    assert frames[-1].observation_state == [9.0, 18.0]
+
+
+def test_state_and_action_spans_use_overlap_without_extra_frames(tmp_path: Path):
+    bag = write_bag(
+        tmp_path / "action_short.mcap",
+        frames=10,
+        action_topic="/arm/controller/command",
+        action_schema="geometry_msgs/msg/Twist",
+        action_frames=5,
+    )
+    adapter = McapDatasetAdapter(bag)
+
+    metadata = adapter.metadata()
+    assert metadata.fps == 10.0
+    assert metadata.total_frames == 5
+    assert adapter.list_episodes()[0].length == 5
+    frames = adapter.read_episode_frames(0)
+    assert len(frames) == 5
+    assert frames[-1].timestamp == 0.4
+    assert frames[-1].action[0] == 4.0

@@ -13,7 +13,16 @@ from robot_data_studio.formats.hdf5 import (
 )
 from robot_data_studio.formats.mapped_hdf5 import MappedHDF5DatasetAdapter
 from robot_data_studio.formats.mcap_reader import MCAP_AVAILABLE, McapDatasetAdapter
-from robot_data_studio.formats.models import DatasetAdapter, ExportResult, FormatInfo, conversion_report
+from robot_data_studio.formats.models import (
+    DatasetAdapter,
+    ExportResult,
+    FormatInfo,
+    conversion_report,
+)
+from robot_data_studio.formats.rosbag2_reader import (
+    ROSBAG2_AVAILABLE,
+    Rosbag2DatasetAdapter,
+)
 from robot_data_studio.formats.umi_zarr import UMIZarrDatasetAdapter, write_umi_zarr
 from robot_data_studio.lerobot.reader import LeRobotDatasetReader
 from robot_data_studio.quality.metadata_completeness import build_metadata_inspection_report
@@ -35,6 +44,9 @@ class FormatRegistry:
             "umi_zarr": UMIZarrDatasetAdapter,
             "mcap_ros2": McapDatasetAdapter,
             "mcap": McapDatasetAdapter,
+            "rosbag2_sqlite": Rosbag2DatasetAdapter,
+            "rosbag2": Rosbag2DatasetAdapter,
+            "db3": Rosbag2DatasetAdapter,
         }
         # mapped_hdf5 排最前: 用户显式写下的字段映射应当压过自动探测。
         # mcap 垫底: 它认的是 .mcap 后缀与文件头 magic, 不会和上面任何一种抢路径,
@@ -46,10 +58,11 @@ class FormatRegistry:
             ("robomimic_hdf5", RobomimicHDF5DatasetAdapter),
             ("umi_zarr", UMIZarrDatasetAdapter),
             ("mcap_ros2", McapDatasetAdapter),
+            ("rosbag2_sqlite", Rosbag2DatasetAdapter),
         ]
 
     @classmethod
-    def default(cls) -> "FormatRegistry":
+    def default(cls) -> FormatRegistry:
         return cls()
 
     def list_formats(self) -> list[FormatInfo]:
@@ -76,6 +89,14 @@ class FormatRegistry:
                 can_export=False,
                 requires_extra=not MCAP_AVAILABLE,
             ),
+            FormatInfo(
+                id="rosbag2_sqlite",
+                label="ROS2 rosbag2 (SQLite)",
+                profile="rosbag2",
+                can_import=True,
+                can_export=False,
+                requires_extra=not ROSBAG2_AVAILABLE,
+            ),
         ]
 
     def probe_dataset(self, path: str | Path) -> str | None:
@@ -88,7 +109,7 @@ class FormatRegistry:
                 result = reader.probe(path)
                 if result:
                     return fmt_id
-            except Exception:
+            except Exception:  # noqa: BLE001, S112
                 continue
         return None
 
@@ -103,7 +124,7 @@ class FormatRegistry:
             try:
                 if reader.probe(path):
                     return reader(path)
-            except Exception as error:
+            except Exception as error:  # noqa: BLE001
                 errors.append(str(error))
         detail = "; ".join(errors[-3:])
         raise UnsupportedDatasetFormat(f"Could not detect dataset format for {path}. {detail}".strip())
@@ -194,7 +215,7 @@ class FormatRegistry:
                 from robot_data_studio.formats.lerobot_writer import write_lerobot_dataset
 
                 return write_lerobot_dataset(adapter, episode_indexes, output_root, target_format)
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
         data_path = output_root / "frames.jsonl"
         with data_path.open("w", encoding="utf-8") as file:

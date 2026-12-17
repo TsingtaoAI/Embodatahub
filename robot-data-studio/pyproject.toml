@@ -21,6 +21,7 @@ dependencies = [
   "pydantic>=2.10,<3",
   "python-multipart>=0.0.20,<1",
   "pyarrow>=18,<20",
+  "pyyaml>=6,<7",
   "rerun-sdk>=0.33,<0.34",
   "uvicorn[standard]>=0.34,<1",
   "zarr>=2.18,<3",

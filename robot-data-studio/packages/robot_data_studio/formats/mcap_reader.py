@@ -12,8 +12,6 @@ action 各自有自己的发布频率, 往往不等长也不同步。下游(质�
 
 from __future__ import annotations
 
-import bisect
-import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,8 +19,20 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from robot_data_studio.formats.hdf5 import _as_float_list
 from robot_data_studio.formats.mapped_hdf5 import _natural_key
+from robot_data_studio.formats.ros_topic import (
+    ACTION_TOPIC_HINTS,
+    DEFAULT_FPS,
+    DEFAULT_MAX_FRAMES,
+    IMAGE_SCHEMAS,
+    STATE_TOPIC_HINTS,
+    VECTOR_EXTRACTORS,
+    EpisodeTimeline,
+    build_episode_timeline,
+    episode_bounds,
+    hold,
+    short_schema_name,
+)
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
 
 try:
@@ -37,13 +47,6 @@ except ImportError:  # 已在 pyproject 里声明依赖; 这里只保证装不�
 MAGIC = b"\x89MCAP0\r\n"
 FIELDMAP_FILENAME = "mcap_fieldmap.json"
 
-DEFAULT_FPS = 30.0
-MIN_FPS = 1.0
-MAX_FPS = 240.0
-# 一个 200k 帧的 episode 已经是 1 小时以上的 50Hz 数据; 再往上多半是 fps 估歪了,
-# 与其拼出几十 GB 的帧列表, 不如按上限截断。
-DEFAULT_MAX_FRAMES = 200_000
-
 _READ_ERRORS: tuple[type[BaseException], ...] = (
     (OSError, ValueError, McapError) if MCAP_AVAILABLE else (OSError, ValueError)
 )
@@ -51,59 +54,6 @@ _READ_ERRORS: tuple[type[BaseException], ...] = (
 
 class NotMcapProfile(ValueError):
     pass
-
-
-def _short_schema_name(schema_name: str) -> str:
-    """``sensor_msgs/msg/JointState`` 与 ``sensor_msgs/JointState`` 都归到 ``JointState``。"""
-    return schema_name.rsplit("/", 1)[-1]
-
-
-def _joint_state_vector(message: Any) -> list[float]:
-    # position 优先, 其次是 velocity/effort —— 三者取第一个非空的, 而不是拼在一起,
-    # 否则同一条话题在不同录包里会得出不同维度。
-    for attribute in ("position", "velocity", "effort"):
-        values = _as_float_list(getattr(message, attribute, None) or [])
-        if values:
-            return values
-    return []
-
-
-def _joint_trajectory_vector(message: Any) -> list[float]:
-    points = getattr(message, "points", None) or []
-    if not points:
-        return []
-    # 一条消息是一整段轨迹, 马上要执行的是首个路点 —— 取终点等于把未来也当成当前指令。
-    return _as_float_list(getattr(points[0], "positions", None) or [])
-
-
-def _twist_vector(message: Any) -> list[float]:
-    linear = getattr(message, "linear", None)
-    angular = getattr(message, "angular", None)
-    if linear is None or angular is None:
-        return []
-    return _as_float_list(
-        [linear.x, linear.y, linear.z, angular.x, angular.y, angular.z]
-    )
-
-
-def _float_multi_array_vector(message: Any) -> list[float]:
-    return _as_float_list(getattr(message, "data", None) or [])
-
-
-# 键是 schema 短名。只收这一组「本身就是定长向量」的消息类型: 别的类型要么需要专门的
-# 语义解读(轨迹、位姿), 要么根本没有动作含义, 硬套只会产出垃圾帧。
-_VECTOR_EXTRACTORS: dict[str, Any] = {
-    "JointState": _joint_state_vector,
-    "JointTrajectory": _joint_trajectory_vector,
-    "Twist": _twist_vector,
-    "Float64MultiArray": _float_multi_array_vector,
-    "Float32MultiArray": _float_multi_array_vector,
-}
-
-_IMAGE_SCHEMAS = {"Image", "CompressedImage"}
-
-_STATE_TOPIC_HINTS = re.compile(r"joint_state|/state|observation|proprio|feedback", re.I)
-_ACTION_TOPIC_HINTS = re.compile(r"cmd|command|action|target|traj|jog|setpoint", re.I)
 
 
 def fieldmap_path(root: str | Path) -> Path:
@@ -187,27 +137,6 @@ class _FileStats:
 
     channels: list[_ChannelInfo] = field(default_factory=list)
     counts: dict[int, int] = field(default_factory=dict)
-    start_ns: int = 0
-    end_ns: int = 0
-
-    @property
-    def span_seconds(self) -> float:
-        return max(0.0, (self.end_ns - self.start_ns) / 1e9)
-
-
-def _frame_count(span_seconds: float, fps: float, max_frames: int) -> int:
-    if span_seconds <= 0:
-        return 1
-    return max(1, min(math.floor(span_seconds * fps) + 1, max_frames))
-
-
-def _hold(times: list[int], values: list[list[float]], at: float) -> list[float]:
-    """取 ``at`` 时刻正在生效的那一条。
-
-    保持(而非插值)更贴近机器人实际行为: 两条指令之间机器人执行的确实是前一条。
-    """
-    position = bisect.bisect_right(times, at) - 1
-    return values[position if position >= 0 else 0]
 
 
 class McapDatasetAdapter:
@@ -219,6 +148,7 @@ class McapDatasetAdapter:
         self.root = Path(root).expanduser().resolve()
         self.mapping = mapping if mapping is not None else load_field_mapping(self.root)
         self._stats_cache: dict[Path, _FileStats | None] = {}
+        self._timeline_cache: dict[Path, EpisodeTimeline] = {}
         files = self._episode_files()
         if not files:
             raise NotMcapProfile(f"No .mcap files found under {self.root}")
@@ -272,8 +202,6 @@ class McapDatasetAdapter:
                             for channel in summary.channels.values()
                         ],
                         counts={int(k): int(v) for k, v in statistics.channel_message_counts.items()},
-                        start_ns=int(statistics.message_start_time),
-                        end_ns=int(statistics.message_end_time),
                     )
         except _READ_ERRORS:
             stats = None
@@ -284,7 +212,7 @@ class McapDatasetAdapter:
         return [
             channel
             for channel in stats.channels
-            if _short_schema_name(channel.schema_name) in _VECTOR_EXTRACTORS
+            if short_schema_name(channel.schema_name) in VECTOR_EXTRACTORS
             and stats.counts.get(channel.channel_id, 0) > 0
         ]
 
@@ -314,37 +242,83 @@ class McapDatasetAdapter:
             )
             return by_name or next((item for item in candidates if item is not exclude), None)
 
-        state = resolve(mapping.state_topic if mapping else None, _STATE_TOPIC_HINTS, None)
+        state = resolve(mapping.state_topic if mapping else None, STATE_TOPIC_HINTS, None)
         if state is None:
             raise NotMcapProfile(f"No state topic found in {path}")
         if mapping and mapping.action_topic:
-            action = resolve(mapping.action_topic, _ACTION_TOPIC_HINTS, None)
+            action = resolve(mapping.action_topic, ACTION_TOPIC_HINTS, None)
         else:
-            action = resolve(None, _ACTION_TOPIC_HINTS, state) or state
+            action = resolve(None, ACTION_TOPIC_HINTS, state) or state
         assert action is not None
         return state, action
 
-    def _resolve_fps(
-        self, stats: _FileStats, state: _ChannelInfo, action: _ChannelInfo
-    ) -> float:
-        """sidecar 没写 fps 就从消息数/时长反推。
+    def _timeline(self, path: Path) -> EpisodeTimeline:
+        """由 state/action 话题自身的时间戳决定采样网格, 不被其它话题拖偏。
 
-        直接默认 30 在 100Hz 的包上会把帧数砍掉三分之二, 还会让时间戳整体失真。
+        只扫这两路消息的原始时间戳, 不做 CDR 解码; 结果按文件缓存。
         """
-        if self.mapping and self.mapping.fps:
-            return float(self.mapping.fps)
-        span = stats.span_seconds
-        count = min(
-            stats.counts.get(state.channel_id, 0),
-            stats.counts.get(action.channel_id, 0),
+        cached = self._timeline_cache.get(path)
+        if cached is not None:
+            return cached
+        stats = self._stats(path)
+        if stats is None:
+            raise NotMcapProfile(f"Not a readable MCAP file: {path}")
+        state, action = self._resolve_topics(stats, path)
+        use_publish_time = bool(
+            self.mapping and self.mapping.timestamp_source == "publish_time"
         )
-        if span > 0 and count > 1:
-            # N 个采样点之间只有 N-1 个间隔, 用 N/span 会把频率系统性高估 —— 短录包里
-            # 能差出百分之十几, 采样网格随之整体错位。
-            estimate = (count - 1) / span
-            if MIN_FPS <= estimate <= MAX_FPS:
-                return round(estimate, 3)
-        return DEFAULT_FPS
+        topics = sorted({state.topic, action.topic})
+        times: dict[str, list[int]] = {topic: [] for topic in topics}
+        try:
+            with path.open("rb") as stream:
+                reader = make_reader(stream)
+                for _schema, channel, message in reader.iter_messages(topics=topics):
+                    collected = times.get(channel.topic)
+                    if collected is None:
+                        continue
+                    collected.append(
+                        int(message.publish_time if use_publish_time else message.log_time)
+                    )
+        except Exception as error:
+            raise NotMcapProfile(
+                f"Failed to read message timestamps in {path}: "
+                f"{type(error).__name__}: {error}"
+            ) from error
+        if not times[state.topic]:
+            raise NotMcapProfile(f"Topic {state.topic!r} carries no messages in {path}")
+        if not times[action.topic]:
+            raise NotMcapProfile(f"Topic {action.topic!r} carries no messages in {path}")
+        start_ns, end_ns = episode_bounds(
+            (min(times[state.topic]), max(times[state.topic])),
+            (min(times[action.topic]), max(times[action.topic])),
+        )
+        state_count = sum(
+            1 for stamp in times[state.topic] if start_ns <= stamp <= end_ns
+        )
+        if action.topic == state.topic:
+            action_count = state_count
+        else:
+            action_count = sum(
+                1 for stamp in times[action.topic] if start_ns <= stamp <= end_ns
+            )
+        timeline = build_episode_timeline(
+            start_ns,
+            end_ns,
+            state_count,
+            action_count,
+            fps=self.mapping.fps if self.mapping else None,
+            max_frames=self._max_frames,
+        )
+        self._timeline_cache[path] = timeline
+        return timeline
+
+    def _episode_shape(self, path: Path) -> tuple[int, float]:
+        """(帧数, fps)。读不出来就返回 (0, DEFAULT_FPS), 让调用方照常占位。"""
+        try:
+            timeline = self._timeline(path)
+        except NotMcapProfile:
+            return 0, DEFAULT_FPS
+        return timeline.length, timeline.fps
 
     def _read_series(
         self,
@@ -357,7 +331,7 @@ class McapDatasetAdapter:
         时间戳一路保持整数纳秒: 先除以 1e9 再相减会因为浮点误差少算一格 —— 曾经因此让
         read_episode_frames 比 list_episodes 少一帧。
         """
-        extract = _VECTOR_EXTRACTORS[_short_schema_name(channel.schema_name)]
+        extract = VECTOR_EXTRACTORS[short_schema_name(channel.schema_name)]
         use_publish_time = bool(
             self.mapping and self.mapping.timestamp_source == "publish_time"
         )
@@ -383,21 +357,44 @@ class McapDatasetAdapter:
             raise NotMcapProfile(
                 f"Topic {channel.topic!r} carries no decodable vectors in {episode_path}"
             )
-        # publish_time 不一定单调, 而 _hold 依赖有序 —— 先排一次再交给调用方。
+        # publish_time 不一定单调, 而 hold 依赖有序 —— 先排一次再交给调用方。
         samples.sort(key=lambda item: item[0])
         return [item[0] for item in samples], [item[1] for item in samples]
 
-    def _episode_shape(self, path: Path) -> tuple[int, float]:
-        """(帧数, fps)。读不出来就返回 (0, DEFAULT_FPS), 让调用方照常占位。"""
+    def read_episode_frames(self, episode_index: int) -> list[EpisodeFrame]:
+        files = self._episode_files()
+        if episode_index < 0 or episode_index >= len(files):
+            raise KeyError(f"Episode {episode_index} not found")
+        path = files[episode_index]
+        timeline = self._timeline(path)
         stats = self._stats(path)
         if stats is None:
-            return 0, DEFAULT_FPS
-        try:
-            state, action = self._resolve_topics(stats, path)
-        except NotMcapProfile:
-            return 0, DEFAULT_FPS
-        fps = self._resolve_fps(stats, state, action)
-        return _frame_count(stats.span_seconds, fps, self._max_frames), fps
+            raise NotMcapProfile(f"Not a readable MCAP file: {path}")
+        state, action = self._resolve_topics(stats, path)
+        with path.open("rb") as stream:
+            reader = make_reader(stream, decoder_factories=[DecoderFactory()])
+            state_times, state_values = self._read_series(reader, state, path)
+            if action.channel_id == state.channel_id:
+                action_times, action_values = state_times, state_values
+            else:
+                action_times, action_values = self._read_series(reader, action, path)
+
+        step_ns = 1e9 / timeline.fps
+        return [
+            EpisodeFrame(
+                frame_index=index,
+                # 相对本集起点, 而不是 log_time 的绝对 POSIX 时间 —— 全站其他 adapter 的
+                # 时间戳都从 0 起, 而 1.7e9 量级的绝对秒数在界面上也没有意义。
+                timestamp=round(index / timeline.fps, 6),
+                observation_state=hold(
+                    state_times, state_values, timeline.start_ns + index * step_ns
+                ),
+                action=hold(
+                    action_times, action_values, timeline.start_ns + index * step_ns
+                ),
+            )
+            for index in range(timeline.length)
+        ]
 
     def metadata(self) -> DatasetMetadata:
         episodes = self.list_episodes()
@@ -440,7 +437,7 @@ class McapDatasetAdapter:
                 images = [
                     channel.topic
                     for channel in stats.channels
-                    if _short_schema_name(channel.schema_name) in _IMAGE_SCHEMAS
+                    if short_schema_name(channel.schema_name) in IMAGE_SCHEMAS
                 ]
         if images:
             # 只登记话题名, 不做 video_keys: bag 里的图像没有对应的 mp4, 下游解码会失败。
@@ -471,42 +468,3 @@ class McapDatasetAdapter:
         if episode_index < 0 or episode_index >= len(episodes):
             raise KeyError(f"Episode {episode_index} not found")
         return episodes[episode_index]
-
-    def read_episode_frames(self, episode_index: int) -> list[EpisodeFrame]:
-        files = self._episode_files()
-        if episode_index < 0 or episode_index >= len(files):
-            raise KeyError(f"Episode {episode_index} not found")
-        path = files[episode_index]
-        stats = self._stats(path)
-        if stats is None:
-            raise NotMcapProfile(f"Not a readable MCAP file: {path}")
-        state, action = self._resolve_topics(stats, path)
-        fps = self._resolve_fps(stats, state, action)
-        with path.open("rb") as stream:
-            reader = make_reader(stream, decoder_factories=[DecoderFactory()])
-            state_times, state_values = self._read_series(reader, state, path)
-            if action.channel_id == state.channel_id:
-                action_times, action_values = state_times, state_values
-            else:
-                action_times, action_values = self._read_series(reader, action, path)
-
-        start_ns = max(state_times[0], action_times[0])
-        end_ns = min(state_times[-1], action_times[-1])
-        if end_ns <= start_ns:
-            # 两路没有重叠区间(例如状态在动作之后才开录): 退回并集, 总比空集强。
-            start_ns = min(state_times[0], action_times[0])
-            end_ns = max(state_times[-1], action_times[-1])
-        span_seconds = (end_ns - start_ns) / 1e9
-        count = _frame_count(span_seconds, fps, self._max_frames)
-        step_ns = 1e9 / fps
-        return [
-            EpisodeFrame(
-                frame_index=index,
-                # 相对本集起点, 而不是 log_time 的绝对 POSIX 时间 —— 全站其他 adapter 的
-                # 时间戳都从 0 起, 而 1.7e9 量级的绝对秒数在界面上也没有意义。
-                timestamp=round(index / fps, 6),
-                observation_state=_hold(state_times, state_values, start_ns + index * step_ns),
-                action=_hold(action_times, action_values, start_ns + index * step_ns),
-            )
-            for index in range(count)
-        ]
