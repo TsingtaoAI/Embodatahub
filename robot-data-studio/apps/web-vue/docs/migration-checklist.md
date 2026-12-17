@@ -22,7 +22,7 @@
 | 跨模态参数为本地状态；实际检查在清理流水线 | `AlignmentPage.tsx` cross-modal 区域；`multimodal_alignment` | 已保留为本地状态；不得误报控件已保存 |
 | 修复优先级、未知规则及空状态 | `BenefitPage.tsx`、`BenefitPage.test.tsx`；`fetchBenefitReport` | 已实现：`BenefitPage.vue`；`benefit.test.ts` 覆盖排序行与未知规则 |
 | GPU 状态、训练配置、创建、项目关联、日志、停止和删除 | `TrainingPage.tsx`、`TrainingPage.test.tsx`；`/api/training/*` | 已实现：`TrainingPage.vue`；`training.test.ts` 覆盖创建、日志、停止和删除 |
-| 宿主 page/dataset/projectUuid/projectName/lang 参数、语言持久化和 iframe 消息 | `App.tsx`；`frontend/src/pages/robot-data-studio-page.vue` | 已实现：`useHostBridge.ts`；`app-host.test.ts` 模拟宿主参数与握手；真实 iframe 环境待验证 |
+| 宿主 page/dataset/projectUuid/projectName/lang 参数、语言持久化和宿主消息 | `App.tsx`；`frontend/src/pages/robot-data-studio-page.vue` | 已接受差异：Vue 默认直挂模式通过 props 传参，不发送 `rds-ready`；`app-host.test.ts` 覆盖参数初始化并断言不发送握手。React iframe 握手保留，真实 iframe 环境待验证 |
 | 认证过期刷新、API 路径、上传和流式错误、生产部署 | `api.ts`、Vite 和 nginx 配置 | 部分：`foundation.test.ts`、`pipeline-stream.test.ts` 覆盖认证与流式错误；实际部署仍待验证 |
 
 ## Rerun 浏览器试点（2026-12-10）

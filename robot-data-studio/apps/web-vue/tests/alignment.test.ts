@@ -3,6 +3,22 @@ import { VueQueryPlugin } from '@tanstack/vue-query'
 import AlignmentPage from '../src/pages/AlignmentPage.vue'
 import { translations } from '../src/i18n'
 
+if (!window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
 async function waitForUpdates() {
   for (let index = 0; index < 15; index += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -58,8 +74,8 @@ test('lists alignment models and requests a download', async () => {
   const app = createApp(AlignmentPage, { copy: translations.en })
   app.use(VueQueryPlugin)
   app.mount(host)
-  const modelsTab = [...host.querySelectorAll('button')].find((button) =>
-    button.textContent?.trim() === translations.en.alignment.models,
+  const modelsTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.trim() === translations.en.alignment.models,
   )!
   modelsTab.click()
   await waitForUpdates()
@@ -87,7 +103,7 @@ test('removes an installed model and refreshes the model list', async () => {
   const app = createApp(AlignmentPage, { copy: translations.en })
   app.use(VueQueryPlugin)
   app.mount(host)
-  const tab = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === translations.en.alignment.models)!
+  const tab = [...host.querySelectorAll('[role="tab"]')].find((item) => item.textContent?.trim() === translations.en.alignment.models)!
   tab.click()
   await waitForUpdates()
   const remove = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Remove')!

@@ -9,7 +9,7 @@ async function waitForUpdates() {
   }
 }
 
-test('initializes the requested page, project, dataset and language from the host', async () => {
+test('initializes from host parameters without an iframe handshake', async () => {
   const storage = new Map<string, string>()
   Object.defineProperty(window, 'localStorage', {
     configurable: true,
@@ -31,7 +31,7 @@ test('initializes the requested page, project, dataset and language from the hos
   window.dispatchEvent(new MessageEvent('message', {
     data: { type: 'rds-parent-origin' }, origin: 'https://host.example', source: source as unknown as Window,
   }))
-  expect(source.postMessage).toHaveBeenCalledWith({ type: 'rds-ready' }, { targetOrigin: 'https://host.example' })
+  expect(source.postMessage).not.toHaveBeenCalled()
   app.unmount()
   host.remove()
   vi.unstubAllGlobals()

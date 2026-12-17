@@ -3,6 +3,22 @@ import { VueQueryPlugin } from '@tanstack/vue-query'
 import TrainingPage from '../src/pages/TrainingPage.vue'
 import { translations } from '../src/i18n'
 
+if (!window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
 async function waitForUpdates() {
   for (let index = 0; index < 15; index += 1) {
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -23,7 +39,9 @@ test('creates a training job with project lineage', async () => {
   app.use(VueQueryPlugin)
   app.mount(host)
   await waitForUpdates()
-  const name = host.querySelector('input:not([type])') as HTMLInputElement
+  const name = [...host.querySelectorAll<HTMLInputElement>('input')].find(
+    (input) => input.title === translations.en.training.runNameHint,
+  )!
   name.value = 'run-one'
   name.dispatchEvent(new Event('input', { bubbles: true }))
   await nextTick()
@@ -63,9 +81,10 @@ test('shows job logs and enforces stop and delete states', async () => {
   app.use(VueQueryPlugin)
   app.mount(host)
   await waitForUpdates()
-  const rows = host.querySelectorAll('tbody tr')
-  const activeButtons = rows[0].querySelectorAll('button')
-  const finishedButtons = rows[1].querySelectorAll('button')
+  const jobRows = [...host.querySelectorAll('tbody tr')].filter((row) => row.querySelector('button'))
+  expect(jobRows.length).toBe(2)
+  const activeButtons = jobRows[0].querySelectorAll('button')
+  const finishedButtons = jobRows[1].querySelectorAll('button')
   expect(activeButtons[1].disabled).toBe(false)
   expect(activeButtons[2].disabled).toBe(true)
   expect(finishedButtons[1].disabled).toBe(true)
