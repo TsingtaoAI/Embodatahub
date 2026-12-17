@@ -52,6 +52,7 @@ from robot_data_studio.identity import AUTH_COOKIE, Actor, resolve_actor, token_
 from robot_data_studio.metadata_scan import MetadataScanner, ScanResult
 from robot_data_studio.open_datasets import OpenDatasetService
 from robot_data_studio.ownership import registry_for
+from robot_data_studio.projects.archive_state import archive_completeness_summary
 from robot_data_studio.projects.labeling_service import LabelingBoundaryService
 from robot_data_studio.projects.models import (
     ArchiveMissionRequest,
@@ -1255,8 +1256,18 @@ def create_app(
                 "archived": sum(1 for item in state.items if item.status == "archived"),
                 "failed": sum(1 for item in state.items if item.status == "failed"),
                 "passed": sum(1 for result in summary.results if result.status == "passed"),
+                **archive_completeness_summary(state.items),
             },
         }
+
+    @project_router.get("/api/projects/{project_id}/archive/evidence/{episode_index}")
+    def archive_evidence(project_id: str, episode_index: int) -> dict[str, object]:
+        try:
+            return service.verify_archive_evidence(project_id, episode_index)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
 
     @app.put("/api/projects/{project_id}/archive/config")
     def set_archive_mission(project_id: str, request: ArchiveMissionRequest) -> dict[str, object]:

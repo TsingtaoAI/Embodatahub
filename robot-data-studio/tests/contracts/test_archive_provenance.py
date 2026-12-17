@@ -23,6 +23,7 @@ CURRENT: dict[str, Any] = {
     "source_updated_at": "2026-01-01T00:00:00+00:00",
     "provenanceSha256": "hash-1",
     "qualityVersion": "scorer-1",
+    "bundle_sha256": "bundle-1",
 }
 
 
@@ -45,6 +46,14 @@ class ArchiveIdempotencyTests(unittest.TestCase):
 
     def test_provenance_hash_change_forces_rearchive(self) -> None:
         previous = _previous(provenanceSha256="hash-0")
+        self.assertFalse(archive_idempotent(previous, CURRENT))
+
+    def test_bundle_digest_change_forces_rearchive(self) -> None:
+        previous = _previous(bundle_sha256="bundle-0")
+        self.assertFalse(archive_idempotent(previous, CURRENT))
+
+    def test_legacy_null_bundle_digest_forces_rearchive(self) -> None:
+        previous = _previous(bundle_sha256=None)
         self.assertFalse(archive_idempotent(previous, CURRENT))
 
     def test_legacy_null_hash_vs_new_hash_forces_rearchive(self) -> None:

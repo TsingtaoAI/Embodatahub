@@ -903,6 +903,20 @@ export const translations = {
       archiving: "Archiving…",
       summary: (passed: number, archived: number, failed: number) =>
         `${passed} passed · ${archived} archived · ${failed} failed`,
+      completeness: (
+        ratio: number | null | undefined,
+        complete: number,
+        archived: number,
+      ) =>
+        ratio == null
+          ? `Artifact completeness: not applicable (${complete}/${archived} archived episodes with complete bundles)`
+          : `Artifact completeness: ${Math.round(ratio * 100)}% (${complete}/${archived} archived episodes)`,
+      bundleStatus: {
+        complete: "Bundle complete",
+        incomplete: "Bundle incomplete",
+        legacy_unverified: "Legacy bundle unverified",
+      },
+      missingMembers: (members: string) => `Missing: ${members}`,
       lastRun: (archived: number, failed: number, skipped: number) =>
         `This run: ${archived} archived · ${failed} failed · ${skipped} unchanged`,
       archiveEpisode: "Archive",
@@ -1803,6 +1817,20 @@ export const translations = {
       archiving: "归档中…",
       summary: (passed: number, archived: number, failed: number) =>
         `通过 ${passed} · 已归档 ${archived} · 失败 ${failed}`,
+      completeness: (
+        ratio: number | null | undefined,
+        complete: number,
+        archived: number,
+      ) =>
+        ratio == null
+          ? `归档产物完整率：不适用（已完整归档 ${complete}/${archived} 集）`
+          : `归档产物完整率：${Math.round(ratio * 100)}%（已完整归档 ${complete}/${archived} 集）`,
+      bundleStatus: {
+        complete: "证据包完整",
+        incomplete: "证据包不完整",
+        legacy_unverified: "旧归档未验证",
+      },
+      missingMembers: (members: string) => `缺少：${members}`,
       lastRun: (archived: number, failed: number, skipped: number) =>
         `本次：归档 ${archived} · 失败 ${failed} · 未变 ${skipped}`,
       archiveEpisode: "归档",

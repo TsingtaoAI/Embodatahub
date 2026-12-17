@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Alert, Button } from 'antdv-next'
-import type { ArchiveItem, ArchiveState, MissionOption } from '../../api'
+import type {
+  ArchiveBundleStatus,
+  ArchiveItem,
+  ArchiveState,
+  MissionOption,
+} from '../../api'
 import type { Translation } from '../../i18n'
 
 const props = defineProps<{
@@ -15,6 +21,20 @@ const props = defineProps<{
   error: string | null
 }>()
 const emit = defineEmits<{ mission: [value: string]; archive: [] }>()
+
+const completeness = computed(() => {
+  const summary = props.state?.summary
+  if (!summary) return null
+  return props.copy.archive.completeness(
+    summary.artifact_completeness,
+    summary.complete_bundles ?? 0,
+    summary.archived_episodes ?? summary.archived,
+  )
+})
+
+function bundleStatusLabel(status: ArchiveBundleStatus | undefined) {
+  return props.copy.archive.bundleStatus[status ?? 'legacy_unverified']
+}
 </script>
 
 <template>
@@ -44,6 +64,23 @@ const emit = defineEmits<{ mission: [value: string]; archive: [] }>()
           copy.archive.summary(state.summary.passed, state.summary.archived, state.summary.failed)
         }}
       </p>
+      <p v-if="completeness">{{ completeness }}</p>
+      <ul v-if="state?.items.length" class="bundle-entries">
+        <li v-for="entry in state.items" :key="`bundle-${entry.episode_index}`">
+          Episode {{ entry.episode_index }}: {{ bundleStatusLabel(entry.bundle_status) }}
+          <template v-if="entry.status === 'failed'">
+            — {{ copy.archive.badgeFailed }}
+          </template>
+          <template
+            v-if="entry.bundle_status === 'incomplete' && (entry.missing_members?.length ?? 0)"
+          >
+            — {{ copy.archive.missingMembers(entry.missing_members.join(', ')) }}
+          </template>
+          <template v-if="entry.bundle_error || (entry.status === 'failed' && entry.error)">
+            — {{ entry.bundle_error ?? entry.error }}
+          </template>
+        </li>
+      </ul>
       <p v-if="results">
         {{
           copy.archive.lastRun(

@@ -206,12 +206,21 @@ export type MissionOption = { uuid: string; name: string };
 /** 归档的结局。skipped = 结果没变过, 不必重传。 */
 export type ArchiveItemStatus = "archived" | "failed" | "skipped";
 
+export type ArchiveBundleStatus = "complete" | "incomplete" | "legacy_unverified";
+
 export type ArchiveItem = {
   episode_index: number;
   status: ArchiveItemStatus;
   filename: string;
   file_uuid: string | null;
   error: string | null;
+  bundle_ref?: string | null;
+  bundle_sha256?: string | null;
+  bundle_status?: ArchiveBundleStatus;
+  bundle_error?: string | null;
+  missing_members?: string[];
+  label_version?: string | null;
+  label_package_ref?: string | null;
 };
 
 /** 落盘的那一份。字段比 ArchiveItem 多, 因为它是「上次传的到底是哪个文件」的凭据。 */
@@ -225,13 +234,28 @@ export type ArchiveEntry = {
   source_updated_at: string | null;
   archived_at: string | null;
   error: string | null;
+  bundle_ref: string | null;
+  bundle_sha256: string | null;
+  bundle_status: ArchiveBundleStatus;
+  bundle_error: string | null;
+  missing_members: string[];
+  label_version: string | null;
+  label_package_ref: string | null;
 };
 
 export type ArchiveState = {
   mission_uuid: string | null;
   dataset_name: string;
   items: ArchiveEntry[];
-  summary: { archived: number; failed: number; passed: number };
+  summary: {
+    archived: number;
+    failed: number;
+    passed: number;
+    archived_episodes: number;
+    complete_bundles: number;
+    legacy_unverified: number;
+    artifact_completeness: number | null;
+  };
 };
 
 export function listProjectMissions(projectId: string, projectUuid?: string | null) {

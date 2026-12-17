@@ -62,6 +62,13 @@ class EvidenceArtifact:
 
 
 @dataclass(frozen=True)
+class LabelPackageEvidence:
+    reference: str
+    label_version: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class TimelineProduction:
     timeline: dict[str, Any]
     reference: str
@@ -650,6 +657,122 @@ class LabelingBoundaryService:
                 detail = "; ".join(unresolved) if unresolved else "evidence is unresolved"
                 return f"unresolved export evidence: {detail}"
         return None
+
+    def _package_raw_sha256(self, reference: str) -> str:
+        target = (self._root / reference).resolve()
+        if target == self._root or self._root not in target.parents:
+            raise ValueError(
+                f"label_package: package reference escapes the artifact root: {reference!r}"
+            )
+        try:
+            data = target.read_bytes()
+        except OSError as error:
+            raise ValueError(
+                f"label_package: package {reference} could not be read: {error}"
+            ) from error
+        return hashlib.sha256(data).hexdigest()
+
+    def _validate_package_contents(
+        self,
+        project_id: str,
+        episode_index: int,
+        reference: str,
+    ) -> tuple[dict[str, Any], LabelPackageEvidence]:
+        self._projects.project(project_id)
+        reader = self._projects.reader(project_id)
+        episode = reader.episode(episode_index)
+        episode_id = self.episode_id(project_id, episode_index)
+        try:
+            package = self._packages.resolve(reference)
+        except store.TimelinePackageError as error:
+            raise ValueError(f"label_package: {error}") from error
+        timeline = package.get("timeline")
+        if not isinstance(timeline, Mapping):
+            raise store.TimelinePackageError(
+                "label_package: timeline package is missing a timeline document"
+            )
+        if timeline.get("episode_id") != episode_id:
+            raise ValueError(
+                f"label_package: timeline package {reference} belongs to "
+                f"{timeline.get('episode_id')!r}, not {episode_id!r}"
+            )
+        producer_identity = package.get("producer_identity")
+        producer_versions = package.get("producer_versions")
+        if not isinstance(producer_identity, str) or not producer_identity:
+            raise ValueError("label_package: timeline package is missing producer_identity")
+        if not isinstance(producer_versions, Mapping):
+            raise store.TimelinePackageError(
+                "label_package: timeline package is missing producer_versions"
+            )
+        known_event_ids = self._known_event_ids(project_id)
+        frame_count = int(episode.length)
+        validation = validator.validate_document(
+            timeline,
+            known_event_ids=known_event_ids,
+            artifact_exists=self._artifact_exists,
+            frame_count=frame_count,
+        )
+        if not validation.valid:
+            raise ValueError(
+                f"label_package: timeline validation failed: {validation.first_error}"
+            )
+        evidence_error = self._export_evidence_error(timeline)
+        if evidence_error:
+            raise ValueError(f"label_package: {evidence_error}")
+        label_version = package.get("label_version")
+        if not isinstance(label_version, str) or not label_version:
+            raise ValueError("label_package: timeline package is missing label_version")
+        sha256 = self._package_raw_sha256(reference)
+        return package, LabelPackageEvidence(reference, label_version, sha256)
+
+    def current_label_package(
+        self,
+        project_id: str,
+        episode_index: int,
+    ) -> LabelPackageEvidence | None:
+        """Return the validated current published label package, or None when absent."""
+        self._projects.project(project_id)
+        self._projects.reader(project_id).episode(episode_index)
+        episode_id = self.episode_id(project_id, episode_index)
+        reference = self._packages.current_ref(episode_id)
+        if reference is None:
+            return None
+        _, evidence = self._validate_package_contents(
+            project_id, episode_index, reference
+        )
+        return evidence
+
+    def verify_label_package(
+        self,
+        project_id: str,
+        episode_index: int,
+        reference: str,
+        *,
+        expected_sha256: str,
+        label_version: str | None = None,
+    ) -> LabelPackageEvidence:
+        """Re-verify a stored package reference selected by an archive bundle."""
+        self._projects.project(project_id)
+        self._projects.reader(project_id).episode(episode_index)
+        episode_id = self.episode_id(project_id, episode_index)
+        if reference not in self._packages.history(episode_id):
+            raise ValueError(
+                f"label_package: package {reference} is not recorded for "
+                f"project {project_id} episode {episode_index}"
+            )
+        _, evidence = self._validate_package_contents(
+            project_id, episode_index, reference
+        )
+        if evidence.sha256 != expected_sha256:
+            raise ValueError(
+                f"label_package: content hash mismatch for package {reference}"
+            )
+        if label_version is not None and evidence.label_version != label_version:
+            raise ValueError(
+                f"label_package: version {evidence.label_version!r} does not match "
+                f"recorded version {label_version!r}"
+            )
+        return evidence
 
     def export(
         self,

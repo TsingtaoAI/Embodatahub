@@ -15,11 +15,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from robot_data_studio.quality.models import utc_now
 
@@ -31,6 +32,7 @@ __all__ = [
     "ArchiveStateStore",
     "ProjectMeta",
     "ProjectMetaStore",
+    "archive_completeness_summary",
     "archive_idempotent",
 ]
 
@@ -52,6 +54,40 @@ class ArchiveEntry(BaseModel):
     provenanceSha256: str | None = None
     # 归档时的质检打分版本。规则变了就要重新判定并重传, 不能靠时间戳蒙混过去。
     qualityVersion: str | None = None
+    # 证据包绑定。旧条目没有这些字段, 读取时显式视为 legacy_unverified,
+    # 不伪装成已完整归档。
+    bundle_ref: str | None = None
+    bundle_sha256: str | None = None
+    bundle_status: Literal["complete", "incomplete", "legacy_unverified"] | None = None
+    bundle_error: str | None = None
+    missing_members: list[str] = Field(default_factory=list)
+    label_version: str | None = None
+    label_package_ref: str | None = None
+
+    @model_validator(mode="after")
+    def _classify_missing_bundle(self) -> ArchiveEntry:
+        if self.bundle_status is None:
+            self.bundle_status = "legacy_unverified"
+        return self
+
+
+def archive_completeness_summary(items: Iterable[ArchiveEntry]) -> dict[str, int | float | None]:
+    """Compute honest completeness: legacy archived entries stay in the denominator."""
+    all_items = list(items)
+    archived = sum(1 for item in all_items if item.status == "archived")
+    complete = sum(
+        1
+        for item in all_items
+        if item.status == "archived" and item.bundle_status == "complete"
+    )
+    legacy = sum(1 for item in all_items if item.bundle_status == "legacy_unverified")
+    completeness = (complete / archived) if archived > 0 else None
+    return {
+        "archived_episodes": archived,
+        "complete_bundles": complete,
+        "legacy_unverified": legacy,
+        "artifact_completeness": completeness,
+    }
 
 
 class ArchiveState(BaseModel):

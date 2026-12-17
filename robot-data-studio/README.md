@@ -62,6 +62,8 @@ Import dataset → Select checks and run scope → Run quality pipeline → Read
 
 Quality checks include visual quality, sudden changes, state/action alignment, extreme values, metadata completeness, kinematic consistency, orientation alignment, and optional VLM task-success scoring. After the pipeline finishes, review the report dashboard, quality distribution, findings, signal charts, and recommended actions.
 
+When an episode passes inspection and is archived, RDS stores a content-addressed evidence bundle in its own artifact store containing the audit report snapshot, current label package, and provenance document, and exposes artifact completeness plus a read-only verification endpoint. Bundle contents, failure semantics, legacy archive records, completeness formula, re-archive/retry behavior, and API examples are documented in [Archive evidence bundles and artifact completeness](docs/ARCHIVE_EVIDENCE.md).
+
 ## Requirements
 
 - Python 3.11+

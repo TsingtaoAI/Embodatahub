@@ -5,6 +5,7 @@ import logging
 import math
 import threading
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -51,7 +52,7 @@ from robot_data_studio.quality.artifact_reader import (
     ConvertedFinding,
     load_filter_summary_artifact,
 )
-from robot_data_studio.quality.audit_adapter import EventContext
+from robot_data_studio.quality.audit_adapter import EventContext, converted_finding_to_dict
 from robot_data_studio.quality.filter_models import FilterCheckReport, not_run_check_results
 from robot_data_studio.quality.filter_service import (
     DatasetFilterService,
@@ -81,6 +82,15 @@ from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
 from robot_data_studio.reports import ReportSignals, build_report_signals
 
 from . import decision_gate, provenance_boundary
+from .archive_evidence import (
+    ArchiveBundle,
+    ArchiveEvidenceError,
+    ArchiveEvidenceStore,
+    assemble_archive_bundle,
+    validate_archive_report,
+    validate_bundle_manifest,
+    validate_provenance_member,
+)
 from .archive_state import (
     ArchiveEntry,
     ArchiveState,
@@ -217,6 +227,7 @@ class ProjectService:
         self._archive_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._timeline_summaries: dict[str, dict[int, dict]] = {}
+        self._labeling: object | None = None
         # 预算暂停后的显式继续以磁盘记录为准; 这里的字典只是进程内快照, 便于兼容旧调用。
         self._budget_continuations: dict[str, dict[str, object]] = {}
         self._budget_continuation_locks: dict[str, threading.Lock] = {}
@@ -644,6 +655,221 @@ class ProjectService:
             )
         )
 
+    def verify_archive_evidence(
+        self, project_id: str, episode_index: int
+    ) -> dict[str, object]:
+        """Re-verify one archived episode's stored evidence bundle without mutation."""
+        self.project(project_id)
+        self.reader(project_id).episode(episode_index)
+        state = self.archive_state(project_id)
+        entry = state.entry_for(episode_index)
+        if entry is None:
+            raise KeyError(
+                f"archive record not found for project {project_id} episode {episode_index}"
+            )
+        base: dict[str, object] = {
+            "episode_index": episode_index,
+            "bundle_status": entry.bundle_status,
+            "bundle_ref": entry.bundle_ref,
+            "bundle_sha256": entry.bundle_sha256,
+            "manifest": None,
+            "members": [],
+        }
+        if entry.bundle_status == "legacy_unverified":
+            return {
+                **base,
+                "bundle_status": "legacy_unverified",
+                "verification": {
+                    "valid": False,
+                    "errors": ["legacy archive record has no evidence bundle"],
+                },
+            }
+        if entry.bundle_ref is None or entry.bundle_sha256 is None:
+            message = (
+                entry.bundle_error
+                or entry.error
+                or "archive record has no complete evidence bundle"
+            )
+            return {
+                **base,
+                "bundle_status": "incomplete",
+                "verification": {"valid": False, "errors": [message]},
+            }
+
+        errors: list[str] = []
+        if entry.status != "archived":
+            errors.append("bundle: archive entry is not archived")
+        for field_name in (
+            "mission_uuid",
+            "qualityVersion",
+            "label_version",
+            "label_package_ref",
+            "provenanceSha256",
+            "archived_at",
+        ):
+            if getattr(entry, field_name) in (None, ""):
+                errors.append(f"bundle: archive context {field_name} is missing")
+        episode_id = f"{project_id}/ep-{episode_index}"
+        store = ArchiveEvidenceStore(self.artifact_root)
+        manifest: dict[str, object] | None = None
+        try:
+            data = store.read_bytes(
+                entry.bundle_ref,
+                expected_sha256=entry.bundle_sha256,
+                label="bundle manifest",
+            )
+            manifest = validate_bundle_manifest(
+                data,
+                expected_sha256=entry.bundle_sha256,
+                project_id=project_id,
+                episode_index=episode_index,
+                episode_id=episode_id,
+                mission_uuid=entry.mission_uuid,
+                quality_version=entry.qualityVersion,
+                label_version=entry.label_version,
+                provenance_sha256=entry.provenanceSha256,
+                archived_at=entry.archived_at,
+            )
+        except ArchiveEvidenceError as error:
+            errors.append(str(error))
+
+        member_results: list[dict[str, object]] = []
+        if manifest is not None:
+            members = manifest.get("members")
+            if isinstance(members, Mapping):
+                for role in ("audit_report", "label_package", "provenance"):
+                    raw_member = members.get(role)
+                    member = raw_member if isinstance(raw_member, Mapping) else {}
+                    if role == "audit_report":
+                        member_errors = self._verify_audit_report_member(
+                            store,
+                            member,
+                            project_id=project_id,
+                            episode_index=episode_index,
+                            episode_id=episode_id,
+                            quality_version=entry.qualityVersion,
+                        )
+                    elif role == "label_package":
+                        member_errors = self._verify_label_package_member(
+                            member,
+                            project_id=project_id,
+                            episode_index=episode_index,
+                            entry=entry,
+                        )
+                    else:
+                        member_errors = self._verify_provenance_member(store, member)
+                    member_results.append(
+                        {
+                            "role": role,
+                            "ref": member.get("ref"),
+                            "sha256": member.get("sha256"),
+                            "valid": not member_errors,
+                            "errors": member_errors,
+                        }
+                    )
+                    errors.extend(member_errors)
+
+        valid = manifest is not None and not errors
+        return {
+            **base,
+            "bundle_status": "complete" if valid else "incomplete",
+            "manifest": manifest,
+            "members": member_results,
+            "verification": {"valid": valid, "errors": errors},
+        }
+
+    def _verify_audit_report_member(
+        self,
+        store: ArchiveEvidenceStore,
+        member: Mapping[str, object],
+        *,
+        project_id: str,
+        episode_index: int,
+        episode_id: str,
+        quality_version: str | None,
+    ) -> list[str]:
+        try:
+            reference = member.get("ref")
+            sha256 = member.get("sha256")
+            if not isinstance(reference, str) or not isinstance(sha256, str):
+                raise ArchiveEvidenceError("audit_report: member reference is invalid")
+            data = store.read_bytes(
+                reference, expected_sha256=sha256, label="audit_report"
+            )
+            validate_archive_report(
+                data,
+                expected_sha256=sha256,
+                project_id=project_id,
+                episode_index=episode_index,
+                episode_id=episode_id,
+                quality_version=quality_version,
+            )
+        except ArchiveEvidenceError as error:
+            return [str(error)]
+        return []
+
+    def _verify_label_package_member(
+        self,
+        member: Mapping[str, object],
+        *,
+        project_id: str,
+        episode_index: int,
+        entry: ArchiveEntry,
+    ) -> list[str]:
+        try:
+            reference = member.get("ref")
+            sha256 = member.get("sha256")
+            label_version = member.get("label_version")
+            if not isinstance(reference, str) or not isinstance(sha256, str):
+                raise ArchiveEvidenceError("label_package: member reference is invalid")
+            expected_label_version = (
+                label_version if isinstance(label_version, str) else None
+            )
+            evidence = self._labeling_boundary().verify_label_package(
+                project_id,
+                episode_index,
+                reference,
+                expected_sha256=sha256,
+                label_version=expected_label_version,
+            )
+            if (
+                entry.label_package_ref is not None
+                and evidence.reference != entry.label_package_ref
+            ):
+                raise ValueError(
+                    "label_package: reference does not match archive context"
+                )
+        except (KeyError, ValueError, OSError) as error:
+            message = str(error)
+            if not message.startswith("label_package:"):
+                message = f"label_package: {message}"
+            return [message]
+        return []
+
+    def _verify_provenance_member(
+        self,
+        store: ArchiveEvidenceStore,
+        member: Mapping[str, object],
+    ) -> list[str]:
+        try:
+            reference = member.get("ref")
+            sha256 = member.get("sha256")
+            if not isinstance(reference, str) or not isinstance(sha256, str):
+                raise ArchiveEvidenceError("provenance: member reference is invalid")
+            data = store.read_bytes(reference, expected_sha256=sha256, label="provenance")
+            try:
+                document = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as error:
+                raise ArchiveEvidenceError(
+                    f"provenance: content is not valid UTF-8 JSON: {error}"
+                ) from error
+            if not isinstance(document, Mapping):
+                raise ArchiveEvidenceError("provenance: content must be a JSON object")
+            validate_provenance_member(document, expected_sha256=sha256)
+        except (ArchiveEvidenceError, ValueError) as error:
+            return [str(error)]
+        return []
+
     def missions(
         self, project_id: str, project_uuid: str | None, token: str
     ) -> list[dict[str, str]]:
@@ -768,6 +994,112 @@ class ProjectService:
             logger.warning("归档 sweep 失败 (project=%s)", project_id, exc_info=True)
             return []
 
+    def _labeling_boundary(self):
+        if self._labeling is None:
+            from .labeling_service import LabelingBoundaryService
+
+            self._labeling = LabelingBoundaryService(self, self.artifact_root)
+        return self._labeling
+
+    def _assemble_episode_bundle(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        mission_uuid: str,
+        quality: EpisodeQualityResult,
+        scorer_version: str,
+        provenance: dict[str, object] | None,
+        archived_at: datetime,
+    ) -> ArchiveBundle:
+        try:
+            label = self._labeling_boundary().current_label_package(
+                project_id, episode_index
+            )
+            if label is None:
+                raise ArchiveEvidenceError(
+                    "label_package: current label package is missing",
+                    missing_members=("label_package",),
+                )
+            audit_events = [
+                converted_finding_to_dict(finding)
+                for finding in self.episode_normalized_events(project_id, episode_index)
+            ]
+            return assemble_archive_bundle(
+                project_id=project_id,
+                episode_index=episode_index,
+                episode_id=f"{project_id}/ep-{episode_index}",
+                mission_uuid=mission_uuid,
+                quality_version=scorer_version,
+                quality=quality,
+                audit_events=audit_events,
+                label_package_ref=label.reference,
+                label_version=label.label_version,
+                label_sha256=label.sha256,
+                provenance_record=provenance,
+                archived_at=archived_at,
+            )
+        except ArchiveEvidenceError:
+            raise
+        except (KeyError, ValueError) as error:
+            message = str(error)
+            if not message.startswith(
+                ("label_package:", "audit_report:", "provenance:", "bundle:")
+            ):
+                message = f"bundle: {message}"
+            raise ArchiveEvidenceError(message) from error
+
+    def _try_assemble_episode_bundle(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        mission_uuid: str,
+        quality: EpisodeQualityResult,
+        scorer_version: str,
+        provenance: dict[str, object] | None,
+        archived_at: datetime,
+    ) -> tuple[ArchiveBundle | None, str | None, tuple[str, ...]]:
+        try:
+            return (
+                self._assemble_episode_bundle(
+                    project_id,
+                    episode_index,
+                    mission_uuid=mission_uuid,
+                    quality=quality,
+                    scorer_version=scorer_version,
+                    provenance=provenance,
+                    archived_at=archived_at,
+                ),
+                None,
+                (),
+            )
+        except ArchiveEvidenceError as error:
+            logger.warning(
+                "归档第 %s 集证据包校验失败: %s", episode_index, error
+            )
+            return None, str(error), error.missing_members
+        except Exception as error:
+            logger.warning(
+                "归档第 %s 集证据包组装失败: %s",
+                episode_index,
+                error,
+                exc_info=True,
+            )
+            return None, str(error) or error.__class__.__name__, ()
+
+    @staticmethod
+    def _bundle_result_fields(entry: ArchiveEntry) -> dict[str, object]:
+        return {
+            "bundle_ref": entry.bundle_ref,
+            "bundle_sha256": entry.bundle_sha256,
+            "bundle_status": entry.bundle_status,
+            "bundle_error": entry.bundle_error,
+            "missing_members": list(entry.missing_members),
+            "label_version": entry.label_version,
+            "label_package_ref": entry.label_package_ref,
+        }
+
     def _archive_one(
         self,
         project_id: str,
@@ -783,20 +1115,53 @@ class ProjectService:
         force: bool,
     ) -> tuple[dict[str, object], ArchiveEntry | None]:
         filename = make_filename(dataset_name, episode_index)
+        previous = state.entry_for(episode_index)
         if quality is None:
-            return self._archive_failure(episode_index, filename, mission_uuid, "该集还没有质检结果")
+            return self._archive_failure(
+                episode_index,
+                filename,
+                mission_uuid,
+                "该集还没有质检结果",
+                previous=previous,
+                bundle_error="audit_report: quality result is missing",
+                missing_members=("audit_report",),
+            )
 
         provenance_hash = (
             provenance.get("provenance_sha256") if provenance is not None else None
         )
         origin = provenance.get("origin", "unclassified") if provenance else "unclassified"
-        previous = state.entry_for(episode_index)
+        provisional_time = (
+            previous.archived_at
+            if previous is not None and previous.archived_at is not None
+            else utc_now()
+        )
+        bundle, bundle_error, missing_members = self._try_assemble_episode_bundle(
+            project_id,
+            episode_index,
+            mission_uuid=mission_uuid,
+            quality=quality,
+            scorer_version=scorer_version,
+            provenance=provenance,
+            archived_at=provisional_time,
+        )
+        if bundle is None:
+            return self._archive_failure(
+                episode_index,
+                filename,
+                mission_uuid,
+                bundle_error or "bundle assembly failed",
+                previous=previous,
+                bundle_error=bundle_error,
+                missing_members=missing_members,
+            )
         current_archive = {
             "status": "archived",
             "mission_uuid": mission_uuid,
             "source_updated_at": quality.updated_at,
             "provenanceSha256": provenance_hash,
             "qualityVersion": scorer_version,
+            "bundle_sha256": bundle.bundle_sha256,
         }
         if not force and archive_idempotent(
             previous.model_dump() if previous is not None else None, current_archive
@@ -808,8 +1173,43 @@ class ProjectService:
                     "filename": previous.filename,
                     "file_uuid": previous.file_uuid,
                     "error": None,
+                    **self._bundle_result_fields(previous),
                 },
                 None,
+            )
+
+        if previous is not None:
+            archive_time = utc_now()
+            bundle, bundle_error, missing_members = self._try_assemble_episode_bundle(
+                project_id,
+                episode_index,
+                mission_uuid=mission_uuid,
+                quality=quality,
+                scorer_version=scorer_version,
+                provenance=provenance,
+                archived_at=archive_time,
+            )
+            if bundle is None:
+                return self._archive_failure(
+                    episode_index,
+                    filename,
+                    mission_uuid,
+                    bundle_error or "bundle assembly failed",
+                    previous=previous,
+                    bundle_error=bundle_error,
+                    missing_members=missing_members,
+                )
+
+        try:
+            ArchiveEvidenceStore(self.artifact_root).persist(bundle)
+        except ArchiveEvidenceError as error:
+            return self._archive_failure(
+                episode_index,
+                filename,
+                mission_uuid,
+                str(error),
+                previous=previous,
+                bundle_error=str(error),
             )
 
         # 文件名是稳定的 ⇒ 重传前先软删上一次的行, 把 (filename, missionUuid) 唯一索引腾出来。
@@ -847,8 +1247,34 @@ class ProjectService:
             self._discard_orphan(file_uuid, mission_uuid, token)
             message = str(error) or error.__class__.__name__
             logger.warning("归档第 %s 集失败: %s", episode_index, message, exc_info=True)
-            return self._archive_failure(episode_index, filename, mission_uuid, message)
+            return self._archive_failure(
+                episode_index,
+                filename,
+                mission_uuid,
+                message,
+                previous=previous,
+                missing_members=(),
+            )
 
+        entry = ArchiveEntry(
+            episode_index=episode_index,
+            status="archived",
+            filename=filename,
+            mission_uuid=mission_uuid,
+            file_uuid=file_uuid,
+            md5=md5,
+            source_updated_at=quality.updated_at,
+            archived_at=bundle.archived_at,
+            provenanceSha256=bundle.provenance_sha256,
+            qualityVersion=scorer_version,
+            bundle_ref=bundle.bundle_ref,
+            bundle_sha256=bundle.bundle_sha256,
+            bundle_status="complete",
+            bundle_error=None,
+            missing_members=[],
+            label_version=bundle.label_version,
+            label_package_ref=bundle.label_package_ref,
+        )
         return (
             {
                 "episode_index": episode_index,
@@ -856,19 +1282,9 @@ class ProjectService:
                 "filename": filename,
                 "file_uuid": file_uuid,
                 "error": None,
+                **self._bundle_result_fields(entry),
             },
-            ArchiveEntry(
-                episode_index=episode_index,
-                status="archived",
-                filename=filename,
-                mission_uuid=mission_uuid,
-                file_uuid=file_uuid,
-                md5=md5,
-                source_updated_at=quality.updated_at,
-                archived_at=utc_now(),
-                provenanceSha256=provenance_hash,
-                qualityVersion=scorer_version,
-            ),
+            entry,
         )
 
     @staticmethod
@@ -891,18 +1307,35 @@ class ProjectService:
             logger.warning("归档: 回收同名旧文件 %s 失败", filename, exc_info=True)
             return None
 
-    @staticmethod
     def _archive_failure(
-        episode_index: int, filename: str, mission_uuid: str, message: str
-    ) -> tuple[dict[str, object], ArchiveEntry]:
+        self,
+        episode_index: int,
+        filename: str,
+        mission_uuid: str,
+        message: str,
+        *,
+        previous: ArchiveEntry | None = None,
+        bundle_error: str | None = None,
+        missing_members: tuple[str, ...] = (),
+    ) -> tuple[dict[str, object], ArchiveEntry | None]:
+        fields: dict[str, object] = {
+            "episode_index": episode_index,
+            "status": "failed",
+            "filename": filename,
+            "file_uuid": None,
+            "error": message,
+            "bundle_ref": None,
+            "bundle_sha256": None,
+            "bundle_status": "incomplete",
+            "bundle_error": bundle_error,
+            "missing_members": list(missing_members),
+            "label_version": None,
+            "label_package_ref": None,
+        }
+        if previous is not None and previous.status == "archived":
+            return fields, None
         return (
-            {
-                "episode_index": episode_index,
-                "status": "failed",
-                "filename": filename,
-                "file_uuid": None,
-                "error": message,
-            },
+            fields,
             ArchiveEntry(
                 episode_index=episode_index,
                 status="failed",
@@ -910,6 +1343,9 @@ class ProjectService:
                 mission_uuid=mission_uuid,
                 error=message,
                 archived_at=utc_now(),
+                bundle_status="incomplete",
+                bundle_error=bundle_error,
+                missing_members=list(missing_members),
             ),
         )
 
