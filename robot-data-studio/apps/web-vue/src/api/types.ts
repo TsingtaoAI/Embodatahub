@@ -158,6 +158,15 @@ export type CostTableDownload = {
   url: string;
 };
 
+export type ExecutionFactorName = "cleanliness" | "steadiness" | "efficiency";
+
+export type ExecutionFactorValue = {
+  value: number | null;
+  limitation: string | null;
+};
+
+export type ExecutionFactors = Record<ExecutionFactorName, ExecutionFactorValue>;
+
 export type EpisodeQualityResult = {
   episode_index: number;
   score: number | null;
@@ -170,6 +179,7 @@ export type EpisodeQualityResult = {
   review_note: string | null;
   review: EpisodeReview | null;
   cost: CostEntry | null;
+  execution_factors?: ExecutionFactors | null;
   updated_at: string;
 };
 
@@ -190,6 +200,7 @@ export type CleaningSummary = {
     overwrite_manual: boolean;
     enabled_filter_stages: FilterStageId[];
     quality_weights: Record<string, number>;
+    execution_weights?: Record<ExecutionFactorName, number>;
   };
   scorer_version: string;
   requires_rerun: boolean;
@@ -409,6 +420,7 @@ export type FilterConfig = {
 export type CleaningRuleConfig = {
   enabled_filter_stages: FilterStageId[];
   quality_weights: Record<string, number>;
+  execution_weights: Record<ExecutionFactorName, number>;
 };
 
 export type ScannedDataset = {

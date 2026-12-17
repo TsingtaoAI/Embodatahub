@@ -6,8 +6,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
+from robot_data_studio.quality.execution import aggregate_execution_score
 from robot_data_studio.quality.filter_models import FilterConfig
 from robot_data_studio.quality.filter_service import DatasetFilterService, infer_gripper_indices
 from robot_data_studio.quality.models import CleaningConfig
@@ -523,16 +523,13 @@ def test_cleaning_score_uses_the_exact_filter_stage_scores() -> None:
         for stage_id, stage in stage_status.items()
         if stage.score is not None
     }
-    weighted_total = sum(
-        expected_scores[stage_id] * CleaningConfig().quality_weights[stage_id]
-        for stage_id in expected_scores
-    )
-    weight_total = sum(
-        CleaningConfig().quality_weights[stage_id] for stage_id in expected_scores
-    )
 
     assert result.per_attribute_scores == expected_scores
-    assert result.data_quality_score == weighted_total / weight_total
+    assert result.execution_factors is not None
+    config = CleaningConfig()
+    assert result.data_quality_score == pytest.approx(
+        aggregate_execution_score(result.execution_factors, config.execution_weights)
+    )
     assert result.score == result.data_quality_score
     assert result.task_success_score is None
 
@@ -568,7 +565,12 @@ def test_sudden_change_is_weighted_but_not_a_critical_integrity_gate() -> None:
         quality_weights={
             "sudden_change": 0.25,
             "extreme_value": 3.0,
-        }
+        },
+        execution_weights={
+            "cleanliness": 1.0,
+            "steadiness": 0.25,
+            "efficiency": 1.0,
+        },
     )
 
     result = EpisodeQualityScorer().score_dataset(
@@ -579,6 +581,9 @@ def test_sudden_change_is_weighted_but_not_a_critical_integrity_gate() -> None:
 
     assert filter_summary.episodes[0].stage_status["sudden_change"].severity == "warning"
     assert result.status != "excluded"
+    assert result.execution_factors is not None
+    assert result.execution_factors.steadiness.value == 0.0
+    assert result.data_quality_score == pytest.approx((1.0 + 0.5) / 2.25)
 
 
 def test_non_finite_signal_is_a_critical_integrity_gate() -> None:

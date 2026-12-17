@@ -257,6 +257,11 @@ test('filters by finding without changing cleaning rule configuration', async ()
   await waitForUpdates()
   const latestCall = api.runPipelineStream.mock.calls.at(-1)!
   expect(latestCall[3].enabled_filter_stages).toContain('visual_quality')
+  expect(latestCall[3].execution_weights).toEqual({
+    cleanliness: 1,
+    steadiness: 1,
+    efficiency: 1,
+  })
   app.unmount()
   host.remove()
 })

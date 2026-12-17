@@ -15,6 +15,7 @@ from robot_data_studio.lerobot.models import EpisodeSummary
 from .artifact_reader import read_cleaning_state
 from .audit_adapter import ConvertedFinding
 from .models import (
+    SCORER_VERSION,
     BudgetContinuation,
     CleaningConfig,
     CleaningSummary,
@@ -23,8 +24,6 @@ from .models import (
     VlmSettings,
     utc_now,
 )
-
-SCORER_VERSION = "quality-rules-v2"
 
 
 class CleaningStateStore:

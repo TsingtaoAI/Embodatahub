@@ -68,6 +68,35 @@ const tasks = computed(() => [
   ...new Set(props.episodes.flatMap((episode) => episode.tasks).filter(Boolean)),
 ])
 const meanScore = computed(() => averageScores(props.summary))
+const executionFactorNames = ['cleanliness', 'steadiness', 'efficiency'] as const
+const executionFactorSummary = computed(() =>
+  executionFactorNames.map((name) => {
+    const recorded = props.summary.results.some(
+      (result) => result.execution_factors?.[name] !== undefined,
+    )
+    const values = props.summary.results
+      .map((result) => result.execution_factors?.[name]?.value ?? null)
+      .filter((value): value is number => typeof value === 'number')
+    return {
+      name,
+      label: props.copy.quality[name],
+      value: values.length
+        ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100)
+        : null,
+      recorded,
+    }
+  }),
+)
+function meanComponent(selector: (result: CleaningSummary['results'][number]) => number | null) {
+  const values = props.summary.results
+    .map(selector)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+  return values.length
+    ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100)
+    : null
+}
+const deterministicMean = computed(() => meanComponent((result) => result.data_quality_score))
+const vlmMean = computed(() => meanComponent((result) => result.task_success_score))
 const statusGroups = computed(() => [
   { status: 'passed' as const, label: props.copy.status.passed, count: props.summary.passed_count },
   {
@@ -207,6 +236,16 @@ function exportClean() {
       </div>
     </header>
     <Alert v-if="exportError" type="error" :title="exportError.message" />
+    <Alert
+      v-if="summary.requires_rerun"
+      type="warning"
+      :title="copy.quality.rerunRequired"
+      :description="
+        summary.previous_scorer_version
+          ? `${copy.quality.rerunExplanation} ${copy.quality.previousScorerVersion}: ${summary.previous_scorer_version}`
+          : copy.quality.rerunExplanation
+      "
+    />
     <section class="snapshot">
       <div>
         {{ copy.report.episodes }}<strong>{{ project.dataset.total_episodes }}</strong>
@@ -303,6 +342,31 @@ function exportClean() {
         </p>
       </section>
     </div>
+    <section class="card">
+      <h3>{{ copy.quality.executionFactors }}</h3>
+      <p>
+        {{ copy.quality.unifiedScore }}:
+        {{ meanScore === null ? copy.quality.notScored : `${meanScore} / 100` }}
+      </p>
+      <p>
+        {{ copy.quality.deterministicScore }}:
+        {{ deterministicMean === null ? copy.quality.notEvaluated : deterministicMean }}
+      </p>
+      <p>
+        {{ copy.quality.vlmScore }}:
+        {{ vlmMean === null ? copy.quality.notEvaluated : vlmMean }}
+      </p>
+      <p v-for="factor in executionFactorSummary" :key="factor.name">
+        {{ factor.label }}:
+        {{
+          factor.value !== null
+            ? factor.value
+            : factor.recorded
+              ? copy.quality.unavailable
+              : copy.quality.notRecorded
+        }}
+      </p>
+    </section>
     <section class="card">
       <h3>{{ copy.report.qualityFindings }}</h3>
       <h4>{{ copy.report.visualTemporal }}</h4>

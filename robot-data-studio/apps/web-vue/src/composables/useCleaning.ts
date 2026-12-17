@@ -5,6 +5,7 @@ import {
   runPipelineStream,
   type BudgetPaused,
   type CleaningSummary,
+  type ExecutionFactorName,
   type FilterStageId,
   type FilterSummary,
   type Project,
@@ -32,6 +33,12 @@ const defaultWeights: Record<string, number> = {
   task_success: 2,
 }
 
+export const defaultExecutionWeights: Record<ExecutionFactorName, number> = {
+  cleanliness: 1,
+  steadiness: 1,
+  efficiency: 1,
+}
+
 export function useCleaning(
   project: Ref<Project | null>,
   vlm: Ref<VlmSettings>,
@@ -39,6 +46,9 @@ export function useCleaning(
 ) {
   const enabledStages = ref<FilterStageId[]>([...defaultStages])
   const weights = ref({ ...defaultWeights })
+  const executionWeights = ref<Record<ExecutionFactorName, number>>({
+    ...defaultExecutionWeights,
+  })
   const progress = ref(0)
   const summary = ref<CleaningSummary | null>(null)
   const filters = ref<FilterSummary | null>(null)
@@ -59,7 +69,11 @@ export function useCleaning(
         project.value.id,
         vlmDirty.value ? vlm.value : undefined,
         episodeIndexes,
-        { enabled_filter_stages: enabledStages.value, quality_weights: qualityWeights },
+        {
+          enabled_filter_stages: enabledStages.value,
+          quality_weights: qualityWeights,
+          execution_weights: { ...executionWeights.value },
+        },
         (event) => {
           const ratio = event.total > 0 ? event.completed / event.total : 0
           const completed = event.phase === 'filters' ? ratio * 50 : 50 + ratio * 50
@@ -136,6 +150,7 @@ export function useCleaning(
         ),
       ) as FilterStageId[]
       weights.value = { ...defaultWeights }
+      executionWeights.value = { ...defaultExecutionWeights }
     },
     { immediate: true },
   )
@@ -143,6 +158,7 @@ export function useCleaning(
   return {
     enabledStages,
     weights,
+    executionWeights,
     progress,
     summary,
     filters,

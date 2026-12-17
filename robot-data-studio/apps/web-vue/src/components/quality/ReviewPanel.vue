@@ -4,6 +4,8 @@ import { Alert, Button, Checkbox } from 'antdv-next'
 import {
   isLegacyView,
   type EpisodeQualityResult,
+  type ExecutionFactorName,
+  type ExecutionFactorValue,
   type FilterStageId,
   type NormalizedEventEntry,
   type QualityFinding,
@@ -192,6 +194,25 @@ function gateReasonsText(decision: StageDecision): string {
   if (!decision.gate_denial_reasons.length) return props.copy.review.noneRecorded
   return decision.gate_denial_reasons.join('; ')
 }
+
+const executionFactorNames: ExecutionFactorName[] = [
+  'cleanliness',
+  'steadiness',
+  'efficiency',
+]
+
+function executionFactorLabel(factor: ExecutionFactorName): string {
+  return props.copy.quality[factor]
+}
+
+function executionFactorText(factor: ExecutionFactorValue): string {
+  if (factor.value !== null) return String(Math.round(factor.value * 100))
+  return factor.limitation || props.copy.quality.unavailable
+}
+
+function scoreText(value: number | null): string {
+  return value === null ? props.copy.quality.notEvaluated : String(Math.round(value * 100))
+}
 </script>
 
 <template>
@@ -210,14 +231,24 @@ function gateReasonsText(decision: StageDecision): string {
       {{ copy.status[quality.status] }} · {{ quality.score == null ? copy.status.unscored : `${Math.round(quality.score * 100)} / 100` }} · {{ quality.source }}
     </p>
     <dl>
-      <dt>{{ copy.quality.dataQuality }}</dt>
-      <dd>{{ quality.data_quality_score == null ? copy.quality.notEvaluated : Math.round(quality.data_quality_score * 100) }}</dd>
-      <dt>{{ copy.quality.taskSuccess }}</dt>
-      <dd>{{ quality.task_success_score == null ? copy.quality.notEvaluated : Math.round(quality.task_success_score * 100) }}</dd>
+      <dt>{{ copy.quality.unifiedScore }}</dt>
+      <dd>{{ scoreText(quality.score) }}</dd>
+      <dt>{{ copy.quality.deterministicScore }}</dt>
+      <dd>{{ scoreText(quality.data_quality_score) }}</dd>
+      <dt>{{ copy.quality.vlmScore }}</dt>
+      <dd>{{ scoreText(quality.task_success_score) }}</dd>
       <template v-for="(value, name) in quality.per_attribute_scores" :key="name">
         <dt>{{ String(name).replaceAll('_', ' ') }}</dt><dd>{{ Math.round(value * 100) }}</dd>
       </template>
     </dl>
+    <h3>{{ copy.quality.executionFactors }}</h3>
+    <dl v-if="quality.execution_factors">
+      <template v-for="name in executionFactorNames" :key="name">
+        <dt>{{ executionFactorLabel(name) }}</dt>
+        <dd>{{ executionFactorText(quality.execution_factors[name]) }}</dd>
+      </template>
+    </dl>
+    <p v-else>{{ copy.quality.notRecorded }}</p>
     <h3>{{ copy.quality.issuesFound(quality.findings.length) }}</h3>
     <p v-if="!quality.findings.length">{{ copy.quality.noFindings }}</p>
     <ul v-else>

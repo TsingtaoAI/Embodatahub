@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import type { FilterStageId } from '../../api'
+import type { ExecutionFactorName, FilterStageId } from '../../api'
 import type { Translation } from '../../i18n'
 
 defineProps<{
   copy: Translation
   enabled: FilterStageId[]
   weights: Record<string, number>
+  executionWeights: Record<ExecutionFactorName, number>
   kinematicsConfigured: boolean
 }>()
 const emit = defineEmits<{
   'update:enabled': [value: FilterStageId[]]
   'update:weight': [stage: FilterStageId, value: number]
+  'update:executionWeight': [factor: ExecutionFactorName, value: number]
 }>()
 
 const stages: FilterStageId[] = [
@@ -23,6 +25,7 @@ const stages: FilterStageId[] = [
   'metadata_completeness',
   'multimodal_alignment',
 ]
+const executionFactors: ExecutionFactorName[] = ['cleanliness', 'steadiness', 'efficiency']
 
 function updateStage(stage: FilterStageId, event: Event, enabled: FilterStageId[]) {
   const checked = (event.target as HTMLInputElement).checked
@@ -41,6 +44,15 @@ function label(stage: FilterStageId, copy: Translation) {
     multimodal_alignment: copy.filters.multimodalAlignment,
   }
   return labels[stage]
+}
+
+function factorLabel(factor: ExecutionFactorName, copy: Translation) {
+  const labels: Record<ExecutionFactorName, string> = {
+    cleanliness: copy.quality.cleanliness,
+    steadiness: copy.quality.steadiness,
+    efficiency: copy.quality.efficiency,
+  }
+  return labels[factor]
 }
 </script>
 
@@ -68,6 +80,27 @@ function label(stage: FilterStageId, copy: Translation) {
         :value="weights[stage]"
         :aria-label="label(stage, copy)"
         @input="emit('update:weight', stage, Number(($event.target as HTMLInputElement).value))"
+      />
+    </div>
+  </fieldset>
+  <fieldset class="rules">
+    <legend>{{ copy.quality.executionFactorWeights }}</legend>
+    <div v-for="factor in executionFactors" :key="factor" class="rule">
+      <label>{{ factorLabel(factor, copy) }}</label>
+      <input
+        type="range"
+        min="0.25"
+        max="3"
+        step="0.25"
+        :value="executionWeights[factor]"
+        :aria-label="factorLabel(factor, copy)"
+        @input="
+          emit(
+            'update:executionWeight',
+            factor,
+            Number(($event.target as HTMLInputElement).value),
+          )
+        "
       />
     </div>
   </fieldset>

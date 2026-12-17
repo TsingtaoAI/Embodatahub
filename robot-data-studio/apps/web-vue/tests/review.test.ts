@@ -20,6 +20,50 @@ function result(stage: 'pending' | 'verified' | 'approved'): EpisodeQualityResul
   }
 }
 
+test('displays execution factor values, unavailable reasons and legacy missing factors', async () => {
+  const quality = {
+    ...result('pending'),
+    score: 0.76,
+    data_quality_score: 1,
+    task_success_score: 0.2,
+    execution_factors: {
+      cleanliness: { value: 1, limitation: null },
+      steadiness: { value: null, limitation: 'unavailable stages: sudden_change' },
+      efficiency: { value: 0.5, limitation: null },
+    },
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(ReviewPanel, { copy: translations.en, quality, pending: false })
+  app.mount(host)
+  await nextTick()
+  const text = host.textContent ?? ''
+  expect(text).toContain(translations.en.quality.unifiedScore)
+  expect(text).toContain(translations.en.quality.deterministicScore)
+  expect(text).toContain(translations.en.quality.vlmScore)
+  expect(text).toContain('76')
+  expect(text).toContain('unavailable stages: sudden_change')
+  expect(text).toContain(translations.en.quality.cleanliness)
+  expect(text).toContain(translations.en.quality.efficiency)
+  app.unmount()
+  host.remove()
+
+  const legacy = result('pending')
+  const legacyHost = document.createElement('div')
+  document.body.append(legacyHost)
+  const legacyApp = createApp(ReviewPanel, {
+    copy: translations.en,
+    quality: legacy,
+    pending: false,
+  })
+  legacyApp.mount(legacyHost)
+  await nextTick()
+  expect(legacyHost.textContent).toContain(translations.en.quality.notRecorded)
+  expect(legacyHost.textContent).not.toContain('NaN')
+  legacyApp.unmount()
+  legacyHost.remove()
+})
+
 test('displays per-episode cost with measured marker and unrecorded state', async () => {
   const host = document.createElement('div')
   document.body.append(host)

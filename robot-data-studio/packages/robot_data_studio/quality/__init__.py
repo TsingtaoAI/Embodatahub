@@ -49,6 +49,11 @@ from .declaration_snapshot import (
     DeclarationSnapshotStore,
     reference_for,
 )
+from .execution import (
+    FACTOR_STAGE_GROUPS,
+    aggregate_execution_score,
+    derive_execution_factors,
+)
 from .field_rules import FieldRuleProfile
 from .filter_models import (
     FilterConfig,
@@ -60,7 +65,16 @@ from .filter_models import (
     FilterVisualQualityConfig,
     MultiModalAlignmentConfig,
 )
+from .golden_set import (
+    GOLDEN_SET_METRIC,
+    GOLDEN_SET_TARGET,
+    GoldenSetError,
+    GoldenSetEvaluation,
+    evaluate_golden_set,
+    spearman_rank_correlation,
+)
 from .models import (
+    SCORER_VERSION,
     BudgetPausedError,
     CleaningConfig,
     CleaningRun,
@@ -71,6 +85,9 @@ from .models import (
     EpisodeDecisionResponse,
     EpisodeQualityResult,
     EpisodeReview,
+    ExecutionFactorName,
+    ExecutionFactors,
+    ExecutionFactorValue,
     QualityFinding,
     ReviewBasisEvent,
     ReviewProducerSnapshot,
@@ -90,6 +107,10 @@ from .temporal_alignment import (
 )
 
 __all__ = [
+    "FACTOR_STAGE_GROUPS",
+    "GOLDEN_SET_METRIC",
+    "GOLDEN_SET_TARGET",
+    "SCORER_VERSION",
     "BenefitReport",
     "BenefitRow",
     "BudgetPausedError",
@@ -119,6 +140,9 @@ __all__ = [
     "EpisodeQualityResult",
     "EpisodeQualityScorer",
     "EpisodeReview",
+    "ExecutionFactorName",
+    "ExecutionFactorValue",
+    "ExecutionFactors",
     "FieldMetadataCheckResult",
     "FieldMetadataFinding",
     "FieldRuleProfile",
@@ -131,6 +155,8 @@ __all__ = [
     "FilterVisualQualityConfig",
     "FrameTimestamp",
     "FreezeCondition",
+    "GoldenSetError",
+    "GoldenSetEvaluation",
     "InstructionConsistencyCheckResult",
     "InstructionConsistencyFinding",
     "InstructionDeclaration",
@@ -157,14 +183,18 @@ __all__ = [
     "VideoTimingFinding",
     "VlmEvaluation",
     "VlmSettings",
+    "aggregate_execution_score",
     "aggregate_status",
     "align_timeline",
     "build_benefit_report",
+    "derive_execution_factors",
     "evaluate_camera_stream_check",
     "evaluate_field_metadata_check",
+    "evaluate_golden_set",
     "evaluate_instruction_consistency_check",
     "evaluate_signal_integrity_check",
     "evaluate_video_timing_check",
     "reference_for",
+    "spearman_rank_correlation",
 ]
 

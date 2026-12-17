@@ -118,6 +118,54 @@ def test_the_dataset_block_carries_a_real_project_uuid(
     assert payload["cleaningResults"][0]["episodeIndex"] == 0
 
 
+def test_writeback_carries_unified_score_stage_scores_and_scorer_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from robot_data_studio.quality.models import (
+        ExecutionFactors,
+        ExecutionFactorValue,
+    )
+
+    sent = _capture(monkeypatch)
+    cleaning = _cleaning()
+    result = cleaning.results[0].model_copy(
+        update={
+            "score": 0.76,
+            "data_quality_score": 1.0,
+            "task_success_score": 0.2,
+            "per_attribute_scores": {"sudden_change": 1.0},
+            "execution_factors": ExecutionFactors(
+                cleanliness=ExecutionFactorValue(value=1.0),
+                steadiness=ExecutionFactorValue(value=1.0),
+                efficiency=ExecutionFactorValue(value=1.0),
+            ),
+        }
+    )
+    cleaning = cleaning.model_copy(
+        update={
+            "results": [result],
+            "scorer_version": "quality-rules-v3",
+        }
+    )
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=cleaning,
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+    )
+
+    payload = sent[0][1]["cleaningResults"][0]
+    assert payload["score"] == pytest.approx(0.76)
+    assert payload["perAttributeScores"] == {"sudden_change": 1.0}
+    assert payload["scorerVersion"] == "quality-rules-v3"
+    assert "executionFactors" not in payload
+
+
 def test_a_missing_project_uuid_is_still_sent_as_an_empty_string(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

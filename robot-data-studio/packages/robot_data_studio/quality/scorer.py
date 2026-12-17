@@ -8,12 +8,23 @@ from robot_data_studio.formats.models import DatasetAdapter
 from robot_data_studio.lerobot.models import EpisodeFrame
 
 from .cost import build_cost_entry
+from .execution import aggregate_execution_score, derive_execution_factors
 from .filter_models import EpisodeFilterSummary, FilterConfig, FilterSummary
 from .filter_service import DatasetFilterService, infer_gripper_indices
-from .models import CleaningConfig, EpisodeQualityResult, QualityFinding, VlmEvaluation, utc_now
+from .models import (
+    SCORER_VERSION,
+    CleaningConfig,
+    EpisodeQualityResult,
+    ExecutionFactors,
+    QualityFinding,
+    VlmEvaluation,
+    utc_now,
+)
 from .vlm import VlmEvaluationError, VlmTaskSuccessEvaluator
 
 ProgressCallback = Callable[[int, int], None]
+DETERMINISTIC_FUSION_WEIGHT = 0.7
+VLM_FUSION_WEIGHT = 0.3
 
 
 def _distance(left: list[float], right: list[float]) -> float:
@@ -86,15 +97,58 @@ def _status_for_score(score: float, config: CleaningConfig) -> str:
     return "excluded"
 
 
+_STATUS_RANK = {"excluded": 0, "review": 1, "passed": 2}
+
+
+def _more_restrictive_status(left: str, right: str) -> str:
+    return left if _STATUS_RANK[left] <= _STATUS_RANK[right] else right
+
+
 def _status_for_episode(
-    score: float,
+    unified_score: float | None,
+    deterministic_score: float | None,
     config: CleaningConfig,
     vlm_evaluation: VlmEvaluation | None,
+    critical: bool,
 ) -> str:
-    status = _status_for_score(score, config)
-    if vlm_evaluation and not vlm_evaluation.success and status == "passed":
+    if critical:
+        return "excluded"
+    if deterministic_score is None:
+        return "unscored"
+    deterministic_status = _status_for_score(deterministic_score, config)
+    if unified_score is None:
+        return deterministic_status
+    status = _more_restrictive_status(
+        _status_for_score(unified_score, config), deterministic_status
+    )
+    if vlm_evaluation is not None and not vlm_evaluation.success and status == "passed":
         return "review"
     return status
+
+
+def _fuse_execution_score(
+    deterministic_score: float | None,
+    vlm_evaluation: VlmEvaluation | None,
+) -> float | None:
+    if deterministic_score is None:
+        return None
+    if vlm_evaluation is None:
+        return deterministic_score
+    vlm_score = vlm_evaluation.score
+    if not math.isfinite(vlm_score) or not 0.0 <= vlm_score <= 1.0:
+        return deterministic_score
+    return _clamp_score(
+        DETERMINISTIC_FUSION_WEIGHT * deterministic_score + VLM_FUSION_WEIGHT * vlm_score
+    )
+
+
+def _read_frames(
+    reader: DatasetAdapter, episode_index: int
+) -> tuple[list[EpisodeFrame] | None, str | None]:
+    try:
+        return list(reader.read_episode_frames(episode_index)), None
+    except Exception as error:  # noqa: BLE001 - surfaced as an explicit factor limitation
+        return None, f"trajectory frames could not be read: {error}"
 
 
 def _configured_weight(config: CleaningConfig, key: str) -> float:
@@ -280,7 +334,7 @@ def _vlm_findings(evaluation: VlmEvaluation | None, error: str | None) -> list[Q
 class EpisodeQualityScorer:
     """A local scorer adapter shaped after RoboticsData/score_lerobot_episodes output."""
 
-    scorer_version = "quality-rules-v2"
+    scorer_version = SCORER_VERSION
 
     def __init__(self, vlm_evaluator: VlmTaskSuccessEvaluator | None = None) -> None:
         self._vlm_evaluator = vlm_evaluator or VlmTaskSuccessEvaluator()
@@ -371,12 +425,25 @@ class EpisodeQualityScorer:
                     prompt=config.vlm.prompt,
                 )
         integrity_critical = bool(filter_episode.critical_findings)
-        score = (
+        frames, trajectory_error = _read_frames(reader, episode_index)
+        execution_factors: ExecutionFactors = derive_execution_factors(
+            per_attribute_scores=per_attribute_scores,
+            stage_status=filter_episode.stage_status,
+            quality_weights=config.quality_weights,
+            frames=frames,
+            trajectory_error=trajectory_error,
+            duration_seconds=duration_seconds,
+            nominal_duration=nominal_duration,
+        )
+        deterministic_score = aggregate_execution_score(
+            execution_factors, config.execution_weights
+        )
+        if integrity_critical:
+            deterministic_score = 0.0
+        unified_score = (
             0.0
             if integrity_critical
-            else _weighted_score(per_attribute_scores, config)
-            if per_attribute_scores
-            else None
+            else _fuse_execution_score(deterministic_score, vlm_evaluation)
         )
         critical = integrity_critical or any(
             stage_id in config.enabled_filter_stages
@@ -384,17 +451,18 @@ class EpisodeQualityScorer:
             and not stage.skipped_reason
             for stage_id, stage in filter_episode.stage_status.items()
         )
-        if score is None:
-            status = "unscored"
-        elif critical:
-            status = "excluded"
-        else:
-            status = _status_for_episode(score, config, vlm_evaluation)
+        status = _status_for_episode(
+            unified_score,
+            deterministic_score,
+            config,
+            vlm_evaluation,
+            critical,
+        )
         return EpisodeQualityResult(
             episode_index=episode_index,
-            score=score,
-            data_quality_score=score,
-            task_success_score=vlm_evaluation.score if vlm_evaluation else None,
+            score=unified_score,
+            data_quality_score=deterministic_score,
+            task_success_score=vlm_evaluation.score if vlm_evaluation is not None else None,
             status=status,
             source="auto",
             per_attribute_scores=per_attribute_scores,
@@ -403,5 +471,6 @@ class EpisodeQualityScorer:
                 *_vlm_findings(vlm_evaluation, vlm_error),
             ],
             cost=cost_entry,
+            execution_factors=execution_factors,
             updated_at=utc_now(),
         )

@@ -94,6 +94,61 @@ test('shows scores, loads signals, switches episodes and exports passed indexes'
   host.remove()
 })
 
+test('shows rerun state and execution factor summary without inventing legacy values', async () => {
+  api.getReportSignals.mockResolvedValue({
+    gripper_series: [],
+    episode_durations: [
+      { episode_index: 1, duration_seconds: 1 },
+      { episode_index: 2, duration_seconds: 2 },
+    ],
+    mean_episode_duration_seconds: 1.5,
+    gripper_unavailable_reason: null,
+  })
+  const rerunSummary = {
+    ...summary,
+    scorer_version: 'quality-rules-v3',
+    requires_rerun: true,
+    previous_scorer_version: 'quality-rules-v2',
+    results: [
+      {
+        ...summary.results[0],
+        execution_factors: {
+          cleanliness: { value: 0.9, limitation: null },
+          steadiness: { value: null, limitation: 'unavailable stages: sudden_change' },
+          efficiency: { value: 0.4, limitation: null },
+        },
+      },
+      { ...summary.results[1], execution_factors: null },
+    ],
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(CleaningReport, {
+    copy: translations.en,
+    project,
+    episodes,
+    summary: rerunSummary,
+    filters: null,
+    exportPending: false,
+    exportError: null,
+  })
+  app.use(VueQueryPlugin)
+  app.mount(host)
+  await waitForUpdates()
+  const text = host.textContent ?? ''
+  expect(text).toContain(translations.en.quality.rerunRequired)
+  expect(text).toContain('quality-rules-v2')
+  expect(text).toContain(translations.en.quality.executionFactors)
+  expect(text).toContain(translations.en.quality.unifiedScore)
+  expect(text).toContain(translations.en.quality.deterministicScore)
+  expect(text).toContain(translations.en.quality.vlmScore)
+  expect(text).toContain(translations.en.quality.cleanliness)
+  expect(text).toContain(translations.en.quality.efficiency)
+  expect(text).toContain(translations.en.quality.unavailable)
+  app.unmount()
+  host.remove()
+})
+
 test('report payload keeps statistics, filters and signal error', () => {
   const payload = buildCleaningReport(
     project as never,

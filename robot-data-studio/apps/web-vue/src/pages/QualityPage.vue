@@ -540,9 +540,13 @@ watch(
           :copy="copy"
           :enabled="cleaning.enabledStages.value"
           :weights="cleaning.weights.value"
+          :execution-weights="cleaning.executionWeights.value"
           :kinematics-configured="kinematicsConfigured"
           @update:enabled="cleaning.enabledStages.value = $event"
           @update:weight="(stage, value) => (cleaning.weights.value[stage] = value)"
+          @update:execution-weight="
+            (factor, value) => (cleaning.executionWeights.value[factor] = value)
+          "
         />
         <EpisodeNavigation
           :copy="copy"

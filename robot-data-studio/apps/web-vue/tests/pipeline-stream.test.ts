@@ -23,13 +23,16 @@ test('parses progress split across chunks and returns the completed run', async 
   const fetchMock = vi.fn().mockResolvedValue(response)
   vi.stubGlobal('fetch', fetchMock)
   const result = await runPipelineStream('project', undefined, [2], {
-    enabled_filter_stages: ['visual_quality'], quality_weights: { visual_quality: 2 },
+    enabled_filter_stages: ['visual_quality'],
+    quality_weights: { visual_quality: 2 },
+    execution_weights: { cleanliness: 1.5, steadiness: 1, efficiency: 0.5 },
   }, progress)
   expect(progress).toHaveBeenCalledWith({ phase: 'filters', completed: 1, total: 2 })
   expect(result.cleaning.run_id).toBe('clean')
   const request = JSON.parse(fetchMock.mock.calls[0][1].body)
   expect(request.episode_indexes).toEqual([2])
   expect(request.enabled_filter_stages).toEqual(['visual_quality'])
+  expect(request.execution_weights).toEqual({ cleanliness: 1.5, steadiness: 1, efficiency: 0.5 })
   expect(request).not.toHaveProperty('vlm')
 })
 

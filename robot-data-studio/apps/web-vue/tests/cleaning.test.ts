@@ -39,13 +39,23 @@ test('sends selected rules and scoped episode while preserving saved VLM setting
   app.mount(document.createElement('div'))
   state.enabledStages.value = ['visual_quality']
   state.weights.value.visual_quality = 2
+  expect(state.executionWeights.value).toEqual({
+    cleanliness: 1,
+    steadiness: 1,
+    efficiency: 1,
+  })
+  state.executionWeights.value.steadiness = 2
   state.run.mutate([2])
   await waitForUpdates()
   expect(pipeline).toHaveBeenCalledWith(
     'project',
     undefined,
     [2],
-    { enabled_filter_stages: ['visual_quality'], quality_weights: { visual_quality: 2 } },
+    {
+      enabled_filter_stages: ['visual_quality'],
+      quality_weights: { visual_quality: 2 },
+      execution_weights: { cleanliness: 1, steadiness: 2, efficiency: 1 },
+    },
     expect.any(Function),
     expect.any(Function),
   )
@@ -158,14 +168,21 @@ test('clears paused state and saved run variables when the project changes', asy
   app.use(VueQueryPlugin)
   app.mount(document.createElement('div'))
   state.weights.value.visual_quality = 4
+  state.executionWeights.value.efficiency = 3
   state.run.mutate([5])
   await waitForUpdates()
   expect(state.budgetPause.value).not.toBeNull()
   expect(state.weights.value.visual_quality).toBe(4)
+  expect(state.executionWeights.value.efficiency).toBe(3)
   project.value = { id: 'other-project' } as Project
   await waitForUpdates()
   expect(state.budgetPause.value).toBeNull()
   expect(state.weights.value.visual_quality).toBe(1.5)
+  expect(state.executionWeights.value).toEqual({
+    cleanliness: 1,
+    steadiness: 1,
+    efficiency: 1,
+  })
   await state.continueRun()
   expect(continueBudget).not.toHaveBeenCalled()
   expect(pipeline).toHaveBeenCalledTimes(1)

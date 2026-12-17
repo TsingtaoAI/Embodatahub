@@ -351,6 +351,11 @@ def test_run_cleaning_pipeline_and_fetch_summary(tmp_path: Path) -> None:
             "orientation_alignment": 1.0,
             "task_success": 2.0,
         },
+        "execution_weights": {
+            "cleanliness": 1.0,
+            "steadiness": 1.0,
+            "efficiency": 1.0,
+        },
         "vlm": {
             "enabled": False,
             "provider": "OpenAI",
@@ -399,6 +404,48 @@ def test_run_cleaning_accepts_enabled_filters_and_quality_weights(tmp_path: Path
     assert config["enabled_filter_stages"] == ["sudden_change", "state_action_alignment"]
     assert config["quality_weights"]["state_action_alignment"] == 2.5
     assert config["quality_weights"]["task_success"] == 2.0
+
+
+def test_run_cleaning_accepts_execution_factor_weights_and_rejects_invalid(
+    tmp_path: Path,
+) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+    endpoint = f"/api/projects/{project['id']}/cleaning/runs"
+
+    accepted = client.post(
+        endpoint,
+        json={
+            "execution_weights": {
+                "cleanliness": 2.0,
+                "steadiness": 1.25,
+                "efficiency": 0.5,
+            }
+        },
+    )
+
+    assert accepted.status_code == 201
+    config = accepted.json()["summary"]["config"]
+    assert config["execution_weights"] == {
+        "cleanliness": 2.0,
+        "steadiness": 1.25,
+        "efficiency": 0.5,
+    }
+    result = accepted.json()["summary"]["results"][0]
+    assert set(result["execution_factors"]) == {
+        "cleanliness",
+        "steadiness",
+        "efficiency",
+    }
+    assert accepted.json()["summary"]["scorer_version"] == "quality-rules-v3"
+
+    for invalid in (
+        {"cleanliness": 1.0, "steadiness": 1.0},
+        {"cleanliness": 1.0, "steadiness": 1.0, "efficiency": 3.5},
+        {"cleanliness": 1.0, "steadiness": 1.0, "efficiency": -1.0},
+    ):
+        rejected = client.post(endpoint, json={"execution_weights": invalid})
+        assert rejected.status_code == 422
 
 
 def test_run_cleaning_can_score_only_selected_episodes(tmp_path: Path) -> None:

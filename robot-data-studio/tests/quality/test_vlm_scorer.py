@@ -132,8 +132,8 @@ def test_vlm_task_failure_is_separate_and_prevents_auto_pass() -> None:
     result = scorer.score_episode(FakeReader(), 0, 0.3, 0.3, config)
 
     assert result.data_quality_score == pytest.approx(1.0)
-    assert result.score == result.data_quality_score
     assert result.task_success_score == pytest.approx(0.2)
+    assert result.score == pytest.approx(0.76)
     assert result.status == "review"
     assert any(finding.code == "vlm_failed" for finding in result.findings)
 

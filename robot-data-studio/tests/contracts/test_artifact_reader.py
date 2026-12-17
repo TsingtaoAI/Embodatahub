@@ -59,8 +59,16 @@ try:
 
     placeholder = type("_Placeholder", (), {})
     models_stub = types.ModuleType("robot_data_studio.quality.models")
-    for _name in ("CleaningConfig", "CleaningSummary", "EpisodeQualityResult", "VlmSettings"):
+    for _name in (
+        "BudgetContinuation",
+        "CleaningConfig",
+        "CleaningSummary",
+        "CostSettings",
+        "EpisodeQualityResult",
+        "VlmSettings",
+    ):
         setattr(models_stub, _name, placeholder)
+    models_stub.SCORER_VERSION = "quality-rules-v3"
     models_stub.utc_now = lambda: "stub"
     sys.modules["robot_data_studio.quality.models"] = models_stub
 

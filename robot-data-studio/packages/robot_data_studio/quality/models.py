@@ -29,7 +29,11 @@ FilterStageId = Literal[
     "metadata_completeness",
     "multimodal_alignment",
 ]
+ExecutionFactorName = Literal["cleanliness", "steadiness", "efficiency"]
 
+SCORER_VERSION = "quality-rules-v3"
+EXECUTION_FACTOR_WEIGHT_MIN = 0.25
+EXECUTION_FACTOR_WEIGHT_MAX = 3.0
 
 DEFAULT_ENABLED_FILTER_STAGES: list[FilterStageId] = [
     "visual_quality",
@@ -50,6 +54,12 @@ DEFAULT_QUALITY_WEIGHTS: dict[str, float] = {
     "kinematic_consistency": 2.0,
     "orientation_alignment": 1.0,
     "task_success": 2.0,
+}
+
+DEFAULT_EXECUTION_WEIGHTS: dict[ExecutionFactorName, float] = {
+    "cleanliness": 1.0,
+    "steadiness": 1.0,
+    "efficiency": 1.0,
 }
 
 
@@ -128,6 +138,34 @@ class CostEntry(BaseModel):
     cost_source: CostSource = "estimated"
 
 
+class ExecutionFactorValue(BaseModel):
+    """One deterministic execution factor: a bounded value or an explicit reason."""
+
+    value: float | None = None
+    limitation: str | None = None
+
+    @field_validator("value")
+    @classmethod
+    def validate_value(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError("execution factor value must be finite and between 0 and 1")
+        return value
+
+    @model_validator(mode="after")
+    def require_limitation_when_unavailable(self) -> ExecutionFactorValue:
+        if self.value is None and (not self.limitation or not self.limitation.strip()):
+            raise ValueError("unavailable execution factor requires a limitation")
+        return self
+
+
+class ExecutionFactors(BaseModel):
+    cleanliness: ExecutionFactorValue
+    steadiness: ExecutionFactorValue
+    efficiency: ExecutionFactorValue
+
+
 class BudgetContinuation(BaseModel):
     """Durable, one-shot record of an accepted over-budget estimate."""
 
@@ -153,6 +191,9 @@ class CleaningConfig(BaseModel):
         default_factory=lambda: DEFAULT_ENABLED_FILTER_STAGES.copy()
     )
     quality_weights: dict[str, float] = Field(default_factory=lambda: DEFAULT_QUALITY_WEIGHTS.copy())
+    execution_weights: dict[ExecutionFactorName, float] = Field(
+        default_factory=lambda: DEFAULT_EXECUTION_WEIGHTS.copy()
+    )
     vlm: VlmSettings = Field(default_factory=VlmSettings)
     # 价格来自项目的 CostSettingsStore, 在 run_cleaning 时注入; 默认保证旧状态可读。
     cost: CostSettings = Field(default_factory=CostSettings)
@@ -167,6 +208,28 @@ class CleaningConfig(BaseModel):
         }
         if invalid:
             raise ValueError("quality weights must be between 0.25 and 3.0")
+        return weights
+
+    @field_validator("execution_weights")
+    @classmethod
+    def validate_execution_weights(
+        cls, weights: dict[ExecutionFactorName, float]
+    ) -> dict[ExecutionFactorName, float]:
+        if set(weights) != set(DEFAULT_EXECUTION_WEIGHTS):
+            raise ValueError(
+                "execution_weights must define exactly cleanliness, steadiness and efficiency"
+            )
+        invalid = {
+            name: value
+            for name, value in weights.items()
+            if not math.isfinite(value)
+            or not EXECUTION_FACTOR_WEIGHT_MIN <= value <= EXECUTION_FACTOR_WEIGHT_MAX
+        }
+        if invalid:
+            raise ValueError(
+                f"execution weights must be finite and between "
+                f"{EXECUTION_FACTOR_WEIGHT_MIN} and {EXECUTION_FACTOR_WEIGHT_MAX}"
+            )
         return weights
 
 
@@ -292,6 +355,7 @@ class EpisodeQualityResult(BaseModel):
     # 有默认值 ⇒ 老的 cleaning_state.json 不用迁移, 读出来就是「没有留痕」。
     review: EpisodeReview | None = None
     cost: CostEntry | None = None
+    execution_factors: ExecutionFactors | None = None
     updated_at: datetime
 
     @model_validator(mode="after")

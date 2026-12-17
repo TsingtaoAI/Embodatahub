@@ -149,12 +149,17 @@ data/samples/lerobot-pusht
 
 导入数据集后，点击页面工具栏里的 `运行清洗 Pipeline`。
 
-后台会读取每个 episode 的 action、state、timestamp 和视频可用性，生成一个 0 到 1 的质量分数。
+后台会读取每个 episode 的 action、state、timestamp 和视频可用性，生成 cleanliness、steadiness、efficiency 三个确定性执行因子（缺失证据显示不可用及原因，不填充默认值），再与可用时的 VLM 任务成功分按固定策略融合为统一总分：`score = 0.7 * 确定性评分 + 0.3 * VLM 评分`；VLM 未启用、不可用或失败时回退为确定性评分，不编造 VLM 分数。左侧清洗规则面板可调整三个因子权重（默认均为 1.0，范围 0.25–3.0），原有各筛选阶段权重继续作为因子内部输入。
+
 前端会把 episode 分成三个虚拟文件夹：
 
 - 待审查：分数处在中间区间，建议人工复核
 - 排除：质量分数较低，默认不进入后续清洗结果
 - 通过：质量分数较高，可直接保留
+
+关键完整性错误始终排除；VLM 失败不会自动通过，VLM 高分也不能把确定性未通过的 episode 提升为通过。当前评分器版本为 `quality-rules-v3`；旧版 `quality-rules-v2` 结果保持可读且不清空原分数，但会提示 `requires_rerun` 并记录 `previous_scorer_version`。旧结果没有三因子字段时界面显示“未记录/未评估”，不猜测数值。
+
+评分契约、VLM 融合与缺失语义详见 `docs/EXECUTION_SCORING.md`。黄金集 Spearman 排名相关目标为 `>= 0.7`，但当前没有人工标注黄金集，评估报告 `docs/EXECUTION_SCORING_ACCEPTANCE.md` 明确记录为 `unavailable` / `unverified`，不宣称生产准确率或已达成该目标。
 
 第一版不会复制、删除或改写源数据集。清洗状态保存在：
 
@@ -299,6 +304,14 @@ node --experimental-strip-types --test backend/tests/provenance/validate-fixture
 逐集成本汇总到清洗摘要（`total_cost`、`cost_count`），并可通过 `GET /api/projects/{project_id}/cost-table?format=json|csv` 生成按项目的成本表，经既有签名产物下载链接获取；导出复用产物目录白名单约束。主站 RDS 以 `rds_cleaning_result.cost`（可空 JSON）和 `rds_dataset.totalCost`（可空浮点）持久化，随结构化结果回写保存，旧行读取为 null，且不影响 `reviewNote`/审核留痕。迁移只新增这两列，回滚只删除它们。
 
 批处理（清洗、筛选、流水线）在调用任何模型前，先用已存 episode 元数据、配置单价与计划模型输入计算估算费用。估算超出预算时，运行在任何模型调用和状态变更前暂停：非流式请求返回 409 并附估算值与预算，流式流水线发出终态 `budget_paused` 事件并结束流（不会让前端无限等待）。工作台显示估算、暂停原因和显式“继续并接受费用”操作；继续时需记录操作者与接受的估算值，且只放行一次该运行。采样估算误差在构造样本上按低于 20% 验收；这属于功能验收，不等于对所有模型的通用保证。当前无黄金集，费用精度不以人工标注黄金集指标替代。
+
+## 10.4 执行评分、统一总分与黄金集目标
+
+三因子执行评分：`cleanliness`（视觉质量、极值、元数据完整性、运动学一致性与姿态对齐的可用阶段分按 `quality_weights` 聚合）、`steadiness`（突变、时间同步与多模态对齐）、`efficiency`（轨迹路径效率与相对数据集中位时长的运行时效率）。每个因子返回 `[0,1]` 数值或带 `limitation` 的 `null`；证据缺失时不编造默认值。因子权重通过 `execution_weights` 配置并随清洗请求提交，必须恰好包含三个键、有限且位于 `[0.25, 3.0]`，非法配置在运行筛选或调用模型前被拒绝。
+
+统一总分保留 `data_quality_score`（确定性评分）、`task_success_score`（可用时的 VLM 评分）与 `score`（统一总分）。有效 VLM 评分可用时 `score = 0.7 * data_quality_score + 0.3 * task_success_score`；VLM 禁用、不可用、报错或无有效评分时 `score = data_quality_score`，不插入虚构 VLM 分数。关键完整性错误保持 `excluded`；VLM 失败不能产生 `passed`；VLM 输出不能把确定性未通过的结果提升为 `passed`；无确定性评分时为 `unscored`。评分器版本为 `quality-rules-v3`，旧版结果保持可读且 `execution_factors` 为未记录，`cleaning_summary` 在版本不一致时返回 `requires_rerun=true` 与 `previous_scorer_version`，不静默重写。主站 RDS 仍使用既有 `score`、`perAttributeScores`、`scorerVersion` 字段，不新增迁移。
+
+黄金集评估模块 `quality.golden_set.evaluate_golden_set` 只在提供显式人工排序黄金集且至少有两个可比 episode 时计算统一评分与人工排序的 Spearman 相关，并以 `>= 0.7` 作为通过目标；无黄金集时返回 `available=false`、`value=null`、`status=unavailable`、`verification=unverified` 及缺失黄金集原因。构造夹具测试以 `fixture_only=true` 标注为契约/计算验证，不宣称生产准确率。当前无人工黄金集，验收报告 `docs/EXECUTION_SCORING_ACCEPTANCE.md` 记录该目标尚未验证。完整契约见 `docs/EXECUTION_SCORING.md`。
 
 ## 11. 验证整个流程
 
