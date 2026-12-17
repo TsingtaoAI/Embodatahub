@@ -64,6 +64,21 @@ export class CreateRdsDatasetDto {
     @Matches(/^[0-9a-f]{64}$/)
     provenanceSha256?: string | null;
 
+    @ApiProperty({ description: '场景标识', required: false })
+    @IsOptional()
+    @IsString()
+    scene?: string | null;
+
+    @ApiProperty({ description: '任务定义版本', required: false })
+    @IsOptional()
+    @IsString()
+    taskVersion?: string | null;
+
+    @ApiProperty({ description: '生成器版本', required: false })
+    @IsOptional()
+    @IsString()
+    generatorVersion?: string | null;
+
     @ApiProperty({ description: '视频流 keys', required: false })
     @IsOptional()
     @IsArray()

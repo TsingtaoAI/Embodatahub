@@ -1012,7 +1012,14 @@ def create_app(
     ) -> Project:
         authorize_dataset_path(request.path, http_request.cookies)
         try:
-            return service.create(request.path, request.format_hint, project_uuid=project_uuid)
+            return service.create(
+                request.path,
+                request.format_hint,
+                project_uuid=project_uuid,
+                scene=request.scene,
+                task_version=request.task_version,
+                generator_version=request.generator_version,
+            )
         except (UnsupportedDatasetFormat, ValueError, OSError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
 

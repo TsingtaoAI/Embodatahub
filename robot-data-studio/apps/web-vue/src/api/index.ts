@@ -124,9 +124,26 @@ export async function uploadFolder(
   });
 }
 
-export function importDataset(path: string, formatHint?: string, projectUuid?: string) {
+export type DatasetImportMetadata = {
+  scene?: string;
+  task_version?: string;
+  generator_version?: string;
+};
+
+export function importDataset(
+  path: string,
+  formatHint?: string,
+  projectUuid?: string,
+  metadata?: DatasetImportMetadata,
+) {
   const normalizedPath = normalizeFilesystemPath(path);
-  const body = formatHint && formatHint !== "auto" ? { path: normalizedPath, format_hint: formatHint } : { path: normalizedPath };
+  const body: Record<string, string> = { path: normalizedPath };
+  if (formatHint && formatHint !== "auto") body.format_hint = formatHint;
+  if (metadata?.scene?.trim()) body.scene = metadata.scene.trim();
+  if (metadata?.task_version?.trim()) body.task_version = metadata.task_version.trim();
+  if (metadata?.generator_version?.trim()) {
+    body.generator_version = metadata.generator_version.trim();
+  }
   const queryParams = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
   return request<Project>(`/api/projects${queryParams}`, {
     method: "POST",

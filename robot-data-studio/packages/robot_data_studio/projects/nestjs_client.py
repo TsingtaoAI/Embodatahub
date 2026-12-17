@@ -75,12 +75,23 @@ def _get_json(path: str) -> dict[str, Any]:
         raise
 
 
+def _set_optional_text(payload: dict[str, Any], key: str, value: object) -> None:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            payload[key] = stripped
+
+
 def create_rds_dataset(
     name: str,
     path: str,
     metadata: DatasetMetadata,
     project_uuid: str,
     provenance: Mapping[str, object] | None = None,
+    *,
+    scene: str | None = None,
+    task_version: str | None = None,
+    generator_version: str | None = None,
 ) -> dict[str, Any]:
     """Create a dataset record in the NestJS database, linked to a project.
 
@@ -115,6 +126,9 @@ def create_rds_dataset(
         sha256 = provenance.get("provenance_sha256")
         if isinstance(sha256, str) and sha256:
             payload["provenanceSha256"] = sha256
+    _set_optional_text(payload, "scene", scene)
+    _set_optional_text(payload, "taskVersion", task_version)
+    _set_optional_text(payload, "generatorVersion", generator_version)
     return _post_json("/rds/datasets", payload)
 
 
@@ -126,6 +140,10 @@ def save_structured_results(
     project_uuid: str | None = None,
     provenance_index: list[dict[str, Any]] | None = None,
     timeline_summaries: dict[int, dict[str, Any]] | None = None,
+    *,
+    scene: str | None = None,
+    task_version: str | None = None,
+    generator_version: str | None = None,
 ) -> dict[str, Any]:
     """Save the complete structured processing results to NestJS.
 
@@ -293,6 +311,9 @@ def save_structured_results(
         dataset_payload["provenanceRef"] = dataset_provenance_ref
     if dataset_provenance_sha256 is not None:
         dataset_payload["provenanceSha256"] = dataset_provenance_sha256
+    _set_optional_text(dataset_payload, "scene", scene)
+    _set_optional_text(dataset_payload, "taskVersion", task_version)
+    _set_optional_text(dataset_payload, "generatorVersion", generator_version)
 
     payload = {
         "dataset": dataset_payload,

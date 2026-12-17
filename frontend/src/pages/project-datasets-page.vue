@@ -16,6 +16,35 @@
                 @click="navigateToRdsImport"
             />
 
+            <div class="row q-col-gutter-sm q-mb-md">
+                <q-select
+                    v-model="sourceFilter"
+                    :options="sourceOptions"
+                    emit-value
+                    map-options
+                    :label="$t('project.source')"
+                    dense
+                    outlined
+                    class="col-12 col-sm-3"
+                />
+                <q-input
+                    v-model="sceneFilter"
+                    :label="$t('project.filterByScene')"
+                    dense
+                    outlined
+                    clearable
+                    class="col-12 col-sm-3"
+                />
+                <q-input
+                    v-model="taskFilter"
+                    :label="$t('project.filterByTask')"
+                    dense
+                    outlined
+                    clearable
+                    class="col-12 col-sm-4"
+                />
+            </div>
+
             <!-- Loading -->
             <div v-if="loading" class="text-center q-py-xl">
                 <q-spinner size="48px" color="primary" />
@@ -72,12 +101,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useProjectUUID } from 'src/hooks/router-hooks';
 import { getProject } from 'src/services/queries/project';
-import { getDatasetsByProject } from 'src/services/queries/rds';
+import { getDatasetsByProject, type RdsDatasetFilters } from 'src/services/queries/rds';
 import type { RdsDatasetSummaryDto } from '@rslstudio/api-dto/types/rds/rds-dataset.dto';
 import type { ProjectWithRequiredTagsDto } from '@rslstudio/api-dto/types/project/project-with-required-tags.dto';
 
@@ -89,10 +118,61 @@ const project = ref<ProjectWithRequiredTagsDto | null>(null);
 const datasets = ref<RdsDatasetSummaryDto[]>([]);
 const loading = ref(true);
 const error = ref<string | null>(null);
+const sourceFilter = ref('');
+const sceneFilter = ref('');
+const taskFilter = ref('');
+let loadToken = 0;
+
+const sourceOptions = computed(() => [
+    { label: t('project.allSources'), value: '' },
+    { label: t('project.sourceReal'), value: 'real' },
+    { label: t('project.sourceSynthetic'), value: 'synthetic' },
+    { label: t('project.sourceMixed'), value: 'mixed' },
+    { label: t('project.sourceUnclassified'), value: 'unclassified' },
+]);
+
+function sourceLabel(value: string): string {
+    if (value === 'real') return t('project.sourceReal');
+    if (value === 'synthetic') return t('project.sourceSynthetic');
+    if (value === 'mixed') return t('project.sourceMixed');
+    return t('project.sourceUnclassified');
+}
 
 const columns = computed(() => [
     { name: 'name', label: t('project.datasetName'), field: 'name', align: 'left' as const, sortable: true },
     { name: 'format', label: t('project.format'), field: 'format', align: 'left' as const, sortable: true },
+    {
+        name: 'source',
+        label: t('project.source'),
+        field: (row: RdsDatasetSummaryDto) => row.source ?? row.origin ?? 'unclassified',
+        align: 'left' as const,
+        sortable: true,
+        format: (val: string) => sourceLabel(val),
+    },
+    {
+        name: 'scene',
+        label: t('project.scene'),
+        field: (row: RdsDatasetSummaryDto) => row.scene ?? '',
+        align: 'left' as const,
+        sortable: true,
+        format: (val: string) => val || t('project.unrecorded'),
+    },
+    {
+        name: 'taskVersion',
+        label: t('project.taskVersion'),
+        field: (row: RdsDatasetSummaryDto) => row.taskVersion ?? '',
+        align: 'left' as const,
+        sortable: true,
+        format: (val: string) => val || t('project.unrecorded'),
+    },
+    {
+        name: 'generatorVersion',
+        label: t('project.generatorVersion'),
+        field: (row: RdsDatasetSummaryDto) => row.generatorVersion ?? '',
+        align: 'left' as const,
+        sortable: true,
+        format: (val: string) => val || t('project.unrecorded'),
+    },
     { name: 'totalEpisodes', label: t('project.episodes'), field: 'totalEpisodes', align: 'center' as const, sortable: true },
     {
         name: 'totalFrames',
@@ -111,21 +191,32 @@ async function loadData() {
         loading.value = false;
         return;
     }
+    const token = ++loadToken;
     try {
         loading.value = true;
         error.value = null;
+        const filters: RdsDatasetFilters = {};
+        if (sourceFilter.value) filters.source = sourceFilter.value;
+        if (sceneFilter.value.trim()) filters.scene = sceneFilter.value.trim();
+        if (taskFilter.value.trim()) filters.task = taskFilter.value.trim();
         const [projectData, datasetsData] = await Promise.all([
             getProject(projectUuid.value),
-            getDatasetsByProject(projectUuid.value),
+            getDatasetsByProject(projectUuid.value, filters),
         ]);
+        if (token !== loadToken) return;
         project.value = projectData;
         datasets.value = datasetsData;
     } catch (e) {
+        if (token !== loadToken) return;
         error.value = e instanceof Error ? e.message : t('errors.loadDatasetsFailed');
     } finally {
-        loading.value = false;
+        if (token === loadToken) loading.value = false;
     }
 }
+
+watch([sourceFilter, sceneFilter, taskFilter], () => {
+    if (projectUuid.value) void loadData();
+});
 
 function navigateToRdsImport() {
     const params = new URLSearchParams();

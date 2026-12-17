@@ -8,11 +8,17 @@ class Project(BaseModel):
     id: str
     dataset: DatasetMetadata
     filter_config: FilterConfig | None = None
+    scene: str | None = None
+    task_version: str | None = None
+    generator_version: str | None = None
 
 
 class CreateProjectRequest(BaseModel):
     path: str
     format_hint: str | None = None
+    scene: str | None = None
+    task_version: str | None = None
+    generator_version: str | None = None
 
 
 class ExportOptions(BaseModel):

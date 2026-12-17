@@ -56,6 +56,18 @@ export class RdsDatasetEntity extends BaseEntity {
     @Column({ type: 'character varying', nullable: true })
     provenanceSha256!: string | null;
 
+    /** 场景标识；旧记录为 null，读取时表示未记录 */
+    @Column({ type: 'character varying', nullable: true })
+    scene!: string | null;
+
+    /** 任务定义版本；旧记录为 null，读取时表示未记录 */
+    @Column({ type: 'character varying', nullable: true })
+    taskVersion!: string | null;
+
+    /** 合成/混合数据的生成器版本；旧记录为 null，读取时表示未记录 */
+    @Column({ type: 'character varying', nullable: true })
+    generatorVersion!: string | null;
+
     /** 视频流 keys (JSON 数组字符串) */
     @Column({ type: 'simple-json', nullable: true })
     videoKeys!: string[] | null;

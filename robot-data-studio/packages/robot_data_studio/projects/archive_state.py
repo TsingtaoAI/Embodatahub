@@ -97,6 +97,9 @@ class ProjectMeta(BaseModel):
 
     project_uuid: str | None = None
     dataset_name: str | None = None
+    scene: str | None = None
+    task_version: str | None = None
+    generator_version: str | None = None
 
 
 class ProjectMetaStore:

@@ -796,3 +796,196 @@ def test_unregistered_project_reports_skipped_sync_without_upload(
     assert sync["status"] == "skipped"
     assert sent == []
     assert updated.review is not None
+
+
+def test_create_dataset_request_carries_optional_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from robot_data_studio.lerobot.models import DatasetMetadata
+
+    sent = _capture(monkeypatch)
+    metadata = DatasetMetadata(
+        path="/data/ds",
+        format="lerobot_v2.1",
+        version="v2.1",
+        robot_type="panda",
+        total_episodes=1,
+        total_frames=74,
+        fps=30.0,
+        video_keys=[],
+        scalar_keys=["observation.state", "action"],
+        features={},
+    )
+
+    nestjs_client.create_rds_dataset(
+        name="ds",
+        path="/data/ds",
+        metadata=metadata,
+        project_uuid=PROJECT_UUID,
+        provenance={
+            "origin": "real",
+            "provenance_ref": f"provenance/{HASH_A}.json",
+            "provenance_sha256": HASH_A,
+        },
+        scene=" kitchen ",
+        task_version="task-v1",
+        generator_version="generator-1.2.3",
+    )
+
+    payload = sent[0][1]
+    assert payload["scene"] == "kitchen"
+    assert payload["taskVersion"] == "task-v1"
+    assert payload["generatorVersion"] == "generator-1.2.3"
+
+
+def test_create_dataset_request_omits_unrecorded_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from robot_data_studio.lerobot.models import DatasetMetadata
+
+    sent = _capture(monkeypatch)
+    metadata = DatasetMetadata(
+        path="/data/ds",
+        format="lerobot_v2.1",
+        version="v2.1",
+        robot_type="panda",
+        total_episodes=1,
+        total_frames=74,
+        fps=30.0,
+        video_keys=[],
+        scalar_keys=["observation.state", "action"],
+        features={},
+    )
+
+    nestjs_client.create_rds_dataset(
+        name="ds",
+        path="/data/ds",
+        metadata=metadata,
+        project_uuid=PROJECT_UUID,
+        provenance={
+            "origin": "real",
+            "provenance_ref": f"provenance/{HASH_A}.json",
+            "provenance_sha256": HASH_A,
+        },
+        scene="   ",
+        task_version=None,
+    )
+
+    payload = sent[0][1]
+    assert "scene" not in payload
+    assert "taskVersion" not in payload
+    assert "generatorVersion" not in payload
+
+
+def test_writeback_dataset_block_carries_optional_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=_cleaning(),
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+        scene="kitchen",
+        task_version="task-v1",
+        generator_version="generator-1.2.3",
+    )
+
+    dataset = sent[0][1]["dataset"]
+    assert dataset["scene"] == "kitchen"
+    assert dataset["taskVersion"] == "task-v1"
+    assert dataset["generatorVersion"] == "generator-1.2.3"
+
+
+def test_writeback_dataset_block_omits_unrecorded_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=_cleaning(),
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=_provenance([0], "real"),
+    )
+
+    dataset = sent[0][1]["dataset"]
+    assert "scene" not in dataset
+    assert "taskVersion" not in dataset
+    assert "generatorVersion" not in dataset
+
+
+def test_project_create_forwards_metadata_to_main_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from robot_data_studio.projects import service as service_module
+    from robot_data_studio.projects.service import ProjectService
+
+    from tests.lerobot.test_reader import write_agibot_v2_episode_fixture
+
+    sample = write_agibot_v2_episode_fixture(tmp_path / "one-episode")
+    service = ProjectService(tmp_path / "artifacts")
+    service.bind_upload_provenance(
+        str(sample),
+        "real",
+        signals_json='{"observation.state": "recorded", "action": "recorded"}',
+        asset_id=sample.name,
+    )
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        service_module,
+        "create_rds_dataset",
+        lambda **kwargs: calls.append(kwargs) or {"uuid": "dataset-uuid"},
+    )
+
+    project = service.create(
+        str(sample),
+        format_hint="lerobot_v2_1",
+        project_uuid=PROJECT_UUID,
+        scene=" kitchen ",
+        task_version="task-v1",
+        generator_version="generator-1.2.3",
+    )
+
+    assert project.scene == "kitchen"
+    assert project.task_version == "task-v1"
+    assert project.generator_version == "generator-1.2.3"
+    assert calls[0]["scene"] == "kitchen"
+    assert calls[0]["task_version"] == "task-v1"
+    assert calls[0]["generator_version"] == "generator-1.2.3"
+
+
+def test_derived_generator_version_requires_one_unambiguous_version(
+    tmp_path: Path,
+) -> None:
+    from robot_data_studio.projects.service import ProjectService
+
+    service = ProjectService(tmp_path / "artifacts")
+    service.provenance_index = lambda _project_id: [  # type: ignore[method-assign]
+        {
+            "provenance_document": {
+                "generators": [{"name": "sim", "version": "1.2.3"}]
+            }
+        },
+        {
+            "provenance_document": {
+                "generators": [{"name": "sim", "version": "1.2.3"}]
+            }
+        },
+    ]
+    assert service._derived_generator_version("project") == "1.2.3"
+
+    service.provenance_index = lambda _project_id: [  # type: ignore[method-assign]
+        {"provenance_document": {"generators": [{"name": "sim", "version": "1.2.3"}]}},
+        {"provenance_document": {"generators": [{"name": "sim", "version": "2.0.0"}]}},
+    ]
+    assert service._derived_generator_version("project") is None

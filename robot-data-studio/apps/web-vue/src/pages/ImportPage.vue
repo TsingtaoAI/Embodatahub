@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useMutation, useQuery } from '@tanstack/vue-query'
-import { Alert, Button, Progress } from 'antdv-next'
+import { Alert, Button, Input, Progress } from 'antdv-next'
 import { importDataset, listDatasetPaths, listFormats, type Project } from '../api'
 import PathPicker from '../components/PathPicker.vue'
 import { useDatasetUpload } from '../composables/useDatasetUpload'
@@ -17,6 +17,9 @@ const props = defineProps<{
 const emit = defineEmits<{ imported: [project: Project] }>()
 const path = ref(props.initialPath)
 const format = ref('auto')
+const scene = ref('')
+const taskVersion = ref('')
+const generatorVersion = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const folderInput = ref<HTMLInputElement | null>(null)
 const isDragging = ref(false)
@@ -31,7 +34,12 @@ const upload = useDatasetUpload((uploadedPath) => {
   path.value = uploadedPath
 })
 const importMutation = useMutation({
-  mutationFn: () => importDataset(path.value, format.value, props.projectUuid ?? undefined),
+  mutationFn: () =>
+    importDataset(path.value, format.value, props.projectUuid ?? undefined, {
+      scene: scene.value,
+      task_version: taskVersion.value,
+      generator_version: generatorVersion.value,
+    }),
   onSuccess: (project) => emit('imported', project),
 })
 
@@ -120,6 +128,23 @@ function dropFiles(event: DragEvent) {
         {{ copy.import.importDataset }}
       </Button>
     </div>
+    <div class="import-form import-metadata">
+      <label>
+        <span>{{ copy.import.scene }}</span>
+        <Input v-model:value="scene" :placeholder="copy.import.scenePlaceholder" />
+      </label>
+      <label>
+        <span>{{ copy.import.taskVersion }}</span>
+        <Input v-model:value="taskVersion" :placeholder="copy.import.taskVersionPlaceholder" />
+      </label>
+      <label>
+        <span>{{ copy.import.generatorVersion }}</span>
+        <Input
+          v-model:value="generatorVersion"
+          :placeholder="copy.import.generatorVersionPlaceholder"
+        />
+      </label>
+    </div>
     <Alert
       v-if="importMutation.error.value"
       type="error"
@@ -167,6 +192,10 @@ function dropFiles(event: DragEvent) {
 }
 .import-page .import-form {
   padding: 0;
+}
+.import-metadata {
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+  margin-bottom: 16px;
 }
 .import-form > label {
   display: grid;

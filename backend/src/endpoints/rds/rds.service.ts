@@ -34,6 +34,27 @@ interface OriginDeclaration {
     provenanceSha256?: string | null;
 }
 
+export interface RdsDatasetFilters {
+    source?: string | null;
+    scene?: string | null;
+    task?: string | null;
+}
+
+const RDS_SOURCE_VALUES: ReadonlySet<string> = new Set([
+    'real',
+    'synthetic',
+    'mixed',
+    'unclassified',
+]);
+
+function normalizeOptionalText(value: string | null | undefined): string | null {
+    if (typeof value !== 'string') {
+        return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+}
+
 /** Legacy rows have no stored origin and are exposed as unclassified on reads. */
 function readOrigin(origin: string | null | undefined): 'real' | 'synthetic' | 'mixed' | 'unclassified' {
     if (origin === 'real' || origin === 'synthetic' || origin === 'mixed') {
@@ -122,6 +143,10 @@ function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
         fps: entity.fps,
         robotType: entity.robotType,
         origin: readOrigin(entity.origin),
+        source: readOrigin(entity.origin),
+        scene: entity.scene ?? null,
+        taskVersion: entity.taskVersion ?? null,
+        generatorVersion: entity.generatorVersion ?? null,
         provenanceRef: entity.provenanceRef ?? null,
         provenanceSha256: entity.provenanceSha256 ?? null,
         videoKeys: entity.videoKeys,
@@ -144,6 +169,10 @@ function datasetEntityToSummary(entity: RdsDatasetEntity): RdsDatasetSummaryDto 
         fps: entity.fps,
         robotType: entity.robotType,
         origin: readOrigin(entity.origin),
+        source: readOrigin(entity.origin),
+        scene: entity.scene ?? null,
+        taskVersion: entity.taskVersion ?? null,
+        generatorVersion: entity.generatorVersion ?? null,
         provenanceRef: entity.provenanceRef ?? null,
         provenanceSha256: entity.provenanceSha256 ?? null,
         passedCount: results.filter((r) => r.status === 'passed').length,
@@ -230,6 +259,9 @@ export class RdsService {
             origin: dto.origin ?? null,
             provenanceRef: dto.provenanceRef ?? null,
             provenanceSha256: dto.provenanceSha256 ?? null,
+            scene: normalizeOptionalText(dto.scene),
+            taskVersion: normalizeOptionalText(dto.taskVersion),
+            generatorVersion: normalizeOptionalText(dto.generatorVersion),
             videoKeys: dto.videoKeys ?? null,
             features: dto.features ?? null,
             project,
@@ -269,6 +301,15 @@ export class RdsService {
             }
             if (dto.dataset.provenanceSha256 !== undefined) {
                 dataset.provenanceSha256 = dto.dataset.provenanceSha256 ?? null;
+            }
+            if (dto.dataset.scene !== undefined) {
+                dataset.scene = normalizeOptionalText(dto.dataset.scene);
+            }
+            if (dto.dataset.taskVersion !== undefined) {
+                dataset.taskVersion = normalizeOptionalText(dto.dataset.taskVersion);
+            }
+            if (dto.dataset.generatorVersion !== undefined) {
+                dataset.generatorVersion = normalizeOptionalText(dto.dataset.generatorVersion);
             }
 
             // 保存 Episodes
@@ -342,18 +383,52 @@ export class RdsService {
         }).then((entity) => datasetEntityToDto(entity));
     }
 
-    /** 获取项目下的所有数据集摘要 */
-    async getDatasetsByProject(projectUuid: string): Promise<RdsDatasetSummaryDto[]> {
+    /** 获取项目下的所有数据集摘要，可按来源、场景、任务筛选 */
+    async getDatasetsByProject(
+        projectUuid: string,
+        filters: RdsDatasetFilters = {},
+    ): Promise<RdsDatasetSummaryDto[]> {
+        const source = normalizeOptionalText(filters.source);
+        if (source !== null && !RDS_SOURCE_VALUES.has(source)) {
+            throw new BadRequestException(
+                `Invalid source filter: ${source}; expected real, synthetic, mixed or unclassified`,
+            );
+        }
+        const scene = normalizeOptionalText(filters.scene)?.toLowerCase() ?? null;
+        const task = normalizeOptionalText(filters.task)?.toLowerCase() ?? null;
+
         const project = await this.projectRepository.findOneOrFail({
             where: { uuid: projectUuid },
         });
 
         const datasets = await this.datasetRepository.find({
             where: { project: { uuid: project.uuid } },
-            relations: ['cleaningResults'],
+            relations: ['cleaningResults', 'episodes'],
         });
 
-        return datasets.map((dataset) => datasetEntityToSummary(dataset));
+        const filtered = datasets.filter((dataset) => {
+            if (source !== null && readOrigin(dataset.origin) !== source) {
+                return false;
+            }
+            if (scene !== null && (dataset.scene ?? '').trim().toLowerCase() !== scene) {
+                return false;
+            }
+            if (task !== null) {
+                const hasTask = (dataset.episodes ?? []).some((episode) =>
+                    (episode.tasks ?? []).some(
+                        (candidate) =>
+                            typeof candidate === 'string' &&
+                            candidate.toLowerCase().includes(task),
+                    ),
+                );
+                if (!hasTask) {
+                    return false;
+                }
+            }
+            return true;
+        });
+
+        return filtered.map((dataset) => datasetEntityToSummary(dataset));
     }
 
     /** 获取数据集详情（含 episodes 和结果） */

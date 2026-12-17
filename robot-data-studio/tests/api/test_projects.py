@@ -62,6 +62,26 @@ def test_import_agibot_v2_dataset_exposes_subtasks(tmp_path: Path) -> None:
     assert episode["subtasks"][1]["skill"] == "Rotation"
 
 
+def test_import_dataset_accepts_optional_metadata_fields(tmp_path: Path) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+
+    response = client.post(
+        "/api/projects",
+        json={
+            "path": str(SAMPLE),
+            "scene": " kitchen ",
+            "task_version": "task-v1",
+            "generator_version": "generator-1.2.3",
+        },
+    )
+
+    assert response.status_code == 201
+    project = response.json()
+    assert project["scene"] == "kitchen"
+    assert project["task_version"] == "task-v1"
+    assert project["generator_version"] == "generator-1.2.3"
+
+
 def test_import_dataset_requires_non_empty_path(tmp_path: Path) -> None:
     client = TestClient(create_app(artifact_root=tmp_path))
 

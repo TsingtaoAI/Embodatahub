@@ -196,6 +196,13 @@ def _normalize_filesystem_path(path: str) -> str:
     return stripped
 
 
+def _optional_declaration_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 class ProjectService:
     def __init__(self, artifact_root: Path) -> None:
         self.artifact_root = artifact_root.resolve()
@@ -221,7 +228,16 @@ class ProjectService:
         """Return the format ID if *path* is a valid dataset, else None."""
         return self._formats.probe_dataset(path)
 
-    def create(self, path: str, format_hint: str | None = None, project_uuid: str | None = None) -> Project:
+    def create(
+        self,
+        path: str,
+        format_hint: str | None = None,
+        project_uuid: str | None = None,
+        *,
+        scene: str | None = None,
+        task_version: str | None = None,
+        generator_version: str | None = None,
+    ) -> Project:
         path = self._normalize_user_path(path)
         if not path:
             raise ValueError("Dataset path is required")
@@ -232,19 +248,36 @@ class ProjectService:
         if project_uuid and not _is_uuid(project_uuid):
             raise ValueError(f"project_uuid 不是合法的 uuid: {project_uuid!r}")
         reader = self._formats.open_dataset(path, format_hint=format_hint)
-        project = Project(id=uuid4().hex[:12], dataset=reader.metadata())
+        project = Project(
+            id=uuid4().hex[:12],
+            dataset=reader.metadata(),
+            scene=_optional_declaration_text(scene),
+            task_version=_optional_declaration_text(task_version),
+            generator_version=_optional_declaration_text(generator_version),
+        )
         self.project_artifact_dir(project.id).mkdir(parents=True, exist_ok=True)
         self._projects[project.id] = (project, reader)
         self._remember_filter_config(project.id, self.filter_config(project.id))
         # 上传时声明过的来源, 到这里才算真正落到项目上 —— 必须按路径认领, 而不是
         # 挂在某个占位作用域里等一个永远不会来的 project_id。
         self._adopt_upload_provenance(project.id, path)
+        if project.generator_version is None:
+            derived_generator_version = self._derived_generator_version(project.id)
+            if derived_generator_version is not None:
+                project = project.model_copy(
+                    update={"generator_version": derived_generator_version}
+                )
+                self._projects[project.id] = (project, reader)
 
         dataset_name = Path(path).name or path
-        # 这两个都得活得比这个进程久: 归档用的文件名由 dataset_name 派生(换成随机的
+        # 这几个都得活得比这个进程久: 归档用的文件名由 dataset_name 派生(换成随机的
         # project_id 就等于在数据表里堆重复行), project_uuid 丢了就查不到项目归属。
         self._project_meta_store(project.id).update(
-            dataset_name=dataset_name, project_uuid=project_uuid
+            dataset_name=dataset_name,
+            project_uuid=project_uuid,
+            scene=project.scene,
+            task_version=project.task_version,
+            generator_version=project.generator_version,
         )
 
         # 如果提供了 RSLStudio project_uuid，关联并写入 NestJS 数据库
@@ -268,6 +301,9 @@ class ProjectService:
                         metadata=reader.metadata(),
                         project_uuid=project_uuid,
                         provenance=dataset_provenance,
+                        scene=project.scene,
+                        task_version=project.task_version,
+                        generator_version=project.generator_version,
                     )
                     self._nestjs_dataset_uuids[project.id] = result.get("uuid", "")
                 except Exception:
@@ -445,6 +481,26 @@ class ProjectService:
         if len(pairs) == 1:
             ref, sha256 = next(iter(pairs))
         return {"origin": origin, "provenance_ref": ref, "provenance_sha256": sha256}
+
+    def _derived_generator_version(self, project_id: str) -> str | None:
+        """Derive one generator version from declared provenance; ambiguity stays unrecorded."""
+        versions: set[str] = set()
+        for record in self.provenance_index(project_id):
+            document = record.get("provenance_document")
+            if not isinstance(document, Mapping):
+                continue
+            generators = document.get("generators")
+            if not isinstance(generators, list):
+                continue
+            for generator in generators:
+                if not isinstance(generator, Mapping):
+                    continue
+                version = generator.get("version")
+                if isinstance(version, str) and version.strip():
+                    versions.add(version.strip())
+        if len(versions) == 1:
+            return next(iter(versions))
+        return None
 
     def bind_upload_provenance(
         self,
@@ -1611,6 +1667,7 @@ class ProjectService:
             return {"status": "skipped", "reason": "project has no main-site project_uuid"}
 
         try:
+            project = self.project(project_id)
             reader = self.reader(project_id)
             episodes = reader.list_episodes()
             save_structured_results(
@@ -1623,6 +1680,9 @@ class ProjectService:
                 # save_structured_results 里直接拒绝, 而不是发出去被 400 吞掉。
                 provenance_index=self.provenance_index(project_id),
                 timeline_summaries=timeline_summaries,
+                scene=project.scene,
+                task_version=project.task_version,
+                generator_version=project.generator_version,
             )
         except Exception as error:
             logger.warning(

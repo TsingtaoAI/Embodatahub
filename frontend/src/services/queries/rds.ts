@@ -4,13 +4,25 @@ import type { RdsCleaningSummaryDto } from '@rslstudio/api-dto/types/rds/rds-cle
 import { AxiosResponse } from 'axios';
 import axios from 'src/api/axios';
 
-/** 获取项目下所有数据集质检摘要 */
+export type RdsDatasetFilters = {
+    source?: string;
+    scene?: string;
+    task?: string;
+};
+
+/** 获取项目下所有数据集质检摘要，可按来源、场景、任务筛选 */
 export const getDatasetsByProject = async (
     projectUuid: string,
+    filters: RdsDatasetFilters = {},
 ): Promise<RdsDatasetSummaryDto[]> => {
+    const params = new URLSearchParams();
+    if (filters.source) params.set('source', filters.source);
+    if (filters.scene) params.set('scene', filters.scene);
+    if (filters.task) params.set('task', filters.task);
+    const suffix = params.toString() ? `?${params.toString()}` : '';
     const response: AxiosResponse<RdsDatasetSummaryDto[]> =
         await axios.get<RdsDatasetSummaryDto[]>(
-            `/rds/projects/${projectUuid}/datasets`,
+            `/rds/projects/${projectUuid}/datasets${suffix}`,
         );
     return response.data;
 };

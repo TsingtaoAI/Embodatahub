@@ -80,6 +80,31 @@ export class RdsDatasetDto {
     @Expose()
     origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
 
+    // Read-only alias exposed for F10.1 source filtering; origin stays canonical on writes.
+    @ApiProperty({ required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    @Expose()
+    source?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    scene?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    taskVersion?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    generatorVersion?: string | null;
+
     @ApiProperty({ required: false })
     @IsOptional()
     @IsString()
@@ -178,6 +203,31 @@ export class RdsDatasetSummaryDto {
     @IsIn(['real', 'synthetic', 'mixed'])
     @Expose()
     origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    // Read-only alias exposed for F10.1 source filtering; origin stays canonical on writes.
+    @ApiProperty({ required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    @Expose()
+    source?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    scene?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    taskVersion?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    generatorVersion?: string | null;
 
     @ApiProperty({ required: false })
     @IsOptional()

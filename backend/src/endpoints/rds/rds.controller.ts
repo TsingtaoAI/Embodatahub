@@ -15,6 +15,7 @@ import {
     Get,
     Param,
     Post,
+    Query,
 } from '@nestjs/common';
 import { RdsService } from './rds.service';
 
@@ -38,8 +39,16 @@ export class RdsController {
     })
     async getDatasetsByProject(
         @Param('projectUuid') projectUuid: string,
+        @Query('source') source?: string,
+        @Query('origin') origin?: string,
+        @Query('scene') scene?: string,
+        @Query('task') task?: string,
     ): Promise<RdsDatasetSummaryDto[]> {
-        return this.rdsService.getDatasetsByProject(projectUuid);
+        return this.rdsService.getDatasetsByProject(projectUuid, {
+            source: source ?? origin,
+            scene,
+            task,
+        });
     }
 
     @Get('datasets/:uuid')
