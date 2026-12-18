@@ -1,3 +1,74 @@
+<template>
+  <div class="rds-module" :class="{ 'is-standalone': standalone }">
+    <ConfigProvider>
+      <Layout class="app-shell page-layout" :class="{ 'embedded-shell': !standalone }">
+        <LayoutHeader class="topbar">
+          <Space class="brand" direction="vertical" :size="0">
+            <span class="eyebrow">{{ copy.topbar.eyebrow }}</span>
+          </Space>
+          <Tabs class="rds-nav" :active-key="page" :items="navigation" @change="changePage" />
+          <Space class="topbar-actions">
+            <Space class="language-toggle">
+              <Button :type="language === 'zh' ? 'primary' : 'default'" @click="setLanguage('zh')">中文</Button>
+              <Button :type="language === 'en' ? 'primary' : 'default'" @click="setLanguage('en')">English</Button>
+            </Space>
+            <span class="status-dot">{{ copy.topbar.local }}</span>
+          </Space>
+        </LayoutHeader>
+        <LayoutContent class="page-content">
+          <ScanPage v-if="page === 'scan'" :copy="copy" @fieldmap="openFieldMap" @import="openImport" />
+          <FieldMapPage
+            v-else-if="page === 'fieldmap'"
+            :copy="copy"
+            :initial-path="selectedPath"
+            @import="openImport"
+          />
+          <ImportPage
+            v-else-if="page === 'import'"
+            :copy="copy"
+            :initial-path="selectedPath"
+            :project-uuid="projectUuid"
+            :project-name="projectName"
+            :cleaning="isCleaning"
+            @imported="onImported"
+          />
+          <VlmPage
+            v-else-if="page === 'vlm'"
+            :copy="copy"
+            :settings="vlm.settings.value"
+            :project-id="project?.id ?? null"
+            :loading="vlm.query.isLoading.value"
+            :saving="vlm.save.isPending.value"
+            :dirty="vlm.dirty.value"
+            :error="vlm.save.error.value?.message ?? vlm.query.error.value?.message ?? null"
+            @update="vlm.update"
+            @save="vlm.saveChanges"
+            @discard="vlm.discardChanges"
+          />
+          <BenefitPage v-else-if="page === 'benefit'" :copy="copy" :project-id="project?.id ?? null" />
+          <TrainingPage v-else-if="page === 'training'" :copy="copy" :project-id="project?.id ?? null" />
+          <AlignmentPage v-else-if="page === 'alignment'" :copy="copy" />
+          <VideoInspectionPage
+            v-else-if="page === 'video'"
+            :copy="copy"
+            :project-uuid="projectUuid"
+            :project-name="projectName"
+          />
+          <QualityPage
+            v-show="page === 'quality'"
+            :project="project"
+            :copy="copy"
+            :vlm="vlm.savedSettings.value"
+            :vlm-dirty="vlm.dirty.value"
+            :project-uuid="projectUuid"
+            @running-change="isCleaning = $event"
+          />
+        </LayoutContent>
+      </Layout>
+    </ConfigProvider>
+  </div>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
@@ -95,76 +166,5 @@ function onImported(value: Project) {
   page.value = 'quality'
 }
 </script>
-
-<template>
-  <div class="rds-module" :class="{ 'is-standalone': standalone }">
-    <ConfigProvider>
-      <Layout class="app-shell page-layout" :class="{ 'embedded-shell': !standalone }">
-        <LayoutHeader class="topbar">
-          <Space class="brand" direction="vertical" :size="0">
-            <span class="eyebrow">{{ copy.topbar.eyebrow }}</span>
-          </Space>
-          <Tabs class="rds-nav" :active-key="page" :items="navigation" @change="changePage" />
-          <Space class="topbar-actions">
-            <Space class="language-toggle">
-              <Button :type="language === 'zh' ? 'primary' : 'default'" @click="setLanguage('zh')">中文</Button>
-              <Button :type="language === 'en' ? 'primary' : 'default'" @click="setLanguage('en')">English</Button>
-            </Space>
-            <span class="status-dot">{{ copy.topbar.local }}</span>
-          </Space>
-        </LayoutHeader>
-        <LayoutContent class="page-content">
-          <ScanPage v-if="page === 'scan'" :copy="copy" @fieldmap="openFieldMap" @import="openImport" />
-          <FieldMapPage
-            v-else-if="page === 'fieldmap'"
-            :copy="copy"
-            :initial-path="selectedPath"
-            @import="openImport"
-          />
-          <ImportPage
-            v-else-if="page === 'import'"
-            :copy="copy"
-            :initial-path="selectedPath"
-            :project-uuid="projectUuid"
-            :project-name="projectName"
-            :cleaning="isCleaning"
-            @imported="onImported"
-          />
-          <VlmPage
-            v-else-if="page === 'vlm'"
-            :copy="copy"
-            :settings="vlm.settings.value"
-            :project-id="project?.id ?? null"
-            :loading="vlm.query.isLoading.value"
-            :saving="vlm.save.isPending.value"
-            :dirty="vlm.dirty.value"
-            :error="vlm.save.error.value?.message ?? vlm.query.error.value?.message ?? null"
-            @update="vlm.update"
-            @save="vlm.saveChanges"
-            @discard="vlm.discardChanges"
-          />
-          <BenefitPage v-else-if="page === 'benefit'" :copy="copy" :project-id="project?.id ?? null" />
-          <TrainingPage v-else-if="page === 'training'" :copy="copy" :project-id="project?.id ?? null" />
-          <AlignmentPage v-else-if="page === 'alignment'" :copy="copy" />
-          <VideoInspectionPage
-            v-else-if="page === 'video'"
-            :copy="copy"
-            :project-uuid="projectUuid"
-            :project-name="projectName"
-          />
-          <QualityPage
-            v-show="page === 'quality'"
-            :project="project"
-            :copy="copy"
-            :vlm="vlm.savedSettings.value"
-            :vlm-dirty="vlm.dirty.value"
-            :project-uuid="projectUuid"
-            @running-change="isCleaning = $event"
-          />
-        </LayoutContent>
-      </Layout>
-    </ConfigProvider>
-  </div>
-</template>
 
 <style src="./styles.css"></style>

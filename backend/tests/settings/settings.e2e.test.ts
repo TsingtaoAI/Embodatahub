@@ -74,8 +74,8 @@ interface SmsStub {
 
 const startSmsStub = async (): Promise<SmsStub> => {
     const queries: Record<string, string>[] = [];
-    const server: HttpServer = createHttpServer((req, res) => {
-        const raw = (req.url ?? '').split('?')[1] ?? '';
+    const server: HttpServer = createHttpServer((request_, res) => {
+        const raw = (request_.url ?? '').split('?')[1] ?? '';
         queries.push(Object.fromEntries(new URLSearchParams(raw)));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ Code: 'OK' }));
@@ -87,10 +87,10 @@ const startSmsStub = async (): Promise<SmsStub> => {
         queries,
         latestCode: () => {
             const last = queries.at(-1);
-            const param = last?.TemplateParam;
-            if (!param) return null;
+            const parameter = last?.TemplateParam;
+            if (!parameter) return null;
             try {
-                const parsed = JSON.parse(param) as { code?: string };
+                const parsed = JSON.parse(parameter) as { code?: string };
                 return parsed.code ?? null;
             } catch {
                 return null;
@@ -98,7 +98,7 @@ const startSmsStub = async (): Promise<SmsStub> => {
         },
         close: () =>
             new Promise<void>((resolve) => {
-                server.close(() => resolve());
+                server.close(() => { resolve(); });
             }),
     };
 };
@@ -130,10 +130,10 @@ const MANAGED_ENV = [
     'SETTINGS_SECRET',
 ] as const;
 
-const savedEnv = new Map<string, string | undefined>();
+const savedEnvironment = new Map<string, string | undefined>();
 
-const setEnv = (key: string, value: string | undefined): void => {
-    if (!savedEnv.has(key)) savedEnv.set(key, process.env[key]);
+const setEnvironment = (key: string, value: string | undefined): void => {
+    if (!savedEnvironment.has(key)) savedEnvironment.set(key, process.env[key]);
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
 };
@@ -183,26 +183,26 @@ describe('管理员设置 (端到端)', () => {
         `${CookieNames.AUTH_TOKEN}=${token}`;
 
     const getAs = (path: string, token?: string) => {
-        const req = request(server()).get(path);
-        return token === undefined ? req : req.set('Cookie', cookie(token));
+        const request_ = request(server()).get(path);
+        return token === undefined ? request_ : request_.set('Cookie', cookie(token));
     };
     const putAs = (
         path: string,
         token: string | undefined,
         body: Record<string, unknown>,
     ) => {
-        const req = request(server()).put(path);
-        if (token !== undefined) req.set('Cookie', cookie(token));
-        return req.send(body);
+        const request_ = request(server()).put(path);
+        if (token !== undefined) request_.set('Cookie', cookie(token));
+        return request_.send(body);
     };
     const postAs = (
         path: string,
         token: string | undefined,
         body: Record<string, unknown>,
     ) => {
-        const req = request(server()).post(path);
-        if (token !== undefined) req.set('Cookie', cookie(token));
-        return req.send(body);
+        const request_ = request(server()).post(path);
+        if (token !== undefined) request_.set('Cookie', cookie(token));
+        return request_.send(body);
     };
 
     interface FieldView {
@@ -220,7 +220,7 @@ describe('管理员设置 (端到端)', () => {
     ): FieldView => {
         const found = body.fields.find((item) => item.key === key);
         expect(found).toBeDefined();
-        return found as FieldView;
+        return found!;
     };
 
     /**
@@ -237,15 +237,15 @@ describe('管理员设置 (端到端)', () => {
         } catch {
             // 连接还没就绪时跳过; 那些键自带 60s TTL。
         }
-        for (const key of MANAGED_ENV) setEnv(key, undefined);
-        setEnv('JWT_SECRET', JWT_SECRET);
-        setEnv('SETTINGS_SECRET', SETTINGS_SECRET);
-        setEnv('VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT', 'false');
+        for (const key of MANAGED_ENV) setEnvironment(key, undefined);
+        setEnvironment('JWT_SECRET', JWT_SECRET);
+        setEnvironment('SETTINGS_SECRET', SETTINGS_SECRET);
+        setEnvironment('VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT', 'false');
         await settingsService.onModuleInit();
     };
 
     beforeAll(async () => {
-        for (const key of MANAGED_ENV) savedEnv.set(key, process.env[key]);
+        for (const key of MANAGED_ENV) savedEnvironment.set(key, process.env[key]);
 
         const admin = adminConnection();
         await admin.connect();
@@ -255,16 +255,16 @@ describe('管理员设置 (端到端)', () => {
 
         sms = await startSmsStub();
 
-        setEnv('JWT_SECRET', JWT_SECRET);
-        setEnv('SETTINGS_SECRET', SETTINGS_SECRET);
-        setEnv('VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT', 'false');
+        setEnvironment('JWT_SECRET', JWT_SECRET);
+        setEnvironment('SETTINGS_SECRET', SETTINGS_SECRET);
+        setEnvironment('VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT', 'false');
         for (const key of MANAGED_ENV) {
             if (
                 key !== 'JWT_SECRET' &&
                 key !== 'SETTINGS_SECRET' &&
                 key !== 'VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT'
             ) {
-                setEnv(key, undefined);
+                setEnvironment(key, undefined);
             }
         }
 
@@ -281,7 +281,7 @@ describe('管理员设置 (端到端)', () => {
         });
         await dataSource.initialize();
 
-        const moduleRef = await Test.createTestingModule({
+        const moduleReference = await Test.createTestingModule({
             imports: [
                 PassportModule.register({ defaultStrategy: 'jwt' }),
                 JwtModule.register({
@@ -345,7 +345,7 @@ describe('管理员设置 (端到端)', () => {
             ],
         }).compile();
 
-        app = moduleRef.createNestApplication();
+        app = moduleReference.createNestApplication();
         // 生产 main.ts 里就这么挂的 —— JwtStrategy 从 cookie 里取 token。
         app.use(cookieParser());
         app.useGlobalPipes(
@@ -409,7 +409,7 @@ describe('管理员设置 (端到端)', () => {
         await dropScratch(admin);
         await admin.end();
 
-        for (const [key, value] of savedEnv) {
+        for (const [key, value] of savedEnvironment) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
@@ -612,10 +612,10 @@ describe('管理员设置 (端到端)', () => {
     /* ------------------------------------------------------- 三层回落 ---- */
 
     it('env 有值时 source:env, 写库后翻成 db 且库里的值赢', async () => {
-        setEnv('SMTP_HOST', 'smtp.env.example.com');
+        setEnvironment('SMTP_HOST', 'smtp.env.example.com');
 
-        const fromEnv = await getAs('/settings/groups/verification', adminToken);
-        expect(field(fromEnv.body, 'verification.email.host')).toMatchObject({
+        const fromEnvironment = await getAs('/settings/groups/verification', adminToken);
+        expect(field(fromEnvironment.body, 'verification.email.host')).toMatchObject({
             source: 'env',
             overridden: false,
             hasValue: true,
@@ -658,7 +658,7 @@ describe('管理员设置 (端到端)', () => {
             ),
         ).toMatchObject({ source: 'default', value: '465', overridden: false });
 
-        setEnv('SMTP_PORT', '2525');
+        setEnvironment('SMTP_PORT', '2525');
         expect(
             field(
                 (await getAs('/settings/groups/verification', adminToken)).body,
@@ -755,7 +755,7 @@ describe('管理员设置 (端到端)', () => {
         // JSON 数字: DTO 上只写了 `Record<string, string>` 的类型声明, 拦不住运行时的数字 ——
         // service 里的 typeof 检查是最后一道闸。
         const numeric = await putAs('/settings/groups/verification', adminToken, {
-            values: { 'verification.email.host': 12345 },
+            values: { 'verification.email.host': 12_345 },
         });
         expect(numeric.status).toBe(400);
 
@@ -766,7 +766,7 @@ describe('管理员设置 (端到端)', () => {
     /* ------------------------------------------------------- 测试发送 ---- */
 
     it('测试发送: 开关还关着也能发, 桩收到 6 位码, 第二次 429, 且不写验证码到 Redis', async () => {
-        setEnv('ALIYUN_SMS_ENDPOINT', sms.url);
+        setEnvironment('ALIYUN_SMS_ENDPOINT', sms.url);
 
         // 凭证齐了, 但开关故意不打开。
         await putAs('/settings/groups/verification', adminToken, {

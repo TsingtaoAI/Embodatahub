@@ -98,7 +98,7 @@ export class UsageLogService implements OnModuleDestroy {
             this.flushTimer = undefined;
         }
 
-        const batch = this.buffer.splice(0, this.buffer.length);
+        const batch = this.buffer.splice(0);
         if (batch.length === 0) return;
 
         try {

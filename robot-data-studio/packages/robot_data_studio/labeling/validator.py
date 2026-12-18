@@ -27,6 +27,12 @@ _MISTAKE_TYPES = {
 }
 _VERDICTS = {"match", "partial_match", "mismatch", "indeterminate"}
 _OUTCOMES = {"success", "partial", "failure", "indeterminate"}
+_OBJECT_CATEGORIES = {"grasp_target", "placement_location", "operated_object"}
+_TRANSITION_STATUSES = {"confirmed", "indeterminate"}
+_TARGET_FRAME_KINDS = {"first_target", "final_result"}
+_TARGET_FRAME_STATUSES = {"recorded", "unavailable"}
+_MULTIMODAL_MODALITIES = {"depth", "tactile", "force_torque"}
+_MULTIMODAL_REFERENCE_KINDS = {"frame", "time_interval", "signal_segment"}
 
 TimelineDocument = Mapping[str, Any]
 ArtifactCheck = Callable[[str], bool]
@@ -346,6 +352,366 @@ def _check_instruction_verifications(raw: Any, errors: list[str], **context: Any
                 errors.append(f"{path}.{key} must be a string or null")
 
 
+_DICTIONARY_STATUSES = {"resolved", "missing_declaration", "unavailable"}
+
+
+def _check_field_dictionary(raw: Any, path: str, errors: list[str]) -> None:
+    basis = _as_mapping(raw, path, errors)
+    _require_keys(
+        basis,
+        (
+            "dictionary_id",
+            "dictionary_version",
+            "dictionary_digest",
+            "status",
+            "limitation",
+            "declarations",
+        ),
+        path,
+        errors,
+    )
+    identity = (
+        basis.get("dictionary_id"),
+        basis.get("dictionary_version"),
+        basis.get("dictionary_digest"),
+    )
+    if any(value is not None for value in identity) and any(
+        value is None for value in identity
+    ):
+        errors.append(
+            f"{path} dictionary_id, dictionary_version and dictionary_digest "
+            "must be provided together"
+        )
+    for key, value in zip(
+        ("dictionary_id", "dictionary_version", "dictionary_digest"),
+        identity,
+    ):
+        if value is not None:
+            _check_string(value, f"{path}.{key}", errors)
+    digest = basis.get("dictionary_digest")
+    if (
+        isinstance(digest, str)
+        and digest.strip()
+        and not _DIGEST.fullmatch(digest)
+    ):
+        errors.append(f"{path}.dictionary_digest must be a 64 character sha256 digest")
+    status = basis.get("status")
+    if status not in _DICTIONARY_STATUSES:
+        errors.append(f"{path}.status must be one of {sorted(_DICTIONARY_STATUSES)}")
+    limitation = basis.get("limitation")
+    if not isinstance(limitation, str):
+        errors.append(f"{path}.limitation must be a string")
+    elif status != "resolved" and not limitation.strip():
+        errors.append(f"{path}.limitation must explain a non-resolved dictionary")
+    if status != "unavailable" and any(value is None for value in identity):
+        errors.append(f"{path} status {status!r} requires a complete dictionary reference")
+    declarations = basis.get("declarations")
+    if not isinstance(declarations, list):
+        errors.append(f"{path}.declarations must be an array")
+        return
+    if status == "unavailable" and declarations:
+        errors.append(f"{path}.declarations must be empty when the dictionary is unavailable")
+    if status == "resolved" and not declarations:
+        errors.append(f"{path}.declarations must not be empty for a resolved dictionary")
+    seen: set[str] = set()
+    for index, raw_declaration in enumerate(declarations):
+        declaration_path = f"{path}.declarations[{index}]"
+        declaration = _as_mapping(raw_declaration, declaration_path, errors)
+        _require_keys(
+            declaration,
+            ("path", "unit", "axis", "sampling_rate_hz", "action_target"),
+            declaration_path,
+            errors,
+        )
+        _check_string(declaration.get("path"), f"{declaration_path}.path", errors)
+        _check_string(declaration.get("unit"), f"{declaration_path}.unit", errors)
+        _check_string(declaration.get("axis"), f"{declaration_path}.axis", errors)
+        rate = declaration.get("sampling_rate_hz")
+        _check_number(rate, f"{declaration_path}.sampling_rate_hz", errors)
+        if (
+            isinstance(rate, (int, float))
+            and not isinstance(rate, bool)
+            and rate <= 0
+        ):
+            errors.append(
+                f"{declaration_path}.sampling_rate_hz must be greater than zero"
+            )
+        if not isinstance(declaration.get("action_target"), bool):
+            errors.append(f"{declaration_path}.action_target must be a boolean")
+        name = declaration.get("path")
+        if isinstance(name, str) and name.strip():
+            if name in seen:
+                errors.append(f"{declaration_path}.path duplicates {name!r}")
+            seen.add(name)
+
+
+
+def _check_object_states(raw: Any, errors: list[str], **context: Any) -> None:
+    if not isinstance(raw, list):
+        errors.append("timeline.object_states must be an array")
+        return
+    seen_objects: set[str] = set()
+    for index, raw_record in enumerate(raw):
+        path = f"timeline.object_states[{index}]"
+        record = _as_mapping(raw_record, path, errors)
+        _require_keys(record, ("object_id", "category", "transitions"), path, errors)
+        object_id = record.get("object_id")
+        _check_string(object_id, f"{path}.object_id", errors)
+        if isinstance(object_id, str) and object_id.strip():
+            normalized = object_id.strip()
+            if normalized in seen_objects:
+                errors.append(f"{path}.object_id duplicates {normalized!r}")
+            seen_objects.add(normalized)
+        if record.get("category") not in _OBJECT_CATEGORIES:
+            errors.append(
+                f"{path}.category must be one of {sorted(_OBJECT_CATEGORIES)}"
+            )
+        transitions = record.get("transitions")
+        if not isinstance(transitions, list) or not transitions:
+            errors.append(f"{path}.transitions must be a non-empty array")
+            continue
+        for transition_index, raw_transition in enumerate(transitions):
+            transition_path = f"{path}.transitions[{transition_index}]"
+            transition = _check_annotation(
+                raw_transition, transition_path, errors, **context
+            )
+            _require_keys(
+                transition,
+                (
+                    "from_state",
+                    "to_state",
+                    "status",
+                    "start_frame",
+                    "end_frame",
+                    "start_seconds",
+                    "end_seconds",
+                ),
+                transition_path,
+                errors,
+            )
+            _check_interval(transition, transition_path, errors)
+            status = transition.get("status")
+            if status not in _TRANSITION_STATUSES:
+                errors.append(
+                    f"{transition_path}.status must be one of "
+                    f"{sorted(_TRANSITION_STATUSES)}"
+                )
+            from_state = transition.get("from_state")
+            to_state = transition.get("to_state")
+            if status == "confirmed":
+                for key, value in (("from_state", from_state), ("to_state", to_state)):
+                    if not isinstance(value, str) or not value.strip():
+                        errors.append(
+                            f"{transition_path}.{key} must be a non-empty string "
+                            "for a confirmed transition"
+                        )
+                if (
+                    isinstance(from_state, str)
+                    and isinstance(to_state, str)
+                    and from_state.strip()
+                    and from_state.strip() == to_state.strip()
+                ):
+                    errors.append(
+                        f"{transition_path} from_state and to_state must differ"
+                    )
+                evidence = transition.get("evidence")
+                if (
+                    not isinstance(evidence, Mapping)
+                    or evidence.get("resolved") is not True
+                ):
+                    errors.append(
+                        f"{transition_path}.evidence.resolved must be true "
+                        "for a confirmed transition"
+                    )
+                producer = transition.get("producer")
+                if (
+                    not isinstance(producer, Mapping)
+                    or producer.get("kind") not in {"deterministic", "human"}
+                ):
+                    errors.append(
+                        f"{transition_path}.producer.kind must be deterministic "
+                        "or human for a confirmed transition"
+                    )
+            elif status == "indeterminate":
+                for key, value in (("from_state", from_state), ("to_state", to_state)):
+                    if value is not None:
+                        _check_string(value, f"{transition_path}.{key}", errors)
+                if (
+                    isinstance(from_state, str)
+                    and isinstance(to_state, str)
+                    and from_state.strip()
+                    and from_state.strip() == to_state.strip()
+                ):
+                    errors.append(
+                        f"{transition_path} states must differ when both are recorded"
+                    )
+                limitation = transition.get("limitation")
+                if not isinstance(limitation, str) or not limitation.strip():
+                    errors.append(
+                        f"{transition_path}.limitation must explain why the "
+                        "transition is indeterminate"
+                    )
+
+
+def _check_target_frames(raw: Any, errors: list[str], **context: Any) -> None:
+    if not isinstance(raw, list):
+        errors.append("timeline.target_frames must be an array")
+        return
+    seen_frames: set[tuple[str, str]] = set()
+    frame_count = context.get("frame_count")
+    for index, raw_item in enumerate(raw):
+        path = f"timeline.target_frames[{index}]"
+        item = _check_annotation(raw_item, path, errors, **context)
+        _require_keys(item, ("object_id", "kind", "status", "frame"), path, errors)
+        object_id = item.get("object_id")
+        _check_string(object_id, f"{path}.object_id", errors)
+        kind = item.get("kind")
+        if kind not in _TARGET_FRAME_KINDS:
+            errors.append(f"{path}.kind must be one of {sorted(_TARGET_FRAME_KINDS)}")
+        status = item.get("status")
+        if status not in _TARGET_FRAME_STATUSES:
+            errors.append(
+                f"{path}.status must be one of {sorted(_TARGET_FRAME_STATUSES)}"
+            )
+        if isinstance(object_id, str) and object_id.strip() and isinstance(kind, str):
+            pair = (object_id.strip(), kind)
+            if pair in seen_frames:
+                errors.append(
+                    f"{path} duplicates target frame kind {kind!r} for object "
+                    f"{object_id.strip()!r}"
+                )
+            seen_frames.add(pair)
+        frame = item.get("frame")
+        if frame is not None:
+            _check_integer(frame, f"{path}.frame", errors)
+            if isinstance(frame, int) and not isinstance(frame, bool):
+                if frame < 0:
+                    errors.append(f"{path}.frame must be non-negative")
+                elif frame_count is not None and frame >= frame_count:
+                    errors.append(
+                        f"{path}.frame {frame} is outside the episode's "
+                        f"{frame_count} frames"
+                    )
+        evidence = item.get("evidence")
+        if status == "recorded":
+            if not isinstance(frame, int) or isinstance(frame, bool):
+                errors.append(
+                    f"{path}.frame must be an integer when status is recorded"
+                )
+            if (
+                not isinstance(evidence, Mapping)
+                or evidence.get("resolved") is not True
+            ):
+                errors.append(
+                    f"{path}.evidence.resolved must be true when status is recorded"
+                )
+        elif status == "unavailable":
+            if frame is not None:
+                errors.append(
+                    f"{path}.frame must be null when status is unavailable"
+                )
+            limitation = item.get("limitation")
+            if not isinstance(limitation, str) or not limitation.strip():
+                errors.append(
+                    f"{path}.limitation must explain why the target frame is unavailable"
+                )
+
+
+def _check_multimodal_evidence(raw: Any, errors: list[str], **context: Any) -> None:
+    if not isinstance(raw, list):
+        errors.append("timeline.multimodal_evidence must be an array")
+        return
+    seen_ids: set[str] = set()
+    for index, raw_item in enumerate(raw):
+        path = f"timeline.multimodal_evidence[{index}]"
+        item = _as_mapping(raw_item, path, errors)
+        _require_keys(
+            item,
+            (
+                "evidence_id",
+                "modality",
+                "sensor_id",
+                "reference_kind",
+                "signal_path",
+                "evidence",
+            ),
+            path,
+            errors,
+        )
+        evidence_id = item.get("evidence_id")
+        _check_string(evidence_id, f"{path}.evidence_id", errors)
+        if isinstance(evidence_id, str) and evidence_id.strip():
+            normalized_id = evidence_id.strip()
+            if normalized_id in seen_ids:
+                errors.append(f"{path}.evidence_id duplicates {normalized_id!r}")
+            seen_ids.add(normalized_id)
+        if item.get("modality") not in _MULTIMODAL_MODALITIES:
+            errors.append(
+                f"{path}.modality must be one of {sorted(_MULTIMODAL_MODALITIES)}"
+            )
+        _check_string(item.get("sensor_id"), f"{path}.sensor_id", errors)
+        reference_kind = item.get("reference_kind")
+        if reference_kind not in _MULTIMODAL_REFERENCE_KINDS:
+            errors.append(
+                f"{path}.reference_kind must be one of "
+                f"{sorted(_MULTIMODAL_REFERENCE_KINDS)}"
+            )
+        signal_path = item.get("signal_path")
+        if reference_kind == "signal_segment":
+            _check_string(signal_path, f"{path}.signal_path", errors)
+        elif signal_path is not None:
+            errors.append(
+                f"{path}.signal_path must be null unless reference_kind is "
+                "signal_segment"
+            )
+        evidence_path = f"{path}.evidence"
+        _check_evidence(
+            item.get("evidence"),
+            evidence_path,
+            errors,
+            artifact_exists=context.get("artifact_exists"),
+            frame_count=context.get("frame_count"),
+        )
+        evidence = item.get("evidence")
+        if not isinstance(evidence, Mapping):
+            continue
+        if evidence.get("resolved") is not True:
+            errors.append(
+                f"{evidence_path}.resolved must be true for multimodal evidence"
+            )
+        artifact_ref = evidence.get("artifact_ref")
+        if not isinstance(artifact_ref, str) or not artifact_ref.strip():
+            errors.append(
+                f"{evidence_path}.artifact_ref is required for multimodal evidence"
+            )
+        start_frame = evidence.get("start_frame")
+        end_frame = evidence.get("end_frame")
+        if (start_frame is None) != (end_frame is None):
+            errors.append(
+                f"{evidence_path}.start_frame and end_frame must be provided together"
+            )
+        start_seconds = evidence.get("start_seconds")
+        end_seconds = evidence.get("end_seconds")
+        if (start_seconds is None) != (end_seconds is None):
+            errors.append(
+                f"{evidence_path}.start_seconds and end_seconds must be provided together"
+            )
+        if reference_kind == "frame":
+            frame = evidence.get("frame")
+            if not isinstance(frame, int) or isinstance(frame, bool):
+                errors.append(
+                    f"{evidence_path}.frame must be an integer for a frame reference"
+                )
+        elif reference_kind == "time_interval":
+            has_frames = start_frame is not None and end_frame is not None
+            has_seconds = start_seconds is not None and end_seconds is not None
+            if not has_frames and not has_seconds:
+                errors.append(
+                    f"{evidence_path} must provide a complete frame or seconds "
+                    "interval for a time_interval reference"
+                )
+
+
 def _check_timeline(
     document: Mapping[str, Any],
     errors: list[str],
@@ -386,8 +752,20 @@ def _check_timeline(
     else:
         for index, item in enumerate(canonical):
             _check_string(item, f"timeline.canonical_inputs[{index}]", errors)
+    if "field_dictionary" in document:
+        _check_field_dictionary(
+            document.get("field_dictionary"),
+            "timeline.field_dictionary",
+            errors,
+        )
 
     context: dict[str, Any] = {"artifact_exists": artifact_exists, "frame_count": frame_count}
+    if "object_states" in document:
+        _check_object_states(document.get("object_states"), errors, **context)
+    if "target_frames" in document:
+        _check_target_frames(document.get("target_frames"), errors, **context)
+    if "multimodal_evidence" in document:
+        _check_multimodal_evidence(document.get("multimodal_evidence"), errors, **context)
     _check_stages(document.get("stages"), errors, **context)
     _check_subgoals(document.get("subgoals"), errors, **context)
     _check_mistakes(document.get("mistakes"), errors, **context)

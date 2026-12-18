@@ -80,7 +80,18 @@ def collect_evidence_paths(timeline: Mapping[str, Any]) -> tuple[str, ...]:
                 paths.append(ref)
         if isinstance(evidence, Mapping) and "interval" in evidence:
             add(evidence["interval"])
-        for key in ("recovery", "stages", "subgoals", "mistakes", "instruction_verifications", "outcome"):
+        for key in (
+            "recovery",
+            "stages",
+            "subgoals",
+            "mistakes",
+            "instruction_verifications",
+            "outcome",
+            "object_states",
+            "transitions",
+            "target_frames",
+            "multimodal_evidence",
+        ):
             nested = item.get(key)
             if isinstance(nested, list):
                 for child in nested:

@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from .models import (
     EvidenceRef,
     ExecutionScore,
+    FieldDictionaryBasis,
     Mistake,
     Outcome,
     ProducerDeclaration,
@@ -91,11 +92,33 @@ def _gripper_value(frame: TrajectoryFrame, gripper_index: int) -> float | None:
     return float(frame.state[gripper_index])
 
 
+def field_dictionary_limitation(basis: FieldDictionaryBasis | None) -> str | None:
+    """Return why a dictionary cannot support annotation, or None when usable."""
+    if basis is None:
+        return None
+    if basis.status != "resolved":
+        return basis.limitation or f"field dictionary status is {basis.status}"
+    if basis.declaration_for("observation.state") is None:
+        return (
+            f"field dictionary {basis.dictionary_id}@{basis.dictionary_version} "
+            "has no observation.state declaration"
+        )
+    if not any(
+        declaration.action_target for declaration in basis.declarations
+    ):
+        return (
+            f"field dictionary {basis.dictionary_id}@{basis.dictionary_version} "
+            "declares no action_target field"
+        )
+    return None
+
+
 def derive_stage_anchors(
     frames: Sequence[TrajectoryFrame],
     *,
     gripper_index: int = 6,
     movement_threshold: float = 0.02,
+    field_basis: FieldDictionaryBasis | None = None,
 ) -> tuple[StageAnchor, ...]:
     """Derive stage intervals from gripper transitions and displacement changes."""
     if not frames:
@@ -116,6 +139,20 @@ def derive_stage_anchors(
     last_frame = frames[-1].frame_index
     first_time = frames[0].timestamp
     last_time = frames[-1].timestamp
+    dictionary_limitation = field_dictionary_limitation(field_basis)
+    if dictionary_limitation is not None:
+        return (
+            StageAnchor(
+                "indeterminate",
+                first_frame,
+                last_frame,
+                first_time,
+                last_time,
+                False,
+                dictionary_limitation,
+                EvidenceRef(),
+            ),
+        )
 
     close_frame: int | None = None
     open_frame: int | None = None
@@ -270,8 +307,23 @@ def derive_subgoals(
     anchors: Sequence[StageAnchor],
     frames: Sequence[TrajectoryFrame],
     producer: ProducerDeclaration,
+    *,
+    field_basis: FieldDictionaryBasis | None = None,
 ) -> tuple[Subgoal, ...]:
     """Record every required subgoal, using indeterminate when evidence is absent."""
+    dictionary_limitation = field_dictionary_limitation(field_basis)
+    if dictionary_limitation is not None:
+        return tuple(
+            Subgoal(
+                confidence=None,
+                limitation=dictionary_limitation,
+                producer=producer,
+                evidence=EvidenceRef(),
+                name=name,
+                status="indeterminate",
+            )
+            for name in ("grasp", "transport", "release")
+        )
     by_name = {
         anchor.name: anchor
         for anchor in anchors

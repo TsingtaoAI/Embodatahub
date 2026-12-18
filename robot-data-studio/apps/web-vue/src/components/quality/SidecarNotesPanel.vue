@@ -1,3 +1,75 @@
+<template>
+    <section class="sidecar-notes">
+        <header class="sidecar-header">
+            <div>
+                <h3>{{ copy.sidecarNotes.title }}</h3>
+                <p>{{ copy.sidecarNotes.description }}</p>
+            </div>
+        </header>
+
+        <Alert v-if="datasetError" type="error" :title="datasetError" />
+        <Alert v-if="episodeError" type="error" :title="episodeError" />
+        <Spin v-if="loading" :description="copy.sidecarNotes.loading" />
+        <Empty v-else-if="showEmpty" :description="copy.sidecarNotes.empty" />
+        <template v-else>
+            <section
+                v-for="scope in scopeSections"
+                :key="scope.key"
+                class="sidecar-scope"
+            >
+                <header class="scope-header">
+                    <h4>{{ scope.title }}</h4>
+                    <Tag>{{
+                        copy.sidecarNotes.noteCount(scope.rows.length)
+                    }}</Tag>
+                    <Tag v-if="scope.issues.length > 0" color="warning">
+                        {{ copy.sidecarNotes.issueCount(scope.issues.length) }}
+                    </Tag>
+                </header>
+                <p v-if="scope.rows.length === 0" class="scope-empty">
+                    {{ copy.sidecarNotes.noScopeNotes }}
+                </p>
+                <div v-else class="table-wrap">
+                    <Table
+                        :columns="columns"
+                        :data-source="scope.rows"
+                        :pagination="false"
+                        row-key="key"
+                        size="small"
+                    >
+                        <template #bodyCell="{ column, record }">
+                            <template v-if="column.key === 'source'">
+                                <code>{{ record.sourcePath }}</code>
+                            </template>
+                            <template v-else-if="column.key === 'format'">
+                                <Tag>{{ record.format }}</Tag>
+                            </template>
+                            <template v-else-if="column.key === 'text'">
+                                <span class="note-text">{{ record.text }}</span>
+                            </template>
+                            <template v-else-if="column.key === 'references'">
+                                {{ record.references }}
+                            </template>
+                            <template v-else-if="column.key === 'sourceHash'">
+                                <code class="source-hash">{{
+                                    record.sourceHash
+                                }}</code>
+                            </template>
+                        </template>
+                    </Table>
+                </div>
+                <Alert
+                    v-for="(issue, index) in scope.issues"
+                    :key="`${scope.key}-issue-${index}`"
+                    type="warning"
+                    :title="issueTitle(scope.title, issue)"
+                    :description="issueDescription(issue)"
+                />
+            </section>
+        </template>
+    </section>
+</template>
+
 <script setup lang="ts">
 import { Alert, Empty, Spin, Table, Tag } from 'antdv-next';
 import { computed } from 'vue';
@@ -5,21 +77,21 @@ import type { SidecarIssue, SidecarNote } from '../../api';
 import { useSidecarNotes } from '../../composables/useSidecarNotes';
 import type { Translation } from '../../i18n';
 
-type NoteRow = {
+interface NoteRow {
     key: string;
     sourcePath: string;
     format: string;
     text: string;
     references: string;
     sourceHash: string;
-};
+}
 
-type ScopeSection = {
+interface ScopeSection {
     key: 'dataset' | 'episode';
     title: string;
     rows: NoteRow[];
     issues: SidecarIssue[];
-};
+}
 
 const props = defineProps<{
     copy: Translation;
@@ -97,7 +169,7 @@ function formatReferences(record: SidecarNote): string {
             `${props.copy.sidecarNotes.camera}: ${formatValue(record.camera)}`,
         );
     }
-    return parts.length
+    return parts.length > 0
         ? parts.join(' · ')
         : props.copy.sidecarNotes.unavailable;
 }
@@ -161,78 +233,6 @@ function issueDescription(issue: SidecarIssue): string {
     return displayString(issue.reason);
 }
 </script>
-
-<template>
-    <section class="sidecar-notes">
-        <header class="sidecar-header">
-            <div>
-                <h3>{{ copy.sidecarNotes.title }}</h3>
-                <p>{{ copy.sidecarNotes.description }}</p>
-            </div>
-        </header>
-
-        <Alert v-if="datasetError" type="error" :title="datasetError" />
-        <Alert v-if="episodeError" type="error" :title="episodeError" />
-        <Spin v-if="loading" :description="copy.sidecarNotes.loading" />
-        <Empty v-else-if="showEmpty" :description="copy.sidecarNotes.empty" />
-        <template v-else>
-            <section
-                v-for="scope in scopeSections"
-                :key="scope.key"
-                class="sidecar-scope"
-            >
-                <header class="scope-header">
-                    <h4>{{ scope.title }}</h4>
-                    <Tag>{{
-                        copy.sidecarNotes.noteCount(scope.rows.length)
-                    }}</Tag>
-                    <Tag v-if="scope.issues.length" color="warning">
-                        {{ copy.sidecarNotes.issueCount(scope.issues.length) }}
-                    </Tag>
-                </header>
-                <p v-if="!scope.rows.length" class="scope-empty">
-                    {{ copy.sidecarNotes.noScopeNotes }}
-                </p>
-                <div v-else class="table-wrap">
-                    <Table
-                        :columns="columns"
-                        :data-source="scope.rows"
-                        :pagination="false"
-                        row-key="key"
-                        size="small"
-                    >
-                        <template #bodyCell="{ column, record }">
-                            <template v-if="column.key === 'source'">
-                                <code>{{ record.sourcePath }}</code>
-                            </template>
-                            <template v-else-if="column.key === 'format'">
-                                <Tag>{{ record.format }}</Tag>
-                            </template>
-                            <template v-else-if="column.key === 'text'">
-                                <span class="note-text">{{ record.text }}</span>
-                            </template>
-                            <template v-else-if="column.key === 'references'">
-                                {{ record.references }}
-                            </template>
-                            <template v-else-if="column.key === 'sourceHash'">
-                                <code class="source-hash">{{
-                                    record.sourceHash
-                                }}</code>
-                            </template>
-                        </template>
-                    </Table>
-                </div>
-                <Alert
-                    v-for="(issue, index) in scope.issues"
-                    :key="`${scope.key}-issue-${index}`"
-                    type="warning"
-                    :title="issueTitle(scope.title, issue)"
-                    :description="issueDescription(issue)"
-                />
-            </section>
-        </template>
-    </section>
-</template>
 
 <style scoped>
 .sidecar-notes {

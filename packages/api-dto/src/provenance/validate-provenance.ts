@@ -60,7 +60,7 @@ export interface ValidationResult {
     errors: string[];
 }
 
-type UnknownRecord = { [key: string]: unknown };
+type UnknownRecord = Record<string, unknown>;
 
 const SCHEMA_VERSION = '1.0';
 const ASSET_TYPES = ['dataset', 'episode'];
@@ -69,6 +69,17 @@ const SYNTHETIC_ORIGINS = ['synthetic', 'mixed'];
 const DERIVATIONS = ['recorded', 'estimated', 'distilled', 'absent'];
 const REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'not_reviewed'];
 const ORIGIN_KEYS = ['real', 'synthetic', 'mixed', 'unclassified'];
+const PROFILE_DECLARATION_KEYS = [
+    'profile',
+    'provenance_profile',
+    'schema_profile',
+    'contract_profile',
+    'spec_profile',
+    'standard_profile',
+];
+const V2_CONTRACT_GAP_REASON =
+    'v2 provenance contract unavailable: the formal v2 provenance field contract ' +
+    '(Appendix C or another v2 profile) is not registered; rejecting without mapping';
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const RFC3339_PATTERN = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:[Zz]|[+-]\d{2}:\d{2})$/;
 
@@ -81,7 +92,7 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 function isOneOf(value: unknown, allowed: string[]): boolean {
-    return typeof value === 'string' && allowed.indexOf(value) !== -1;
+    return typeof value === 'string' && allowed.includes(value);
 }
 
 function isInteger(value: unknown): value is number {
@@ -94,6 +105,88 @@ function isNonNegativeInteger(value: unknown): value is number {
 
 function result(errors: string[]): ValidationResult {
     return { valid: errors.length === 0, errors };
+}
+
+function majorVersion(value: unknown): number | null {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? Math.trunc(value) : null;
+    }
+    if (typeof value === 'string') {
+        const match = /^(\d+)/.exec(value.trim().toLowerCase().replace(/^v/, ''));
+        return match ? Number.parseInt(match[1], 10) : null;
+    }
+    return null;
+}
+
+function profileTextDeclaresV2(value: unknown): boolean {
+    if (typeof value === 'number') {
+        const major = majorVersion(value);
+        return major !== null && major >= 2;
+    }
+    if (typeof value === 'string') {
+        const text = value.trim().toLowerCase();
+        if (text.length === 0) {
+            return false;
+        }
+        const normalized = text.replaceAll(/[^a-z0-9]+/g, ' ').trim();
+        if (normalized.length === 0) {
+            return false;
+        }
+        if (normalized.includes('appendix c') || normalized.includes('appendixc')) {
+            return true;
+        }
+        if (/(^|[^a-z0-9])v2([^0-9]|$)/.test(normalized)) {
+            return true;
+        }
+        return /(^|[^a-z0-9])2(?:\.0+)*(?![0-9])/.test(text);
+    }
+    if (Array.isArray(value)) {
+        return value.some((item: unknown) => profileTextDeclaresV2(item));
+    }
+    if (isRecord(value)) {
+        return Object.values(value).some((item: unknown) => profileTextDeclaresV2(item));
+    }
+    return false;
+}
+
+function isUnsupportedSchemaVersion(value: unknown): boolean {
+    if (value === undefined || value === null) {
+        return false;
+    }
+    if (typeof value === 'string' && value.trim() === SCHEMA_VERSION) {
+        return false;
+    }
+    const major = majorVersion(value);
+    if (major !== null && major >= 2) {
+        return true;
+    }
+    return profileTextDeclaresV2(value);
+}
+
+function unsupportedProfileMessage(
+    declaration: Record<string, unknown>,
+): string {
+    const detail = Object.keys(declaration)
+        .sort()
+        .map((key: string) => `${key}=${JSON.stringify(declaration[key])}`)
+        .join(', ');
+    return `${V2_CONTRACT_GAP_REASON} (declared profile: ${detail})`;
+}
+
+function v2ContractGapError(raw: UnknownRecord): string | null {
+    const declaration: Record<string, unknown> = {};
+    if ('schema_version' in raw && isUnsupportedSchemaVersion(raw.schema_version)) {
+        declaration.schema_version = raw.schema_version;
+    }
+    for (const key of PROFILE_DECLARATION_KEYS) {
+        if (key in raw && profileTextDeclaresV2(raw[key])) {
+            declaration[key] = raw[key];
+        }
+    }
+    if (Object.keys(declaration).length === 0) {
+        return null;
+    }
+    return unsupportedProfileMessage(declaration);
 }
 
 function requireNonEmptyString(value: unknown, path: string, errors: string[]): void {
@@ -138,11 +231,11 @@ function validateSignal(raw: unknown, path: string, errors: string[]): void {
     if (raw.derivation !== 'distilled') {
         return;
     }
-    if (!isRecord(raw.producer)) {
-        errors.push(`${path}.producer is required for a distilled signal`);
-    } else {
+    if (isRecord(raw.producer)) {
         requireNonEmptyString(raw.producer.name, `${path}.producer.name`, errors);
         requireNonEmptyString(raw.producer.version, `${path}.producer.version`, errors);
+    } else {
+        errors.push(`${path}.producer is required for a distilled signal`);
     }
     requireStringList(raw.teacher_dataset_refs, `${path}.teacher_dataset_refs`, errors);
     requireStringList(raw.calibration_refs, `${path}.calibration_refs`, errors);
@@ -154,6 +247,10 @@ export function validateProvenanceDocument(raw: unknown): ValidationResult {
     const errors: string[] = [];
     if (!isRecord(raw)) {
         return result(['provenance document must be an object']);
+    }
+    const contractGap = v2ContractGapError(raw);
+    if (contractGap !== null) {
+        return result([contractGap]);
     }
     if (raw.schema_version !== SCHEMA_VERSION) {
         errors.push('schema_version must be 1.0');
@@ -174,20 +271,20 @@ export function validateProvenanceDocument(raw: unknown): ValidationResult {
         errors.push('generators are required for synthetic or mixed assets');
     }
 
-    if (!Array.isArray(raw.signals)) {
-        errors.push('signals must be an array');
-    } else {
+    if (Array.isArray(raw.signals)) {
         const paths: string[] = [];
         raw.signals.forEach((signal: unknown, index: number) => {
             validateSignal(signal, `signals[${index}]`, errors);
             if (isRecord(signal) && typeof signal.signal === 'string') {
-                if (paths.indexOf(signal.signal) !== -1) {
+                if (paths.includes(signal.signal)) {
                     errors.push(`signals[${index}].signal duplicates an earlier signal path`);
                 } else {
                     paths.push(signal.signal);
                 }
             }
         });
+    } else {
+        errors.push('signals must be an array');
     }
     return result(errors);
 }
@@ -202,7 +299,7 @@ function requireExactOriginKeys(value: unknown, path: string, errors: string[]):
             errors.push(`${path}.${key} is required`);
         }
     });
-    const unknownKeys = Object.keys(value).filter((key: string) => ORIGIN_KEYS.indexOf(key) === -1);
+    const unknownKeys = Object.keys(value).filter((key: string) => !ORIGIN_KEYS.includes(key));
     if (unknownKeys.length > 0) {
         errors.push(`${path} has unknown field(s): ${unknownKeys.join(', ')}`);
     }
@@ -218,6 +315,10 @@ export function validateMixedExportAudit(raw: unknown): ValidationResult {
     const errors: string[] = [];
     if (!isRecord(raw)) {
         return result(['mixed export audit must be an object']);
+    }
+    const contractGap = v2ContractGapError(raw);
+    if (contractGap !== null) {
+        return result([contractGap]);
     }
     requireNonEmptyString(raw.audit_id, 'audit_id', errors);
     requireNonEmptyString(raw.export_id, 'export_id', errors);
@@ -242,11 +343,11 @@ export function validateMixedExportAudit(raw: unknown): ValidationResult {
         const collected: number[] = [];
         ORIGIN_KEYS.forEach((key: string) => {
             const value = countsRaw[key];
-            if (!isNonNegativeInteger(value)) {
+            if (isNonNegativeInteger(value)) {
+                collected.push(value);
+            } else {
                 errors.push(`origin_counts.${key} must be a non-negative integer`);
                 collected.push(0);
-            } else {
-                collected.push(value);
             }
         });
         counts = collected;
@@ -296,10 +397,8 @@ export function validateRdsOriginDeclaration(raw: unknown): ValidationResult {
     if (raw.provenanceRef !== undefined && raw.provenanceRef !== null && !isNonEmptyString(raw.provenanceRef)) {
         errors.push('provenanceRef must be a non-empty string or null');
     }
-    if (raw.provenanceSha256 !== undefined && raw.provenanceSha256 !== null) {
-        if (typeof raw.provenanceSha256 !== 'string' || !SHA256_PATTERN.test(raw.provenanceSha256)) {
+    if (raw.provenanceSha256 !== undefined && raw.provenanceSha256 !== null && (typeof raw.provenanceSha256 !== 'string' || !SHA256_PATTERN.test(raw.provenanceSha256))) {
             errors.push('provenanceSha256 must be a lowercase 64-character hex string or null');
         }
-    }
     return result(errors);
 }

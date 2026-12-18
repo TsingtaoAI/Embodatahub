@@ -56,6 +56,7 @@ _CSV_MANIFEST_COLUMNS = (
     "canonical_inputs_json",
     "linked_event_ids_json",
     "execution_score_json",
+    "field_dictionary_json",
     "evidence_paths_json",
     "annotation_count",
 )
@@ -272,6 +273,63 @@ def build_annotation_records(timeline: Mapping[str, Any]) -> tuple[dict[str, Any
     return tuple(records)
 
 
+class UnresolvedEvidenceError(ValueError):
+    """An optional dense-field evidence reference cannot be resolved for export."""
+
+
+def _require_resolved_evidence(item: Any, path: str) -> None:
+    if not isinstance(item, Mapping):
+        raise UnresolvedEvidenceError(f"timeline.{path} must be an object")
+    evidence = item.get("evidence")
+    if evidence is None:
+        return
+    if not isinstance(evidence, Mapping):
+        raise UnresolvedEvidenceError(f"timeline.{path}.evidence must be an object")
+    if evidence.get("resolved") is not True:
+        reasons = [
+            str(reason)
+            for reason in (evidence.get("unresolved_references") or [])
+            if str(reason).strip()
+        ]
+        detail = f": {'; '.join(reasons)}" if reasons else ""
+        raise UnresolvedEvidenceError(
+            f"timeline.{path}.evidence is unresolved; export is blocked{detail}"
+        )
+
+
+def require_resolved_dense_evidence(timeline: Mapping[str, Any]) -> None:
+    """Block export when any optional dense-field evidence is unresolved."""
+    if not isinstance(timeline, Mapping):
+        return
+    for field in ("object_states", "target_frames", "multimodal_evidence"):
+        raw = timeline.get(field)
+        if raw is None:
+            continue
+        if not isinstance(raw, list):
+            raise UnresolvedEvidenceError(f"timeline.{field} must be an array")
+        for index, item in enumerate(raw):
+            path = f"{field}[{index}]"
+            if field != "object_states":
+                _require_resolved_evidence(item, path)
+                continue
+            if not isinstance(item, Mapping):
+                raise UnresolvedEvidenceError(f"timeline.{path} must be an object")
+            transitions = item.get("transitions")
+            if transitions is None:
+                continue
+            if not isinstance(transitions, list):
+                raise UnresolvedEvidenceError(f"timeline.{path}.transitions must be an array")
+            for transition_index, transition in enumerate(transitions):
+                _require_resolved_evidence(
+                    transition, f"{path}.transitions[{transition_index}]"
+                )
+
+
+def require_resolved_multimodal_evidence(timeline: Mapping[str, Any]) -> None:
+    """Backward-compatible name for the dense evidence export gate."""
+    require_resolved_dense_evidence(timeline)
+
+
 def build_manifest(
     timeline: Mapping[str, Any],
     *,
@@ -281,7 +339,9 @@ def build_manifest(
     format: str,
 ) -> dict[str, Any]:
     """Build the export manifest for a validated timeline package."""
+    require_resolved_dense_evidence(timeline)
     annotations = build_annotation_records(timeline)
+    field_dictionary = timeline.get("field_dictionary")
     return {
         "export_schema_version": EXPORT_SCHEMA_VERSION,
         "timeline_schema_version": TIMELINE_SCHEMA_VERSION,
@@ -294,6 +354,11 @@ def build_manifest(
         "canonical_inputs": deepcopy(list(timeline.get("canonical_inputs") or [])),
         "linked_event_ids": deepcopy(list(timeline.get("linked_event_ids") or [])),
         "execution_score": deepcopy(dict(timeline.get("execution_score") or {})),
+        "field_dictionary": (
+            deepcopy(dict(field_dictionary))
+            if isinstance(field_dictionary, Mapping)
+            else None
+        ),
         "evidence_paths": list(collect_evidence_paths(timeline)),
         "annotation_count": len(annotations),
     }
@@ -398,6 +463,11 @@ def _csv_row_from_record(
         "canonical_inputs_json": _canonical_json(manifest["canonical_inputs"]),
         "linked_event_ids_json": _canonical_json(manifest["linked_event_ids"]),
         "execution_score_json": _canonical_json(manifest["execution_score"]),
+        "field_dictionary_json": _csv_value(
+            manifest.get("field_dictionary"),
+            "field_dictionary_json",
+            limitations,
+        ),
         "evidence_paths_json": _canonical_json(manifest["evidence_paths"]),
         "annotation_count": str(manifest["annotation_count"]),
         "event_id": str(record["event_id"]),

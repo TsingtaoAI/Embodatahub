@@ -4,14 +4,14 @@ import { createPortal } from "react-dom";
 import { listDirectory, type FsEntry } from "./api";
 import type { Translation } from "./i18n";
 
-interface Props {
+interface Properties {
   copy: Translation;
   initialPath: string;
   onSelect: (path: string) => void;
   onClose: () => void;
 }
 
-export default function DirectoryPickerDialog({ copy, initialPath, onSelect, onClose }: Props) {
+export default function DirectoryPickerDialog({ copy, initialPath, onSelect, onClose }: Properties) {
   const [path, setPath] = useState(initialPath.trim());
   const dialog = useRef<HTMLDivElement>(null);
   const picker = copy.pathPicker;
@@ -28,10 +28,10 @@ export default function DirectoryPickerDialog({ copy, initialPath, onSelect, onC
       event.preventDefault();
       onClose();
     } else if (event.key === "Tab") {
-      const buttons = Array.from(dialog.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
-      if (!buttons.length) { event.preventDefault(); return; }
+      const buttons = [...dialog.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []];
+      if (buttons.length === 0) { event.preventDefault(); return; }
       const first = buttons[0];
-      const last = buttons[buttons.length - 1];
+      const last = buttons.at(-1);
       if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) {
         event.preventDefault(); last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -59,19 +59,19 @@ export default function DirectoryPickerDialog({ copy, initialPath, onSelect, onC
           <button type="button" className="directory-dialog-close" aria-label={picker.cancel} onClick={onClose}>×</button>
         </header>
         <div className="directory-dialog-navigation">
-          <button type="button" className="secondary" onClick={() => setPath(listing.data?.parent ?? path)} disabled={!listing.data?.parent}>{picker.up}</button>
+          <button type="button" className="secondary" onClick={() => { setPath(listing.data?.parent ?? path); }} disabled={!listing.data?.parent}>{picker.up}</button>
           <nav aria-label={picker.location} className="directory-dialog-breadcrumb">
-            <button type="button" onClick={() => setPath("/")}>{picker.root}</button>
-            {segments.map((segment) => <button type="button" key={segment.path} onClick={() => setPath(segment.path)}>{segment.name}</button>)}
+            <button type="button" onClick={() => { setPath("/"); }}>{picker.root}</button>
+            {segments.map((segment) => <button type="button" key={segment.path} onClick={() => { setPath(segment.path); }}>{segment.name}</button>)}
           </nav>
         </div>
         <div className="directory-dialog-content">
           {listing.isPending && <p role="status">{picker.loading}</p>}
-          {listing.error && <p role="alert" className="directory-dialog-error">{(listing.error as Error).message}</p>}
+          {listing.error && <p role="alert" className="directory-dialog-error">{(listing.error).message}</p>}
           {listing.data && listing.data.entries.length === 0 && <p>{picker.empty}</p>}
           <ul aria-label={picker.browse} className="directory-dialog-list">
             {(listing.data?.entries ?? []).map((entry) => <li key={entry.path}>
-              <button type="button" onClick={() => choose(entry)}><span aria-hidden="true">{entry.kind === "dir" ? "📁" : "🧩"}</span><span>{entry.name}</span>{entry.has_fieldmap && <small>{picker.hasFieldmap}</small>}</button>
+              <button type="button" onClick={() => { choose(entry); }}><span aria-hidden="true">{entry.kind === "dir" ? "📁" : "🧩"}</span><span>{entry.name}</span>{entry.has_fieldmap && <small>{picker.hasFieldmap}</small>}</button>
             </li>)}
           </ul>
           {listing.data?.truncated && <p>{picker.truncated}</p>}

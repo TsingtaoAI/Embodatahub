@@ -2,9 +2,18 @@ from __future__ import annotations
 
 import importlib.util
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from robot_data_studio.formats.contract import (
+    AdapterCapabilities,
+    ConflictingAdapterRegistration,
+    ContractNotFoundError,
+    DatasetAdapterContract,
+    adapter_contract_conflicts,
+    read_adapter_contract,
+)
+from robot_data_studio.formats.droid import DroidDemoDatasetAdapter
 from robot_data_studio.formats.hdf5 import (
     ActHDF5DatasetAdapter,
     RobomimicHDF5DatasetAdapter,
@@ -19,6 +28,7 @@ from robot_data_studio.formats.models import (
     FormatInfo,
     conversion_report,
 )
+from robot_data_studio.formats.robodojo import RoboDojoDemoDatasetAdapter
 from robot_data_studio.formats.rosbag2_reader import (
     ROSBAG2_AVAILABLE,
     Rosbag2DatasetAdapter,
@@ -34,7 +44,7 @@ class UnsupportedDatasetFormat(ValueError):
 
 
 class FormatRegistry:
-    def __init__(self) -> None:
+    def __init__(self, adapters: Iterable[type] | None = None) -> None:
         self._readers: dict[str, type] = {
             "mapped_hdf5": MappedHDF5DatasetAdapter,
             "lerobot_v2_1": LeRobotDatasetReader,
@@ -63,13 +73,100 @@ class FormatRegistry:
             ("rosbag2_sqlite", Rosbag2DatasetAdapter),
             ("video_directory", VideoDirectoryDatasetAdapter),
         ]
+        self._contracts: dict[tuple[str, str], DatasetAdapterContract] = {}
+        self._contract_adapters: dict[tuple[str, str], type] = {}
+        self._contract_order: list[tuple[str, str]] = []
+        for adapter_cls in (RoboDojoDemoDatasetAdapter, DroidDemoDatasetAdapter):
+            self.register_adapter(adapter_cls)
+        for adapter_cls in adapters or ():
+            self.register_adapter(adapter_cls)
 
     @classmethod
     def default(cls) -> FormatRegistry:
         return cls()
 
+    def register_adapter(self, adapter_cls: type) -> DatasetAdapterContract:
+        """Validate and register a contract-declared adapter class.
+
+        Incomplete declarations raise :class:`IncompleteAdapterContract` with the
+        missing list; conflicting declarations for the same format identity raise
+        :class:`ConflictingAdapterRegistration` naming the conflicting items.
+        """
+
+        contract = read_adapter_contract(adapter_cls)
+        format_id = contract.identity.format_id
+        format_version = contract.identity.format_version
+        key = (format_id, format_version)
+        if key in self._contracts:
+            conflicts = adapter_contract_conflicts(self._contracts[key], contract)
+            raise ConflictingAdapterRegistration(format_id, format_version, conflicts)
+        if format_id in self._readers:
+            raise ConflictingAdapterRegistration(
+                format_id,
+                format_version,
+                [f"format_id {format_id!r} is already registered as a built-in format"],
+            )
+        self._contracts[key] = contract
+        self._contract_adapters[key] = adapter_cls
+        self._contract_order.append(key)
+        return contract
+
+    def list_adapter_contracts(self) -> list[DatasetAdapterContract]:
+        return [self._contracts[key] for key in self._contract_order]
+
+    def adapter_contract(
+        self,
+        format_id: str,
+        format_version: str | None = None,
+    ) -> DatasetAdapterContract:
+        keys = [key for key in self._contract_order if key[0] == format_id]
+        if format_version is not None:
+            keys = [key for key in keys if key[1] == format_version]
+        if not keys:
+            suffix = f"@{format_version}" if format_version else ""
+            raise ContractNotFoundError(
+                f"No adapter contract registered for format {format_id}{suffix}"
+            )
+        if len(keys) > 1:
+            versions = ", ".join(key[1] for key in keys)
+            raise ContractNotFoundError(
+                f"Multiple adapter versions registered for {format_id}: {versions}; "
+                "specify format_version"
+            )
+        return self._contracts[keys[0]]
+
+    def capabilities(
+        self,
+        format_id: str,
+        format_version: str | None = None,
+    ) -> AdapterCapabilities:
+        return self.adapter_contract(format_id, format_version).capabilities
+
+    def _resolve_contract_adapter(self, hint: str) -> type | None:
+        if "@" in hint:
+            format_id, _, format_version = hint.partition("@")
+            return self._contract_adapters.get((format_id, format_version))
+        keys = [key for key in self._contract_order if key[0] == hint]
+        if not keys:
+            return None
+        if len(keys) > 1:
+            versions = ", ".join(key[1] for key in keys)
+            raise UnsupportedDatasetFormat(
+                f"Multiple adapter versions registered for {hint!r}: {versions}; "
+                "specify format_hint as '<format_id>@<format_version>'"
+            )
+        return self._contract_adapters[keys[0]]
+
+    def _format_candidates(self) -> list[str]:
+        candidates = [
+            f"{format_id}@{format_version}"
+            for format_id, format_version in self._contract_order
+        ]
+        candidates.extend(self._readers.keys())
+        return candidates
+
     def list_formats(self) -> list[FormatInfo]:
-        return [
+        formats = [
             FormatInfo(
                 id="mapped_hdf5",
                 label="Mapped HDF5 (field map)",
@@ -108,12 +205,47 @@ class FormatRegistry:
                 can_export=False,
             ),
         ]
+        for key in self._contract_order:
+            contract = self._contracts[key]
+            adapter_cls = self._contract_adapters[key]
+            capabilities = contract.capabilities
+            formats.append(
+                FormatInfo(
+                    id=contract.identity.format_id,
+                    label=str(
+                        getattr(adapter_cls, "label", contract.identity.format_id)
+                    ),
+                    profile=str(
+                        getattr(adapter_cls, "profile", contract.identity.format_id)
+                    ),
+                    can_import=capabilities.can_import,
+                    can_export=capabilities.can_export,
+                    format_version=contract.identity.format_version,
+                    contract_version=contract.identity.contract_version,
+                    capabilities=capabilities.as_dict(),
+                    validation_rules=[
+                        rule.rule_id for rule in contract.validation_rules
+                    ],
+                    sidecar_requirements=[
+                        requirement.name
+                        for requirement in contract.sidecar_requirements
+                    ],
+                )
+            )
+        return formats
 
     def probe_dataset(self, path: str | Path) -> str | None:
         """Return the format ID if *path* is a valid dataset of any supported format.
 
         Returns ``None`` when no registered reader recognises the path.
         """
+        for key in self._contract_order:
+            adapter_cls = self._contract_adapters[key]
+            try:
+                if adapter_cls.probe(path):
+                    return key[0]
+            except Exception:  # noqa: BLE001, S112
+                continue
         for fmt_id, reader in self._probe_order:
             try:
                 result = reader.probe(path)
@@ -125,11 +257,34 @@ class FormatRegistry:
 
     def open_dataset(self, path: str | Path, format_hint: str | None = None) -> DatasetAdapter:
         if format_hint and format_hint != "auto":
+            contract_adapter = self._resolve_contract_adapter(format_hint)
+            if contract_adapter is not None:
+                return contract_adapter(path)
             reader = self._readers.get(format_hint)
             if reader is None:
-                raise UnsupportedDatasetFormat(f"Unsupported dataset format: {format_hint}")
+                candidates = ", ".join(self._format_candidates())
+                raise UnsupportedDatasetFormat(
+                    f"Unsupported dataset format: {format_hint}. Known formats: {candidates}"
+                )
             return reader(path)
-        errors = []
+        matched: list[tuple[tuple[str, str], type]] = []
+        errors: list[str] = []
+        for key in self._contract_order:
+            adapter_cls = self._contract_adapters[key]
+            try:
+                if adapter_cls.probe(path):
+                    matched.append((key, adapter_cls))
+            except Exception as error:  # noqa: BLE001
+                errors.append(f"{key[0]}@{key[1]}: {error}")
+        if len(matched) > 1:
+            labels = ", ".join(f"{key[0]}@{key[1]}" for key, _ in matched)
+            raise UnsupportedDatasetFormat(
+                f"Ambiguous dataset format for {path}: multiple adapters matched "
+                f"({labels}); specify format_hint"
+            )
+        if len(matched) == 1:
+            _, adapter_cls = matched[0]
+            return adapter_cls(path)
         for _, reader in self._probe_order:
             try:
                 if reader.probe(path):
@@ -137,7 +292,13 @@ class FormatRegistry:
             except Exception as error:  # noqa: BLE001
                 errors.append(str(error))
         detail = "; ".join(errors[-3:])
-        raise UnsupportedDatasetFormat(f"Could not detect dataset format for {path}. {detail}".strip())
+        candidates = ", ".join(self._format_candidates())
+        raise UnsupportedDatasetFormat(
+            (
+                f"Could not detect dataset format for {path}. "
+                f"Checked candidates: {candidates}. {detail}"
+            ).strip()
+        )
 
     def export_dataset(
         self,

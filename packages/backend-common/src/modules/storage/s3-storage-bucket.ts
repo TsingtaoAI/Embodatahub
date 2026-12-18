@@ -170,7 +170,7 @@ export class S3StorageBucket implements IStorageBucket {
         const minioFree = (raw.minio_cluster_capacity_usable_free_bytes as MetricPoint[] | undefined)?.[0]?.value;
         if (minioTotal !== undefined && minioTotal > 0) {
             return {
-                usedBytes: minioFree !== undefined ? minioTotal - minioFree : 0,
+                usedBytes: minioFree === undefined ? 0 : minioTotal - minioFree,
                 totalBytes: minioTotal,
                 usedInodes: 0,
                 totalInodes: 0,
@@ -283,14 +283,14 @@ export class S3StorageBucket implements IStorageBucket {
                 Topology?: {
                     Max?: number;
                     Free?: number;
-                    DataCenters?: Array<{
-                        Racks?: Array<{
-                            DataNodes?: Array<{
+                    DataCenters?: {
+                        Racks?: {
+                            DataNodes?: {
                                 Volumes?: number;
                                 Max?: number;
-                            }>;
-                        }>;
-                    }>;
+                            }[];
+                        }[];
+                    }[];
                 };
                 Version?: string;
             };
@@ -300,12 +300,12 @@ export class S3StorageBucket implements IStorageBucket {
 
             // Parse total capacity from version string, e.g. "30GB 4.19 ..."
             const version = data.Version ?? '';
-            const sizeMatch = version.match(/^(\d+)\s*(GB|TB)/i);
+            const sizeMatch = /^(\d+)\s*(GB|TB)/i.exec(version);
             let totalBytes = 0;
             if (sizeMatch) {
-                const num = Number(sizeMatch[1]);
+                const number_ = Number(sizeMatch[1]);
                 const unit = sizeMatch[2].toUpperCase();
-                totalBytes = unit === 'TB' ? num * 1024 * 1024 * 1024 * 1024 : num * 1024 * 1024 * 1024;
+                totalBytes = unit === 'TB' ? number_ * 1024 * 1024 * 1024 * 1024 : number_ * 1024 * 1024 * 1024;
             }
 
             if (totalBytes === 0) return null;
@@ -366,8 +366,8 @@ export class S3StorageBucket implements IStorageBucket {
             });
             const response = await this.clients.internal.send(command);
             const contents = response.Contents ?? [];
-            for (const obj of contents) {
-                totalSize += obj.Size ?? 0;
+            for (const object of contents) {
+                totalSize += object.Size ?? 0;
             }
             if (!response.IsTruncated || !response.NextContinuationToken) {
                 break;
@@ -379,7 +379,7 @@ export class S3StorageBucket implements IStorageBucket {
         const configuredTotal =
             knownTotal > 0
                 ? knownTotal
-                : parseInt(
+                : Number.parseInt(
                       process.env.S3_TOTAL_CAPACITY_BYTES ?? '0',
                       10,
                   );
@@ -459,15 +459,20 @@ export class S3StorageBucket implements IStorageBucket {
 
 /** Parse a SeaweedFS size-limit string like "30GB" or "1TB" into bytes */
 function parseSizeLimit(value: string): number {
-    const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(GB|TB|MB|PB)$/i);
+    const match = /^(\d+(?:\.\d+)?)\s*(GB|TB|MB|PB)$/i.exec(value.trim());
     if (!match) return 0;
-    const num = Number.parseFloat(match[1]);
+    const number_ = Number.parseFloat(match[1]);
     const unit = match[2].toUpperCase();
     switch (unit) {
-        case 'PB': return num * 1024 * 1024 * 1024 * 1024 * 1024;
-        case 'TB': return num * 1024 * 1024 * 1024 * 1024;
-        case 'GB': return num * 1024 * 1024 * 1024;
-        case 'MB': return num * 1024 * 1024;
-        default: return 0;
+        case 'PB': { return number_ * 1024 * 1024 * 1024 * 1024 * 1024;
+        }
+        case 'TB': { return number_ * 1024 * 1024 * 1024 * 1024;
+        }
+        case 'GB': { return number_ * 1024 * 1024 * 1024;
+        }
+        case 'MB': { return number_ * 1024 * 1024;
+        }
+        default: { return 0;
+        }
     }
 }

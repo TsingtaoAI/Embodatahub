@@ -26,7 +26,7 @@ export function toCsv(rows: ScannedDataset[]) {
   ]
   const cell = (value: unknown) => {
     const s = value == null ? '' : String(value)
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
   }
   return [
     headers.join(','),

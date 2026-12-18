@@ -4,7 +4,7 @@ import json
 import logging
 import math
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -21,6 +21,7 @@ from robot_data_studio.archive_client import (
     put_object,
     request_temporary_access,
 )
+from robot_data_studio.audit import provenance
 from robot_data_studio.formats import ExportResult, FormatRegistry
 from robot_data_studio.formats.models import DatasetAdapter
 from robot_data_studio.identity import ANONYMOUS, Actor
@@ -53,6 +54,13 @@ from robot_data_studio.quality.artifact_reader import (
     load_filter_summary_artifact,
 )
 from robot_data_studio.quality.audit_adapter import EventContext, converted_finding_to_dict
+from robot_data_studio.quality.field_dictionary import (
+    DICTIONARY_REFERENCE_KEYS,
+    FieldDictionary,
+    FieldDictionaryResolution,
+    FieldDictionaryStore,
+    resolve_dictionary_reference,
+)
 from robot_data_studio.quality.filter_models import FilterCheckReport, not_run_check_results
 from robot_data_studio.quality.filter_service import (
     DatasetFilterService,
@@ -439,12 +447,17 @@ class ProjectService:
         """Keep a discriminator-tagged timeline summary for the subtasks JSONB channel."""
         self._timeline_summaries.setdefault(project_id, {})[episode_index] = summary
 
-    def provenance_index(self, project_id: str) -> list[dict]:
+    def provenance_index(
+        self, project_id: str, *, profile: str | None = None
+    ) -> list[dict]:
         """Resolve stored provenance sidecars to the dataset's episodes.
 
         A legacy episode without a validated sidecar stays unclassified; no
-        origin or signal derivation is inferred for it.
+        origin or signal derivation is inferred for it. ``profile`` is a
+        validated read selector; v2 has no registered field mapping, so it
+        never relabels legacy episodes and v1 sidecars stay v1.
         """
+        provenance.normalize_provenance_profile(profile)
         self.project(project_id)
         sidecar_dir = self.project_artifact_dir(project_id) / "provenance"
         bindings: dict[str, provenance_boundary.ProvenanceBinding] = {}
@@ -501,7 +514,9 @@ class ProjectService:
             )
         return records
 
-    def training_provenance(self, dataset_path: str) -> list[dict]:
+    def training_provenance(
+        self, dataset_path: str, *, profile: str | None = None
+    ) -> list[dict]:
         """Resolve all episodes for an open project with this exact dataset path."""
         target = Path(dataset_path).expanduser().resolve()
         matches = [
@@ -510,7 +525,67 @@ class ProjectService:
         ]
         if len(matches) != 1:
             return []
-        return self.provenance_index(matches[0])
+        return self.provenance_index(matches[0], profile=profile)
+
+    def provenance_action_sources(
+        self,
+        project_id: str,
+        *,
+        action_signals: Iterable[str] | None = None,
+    ) -> list[dict[str, object]]:
+        """Build the read-only episode action-source summary view.
+
+        Signal-level derivations stay authoritative and are copied verbatim;
+        the summary is derived on demand and never written back to sidecars.
+        """
+        metadata = self.project(project_id).dataset
+        if action_signals is None:
+            signals = tuple(
+                sorted(
+                    key
+                    for key in metadata.features
+                    if isinstance(key, str)
+                    and (key == "action" or key.endswith(".action"))
+                )
+            )
+        else:
+            if isinstance(action_signals, str):
+                raise ValueError(
+                    "action_signals must be an iterable of signal paths, not a string"
+                )
+            try:
+                signals = tuple(action_signals)
+            except TypeError as error:
+                raise ValueError(
+                    "action_signals must be an iterable of signal paths"
+                ) from error
+
+        view: list[dict[str, object]] = []
+        for record in self.provenance_index(project_id):
+            derivations = record.get("signal_derivations", {})
+            if not isinstance(derivations, Mapping):
+                derivations = {}
+            normalized_derivations = {
+                signal: derivation
+                for signal, derivation in derivations.items()
+                if isinstance(signal, str) and isinstance(derivation, str)
+            }
+            view.append(
+                {
+                    "episode_index": record["episode_index"],
+                    "episode_id": record["episode_id"],
+                    "origin": record["origin"],
+                    "provenance_ref": record.get("provenance_ref"),
+                    "provenance_sha256": record.get("provenance_sha256"),
+                    "signal_derivations": normalized_derivations,
+                    "action_signals": list(signals),
+                    "action_source": provenance.summarize_action_source(
+                        normalized_derivations,
+                        action_signals=signals,
+                    ),
+                }
+            )
+        return view
 
     def _dataset_provenance(self, project_id: str) -> dict[str, object] | None:
         """Aggregate the project's episode declarations into a dataset declaration.
@@ -581,6 +656,7 @@ class ProjectService:
             signals_json=signals_json,
             asset_id=asset_id or target.name,
             artifact_dir=self._upload_provenance_dir(),
+            document_ref=f"upload:{target}#provenance_json",
         )
         self._remember_upload_provenance(target, binding)
         return binding
@@ -1649,6 +1725,7 @@ class ProjectService:
         on_progress: ProgressCallback | None = None,
         filter_summary: FilterSummary | None = None,
         *,
+        fidelity_evidence_by_episode: Mapping[int, Mapping[str, object]] | None = None,
         _skip_budget_check: bool = False,
     ) -> CleaningRun:
         episode_indexes = getattr(config, "episode_indexes", None)
@@ -1685,12 +1762,22 @@ class ProjectService:
                 enabled_filter_stages=scoring_config.enabled_filter_stages,
                 _skip_budget_check=True,
             ).summary
+        provenance_records = self.provenance_index(project_id)
+        provenance_by_episode_id = {
+            record["episode_id"]: record for record in provenance_records
+        }
+        signal_derivations_by_episode = {
+            record["episode_index"]: record.get("signal_derivations", {})
+            for record in provenance_records
+        }
         results = self._scorer.score_dataset(
             reader,
             scoring_config,
             episode_indexes,
             on_progress=on_progress,
             filter_summary=filter_summary,
+            signal_derivations_by_episode=signal_derivations_by_episode,
+            fidelity_evidence_by_episode=fidelity_evidence_by_episode,
         )
         if not config.overwrite_manual:
             results = [
@@ -1709,9 +1796,6 @@ class ProjectService:
                 else result
                 for result in results
             ]
-        provenance_by_episode_id = {
-            record["episode_id"]: record for record in self.provenance_index(project_id)
-        }
         gated_results: list[EpisodeQualityResult] = []
         for result in results:
             status, reasons = decision_gate.gate_cleaning_result(
@@ -1876,6 +1960,7 @@ class ProjectService:
                 stage_id="visual_quality",
             ),
             check_store_root=self.project_artifact_dir(project_id) / "filters" / "runs",
+            field_dictionary_store=self._field_dictionary_store(project_id),
         )
         result = service.run(
             on_progress=on_progress,
@@ -1974,6 +2059,36 @@ class ProjectService:
         timestamp = float(episode.video_start_seconds.get(camera, 0.0))
         timestamp += frame / float(reader.metadata().fps)
         return extract_video_frame_jpeg(video_path, timestamp, width)
+
+    def register_field_dictionary(
+        self,
+        project_id: str,
+        document: object,
+    ) -> FieldDictionary:
+        """Register one versioned field dictionary document for a project."""
+        self.project(project_id)
+        return self._field_dictionary_store(project_id).register(document)
+
+    def resolve_field_dictionary(
+        self,
+        project_id: str,
+        dictionary_id: str | None,
+        dictionary_version: str | None,
+        dictionary_digest: str | None,
+    ) -> FieldDictionaryResolution:
+        """Resolve a project's registered dictionary reference fail-closed."""
+        self.project(project_id)
+        return resolve_dictionary_reference(
+            self._field_dictionary_store(project_id),
+            dictionary_id,
+            dictionary_version,
+            dictionary_digest,
+        )
+
+    def _field_dictionary_store(self, project_id: str) -> FieldDictionaryStore:
+        return FieldDictionaryStore(
+            self.project_artifact_dir(project_id) / "field-dictionaries"
+        )
 
     def filter_config(self, project_id: str) -> FilterConfig:
         self.project(project_id)
@@ -2215,7 +2330,11 @@ class ProjectService:
         return CostSettingsStore(self.project_artifact_dir(project_id) / "cost_settings.json")
 
     def _filter_service(self, project_id: str) -> DatasetFilterService:
-        return DatasetFilterService(self.reader(project_id), self.filter_config(project_id))
+        return DatasetFilterService(
+            self.reader(project_id),
+            self.filter_config(project_id),
+            field_dictionary_store=self._field_dictionary_store(project_id),
+        )
 
     def _filter_config_store(self, project_id: str) -> Path:
         return self.project_artifact_dir(project_id) / "filter_config.json"
@@ -2238,6 +2357,9 @@ class ProjectService:
             "profile_id": profile.profile_id,
             "version": profile.version,
             "digest": profile.content_digest(),
+            "dictionary_id": profile.dictionary_id,
+            "dictionary_version": profile.dictionary_version,
+            "dictionary_digest": profile.dictionary_digest,
             "profile": profile.model_dump(mode="json"),
         }
         path.write_text(json.dumps(document, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -2249,7 +2371,10 @@ class ProjectService:
         path = self._filter_run_dir(project_id, run_id) / "field_rules.json"
         if not path.is_file():
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
+        for key in DICTIONARY_REFERENCE_KEYS:
+            document.setdefault(key, None)
+        return document
 
     def _save_filter_checks_snapshot(
         self,

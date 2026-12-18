@@ -7,6 +7,7 @@ HDF5 里没有任何来源字段。这里盯住这两件事真正落到项目与
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import h5py
@@ -43,7 +44,7 @@ def test_training_resolver_rejects_tampered_provenance(tmp_path: Path) -> None:
     dataset = _dataset_with_two_episodes(tmp_path / "dataset")
     service = ProjectService(tmp_path / "artifacts")
     service.bind_upload_provenance(str(dataset), "real", signals_json=RECORDED, asset_id="ds")
-    project = service.create(str(dataset), format_hint="act_hdf5")
+    service.create(str(dataset), format_hint="act_hdf5")
     records = service.training_provenance(str(dataset))
     assert [record["origin"] for record in records] == ["real", "real"]
     artifact = Path(records[0]["provenance_ref"])
@@ -116,6 +117,77 @@ def test_multi_episode_export_carries_each_episodes_provenance(tmp_path: Path) -
             assert bool(file.attrs["sim"]) is False
             assert file.attrs["provenance_sha256"] == expected_hash
             assert str(file.attrs["provenance_ref"])
+
+
+def test_legacy_episode_with_v2_profile_read_stays_unclassified(tmp_path: Path) -> None:
+    dataset = _dataset_with_two_episodes(tmp_path / "dataset")
+    service = ProjectService(tmp_path / "artifacts")
+    project = service.create(str(dataset), format_hint="act_hdf5")
+
+    records = service.provenance_index(project.id, profile="v2")
+
+    assert [record["origin"] for record in records] == ["unclassified", "unclassified"]
+    assert all(record["signal_derivations"] == {} for record in records)
+    assert all(record["provenance_sha256"] is None for record in records)
+
+
+def test_v2_sidecar_is_not_read_as_v1_provenance(tmp_path: Path) -> None:
+    dataset = _dataset_with_two_episodes(tmp_path / "dataset")
+    service = ProjectService(tmp_path / "artifacts")
+    project = service.create(str(dataset), format_hint="act_hdf5")
+    sidecar_dir = service.project_artifact_dir(project.id) / "provenance"
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    (sidecar_dir / ("a" * 64 + ".json")).write_text(
+        json.dumps(
+            {
+                "schema_version": "2.0",
+                "asset_type": "dataset",
+                "asset_id": "dataset",
+                "source": "synthetic",
+                "generators": [{"name": "g", "version": "1", "asset_refs": ["ds"]}],
+                "signals": [{"signal": "action", "derivation": "recorded"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    records = service.provenance_index(project.id)
+
+    assert [record["origin"] for record in records] == ["unclassified", "unclassified"]
+    assert all(record["signal_derivations"] == {} for record in records)
+
+
+def test_v2_upload_rejected_with_contract_gap_and_rejection_audit(tmp_path: Path) -> None:
+    artifacts = tmp_path / "artifacts"
+    samples = tmp_path / "samples"
+    client = TestClient(create_app(artifact_root=artifacts, samples_dir=samples))
+    payload = _write_act_episode(tmp_path / "incoming.hdf5").read_bytes()
+    document = {
+        "schema_version": "2.0",
+        "asset_type": "dataset",
+        "asset_id": "incoming.hdf5",
+        "source": "synthetic",
+        "generators": [{"name": "g", "version": "1", "asset_refs": ["ds"]}],
+        "signals": [{"signal": "action", "derivation": "recorded"}],
+    }
+
+    response = client.post(
+        "/api/datasets/upload",
+        files={"file": ("incoming.hdf5", payload, "application/octet-stream")},
+        data={"origin": "synthetic", "provenance_json": json.dumps(document)},
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "v2 provenance contract unavailable" in detail
+    assert "not registered" in detail
+    upload_provenance = artifacts / "uploads" / "provenance"
+    assert list(upload_provenance.glob("*.json")) == []
+    rejections = list((upload_provenance / "profile-rejections").glob("*.json"))
+    assert len(rejections) == 1
+    record = json.loads(rejections[0].read_text(encoding="utf-8"))
+    assert record["profile"] == "v2"
+    assert record["document_ref"].endswith("#provenance_json")
 
 
 def test_a_merged_export_writes_aggregate_and_per_demo_provenance(tmp_path: Path) -> None:

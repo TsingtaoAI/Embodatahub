@@ -102,7 +102,7 @@ async function reextractTopics(): Promise<void> {
     const { data } = await axios.post('files/reextractTopics');
 
     $q.notify({
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/restrict-template-expressions
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
         message: t('admin.reextractTopicsStarted', { n: data.count }),
         color: 'positive',
         position: 'bottom',

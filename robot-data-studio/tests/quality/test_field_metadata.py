@@ -19,6 +19,7 @@ from robot_data_studio.quality.declaration_snapshot import (
     DeclarationSnapshotError,
     DeclarationSnapshotStore,
 )
+from robot_data_studio.quality.field_dictionary import validate_field_dictionary
 from robot_data_studio.quality.field_rules import FieldRuleProfile
 
 CONTRACT = (
@@ -456,3 +457,119 @@ def test_absent_metadata_section_is_unconfigured() -> None:
 
     assert result.status == "unconfigured"
     assert result.coverage.total == 0
+
+
+def dictionary(*declarations: dict[str, object]):
+    return validate_field_dictionary(
+        {
+            "schema_version": "1.0",
+            "dictionary_id": "rds-canonical-fields",
+            "version": "1.0.0",
+            "fields": list(declarations),
+        }
+    )
+
+
+def declaration(path: str, **overrides: object) -> dict[str, object]:
+    document: dict[str, object] = {
+        "path": path,
+        "semantics": "pose",
+        "unit": "rad",
+        "axis": "z",
+        "sampling_rate_hz": 50.0,
+        "range": {"min": -1.0, "max": 1.0},
+        "action_target": False,
+    }
+    document.update(overrides)
+    return document
+
+
+def test_resolved_dictionary_supplies_expected_metadata_and_range(
+    tmp_path: Path,
+) -> None:
+    result = evaluate_field_metadata_check(
+        profile({"path": "state.arm.q", "required_declarations": ["unit"]}),
+        [scalar("state.arm.q", [0.0, 5.0], unit="deg", axis="x")],
+        snapshot_store=store(tmp_path),
+        field_dictionary=dictionary(declaration("state.arm.q")),
+    )
+
+    assert result.status == "finding"
+    by_code = {finding.code: finding for finding in result.findings}
+    assert set(by_code) == {
+        "field_unit_mismatch",
+        "field_axis_mismatch",
+        "extreme_value",
+    }
+    assert by_code["field_unit_mismatch"].expected == {"unit": "rad"}
+    assert by_code["field_axis_mismatch"].expected == {"axis": "z"}
+    assert by_code["extreme_value"].expected == {"range": {"min": -1.0, "max": 1.0}}
+    assert result.coverage.evaluated == 1
+
+
+def test_missing_dictionary_declaration_is_indeterminate(tmp_path: Path) -> None:
+    result = evaluate_field_metadata_check(
+        profile({"path": "state.arm.q", "expected_unit": "rad"}),
+        [scalar("state.arm.q", [0.0, 0.1], unit="rad", axis="z")],
+        snapshot_store=store(tmp_path),
+        field_dictionary=dictionary(declaration("camera.front")),
+    )
+
+    assert result.status == "indeterminate"
+    assert result.findings == ()
+    assert result.coverage.evaluated == 0
+    assert any(
+        "state.arm.q" in note and "no declaration in field dictionary" in note
+        for note in result.limitations
+    )
+
+
+def test_dictionary_rule_conflict_is_indeterminate_not_passed(
+    tmp_path: Path,
+) -> None:
+    result = evaluate_field_metadata_check(
+        profile({"path": "state.arm.q", "expected_unit": "deg"}),
+        [scalar("state.arm.q", [0.0, 0.1], unit="deg", axis="z")],
+        snapshot_store=store(tmp_path),
+        field_dictionary=dictionary(declaration("state.arm.q", unit="rad")),
+    )
+
+    assert result.status == "indeterminate"
+    assert result.findings == ()
+    assert any("conflicts with field dictionary" in note for note in result.limitations)
+
+
+def test_dictionary_reference_error_is_unavailable(tmp_path: Path) -> None:
+    result = evaluate_field_metadata_check(
+        profile({"path": "state.arm.q", "required_declarations": ["unit"]}),
+        [scalar("state.arm.q", [0.0, 0.1], unit="rad", axis="z")],
+        snapshot_store=store(tmp_path),
+        dictionary_error="field dictionary rds-canonical-fields@1.0.0 is unavailable",
+    )
+
+    assert result.status == "unavailable"
+    assert result.findings == ()
+    assert result.coverage.evaluated == 0
+    assert "unavailable" in result.reason
+
+
+def test_dictionary_declaration_does_not_fabricate_observed_metadata(
+    tmp_path: Path,
+) -> None:
+    result = evaluate_field_metadata_check(
+        profile({"path": "state.arm.q", "expected_axis": "z"}),
+        [scalar("state.arm.q", [0.0, 0.1])],
+        snapshot_store=store(tmp_path),
+        field_dictionary=dictionary(declaration("state.arm.q")),
+    )
+
+    assert result.status == "indeterminate"
+    assert result.findings == ()
+    assert any(
+        "declares no unit" in note and "mismatch is not established" in note
+        for note in result.limitations
+    )
+    assert any(
+        "declares no axis" in note and "mismatch is not established" in note
+        for note in result.limitations
+    )

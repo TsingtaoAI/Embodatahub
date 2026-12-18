@@ -382,6 +382,38 @@ def test_export_rejects_missing_or_unresolved_evidence(tmp_path: Path) -> None:
         unresolved_service.export("proj", 0)
 
 
+def test_export_rejects_unresolved_object_state_transition(tmp_path: Path) -> None:
+    service, store, _projects = _service(tmp_path)
+    timeline = _timeline()
+    timeline["object_states"] = [
+        {
+            "object_id": "cup-1",
+            "category": "grasp_target",
+            "transitions": [
+                {
+                    "status": "indeterminate",
+                    "from_state": "on_table",
+                    "to_state": None,
+                    "confidence": None,
+                    "limitation": "no deterministic evidence supports the transition",
+                    "producer": _producer(),
+                    "evidence": _evidence(
+                        resolved=False,
+                        unresolved_references=["transition evidence was unavailable"],
+                    ),
+                    "start_frame": 0,
+                    "end_frame": 2,
+                    "start_seconds": 0.0,
+                    "end_seconds": 0.2,
+                }
+            ],
+        }
+    ]
+    _publish(store, timeline)
+    with pytest.raises(ValueError, match="unresolved export evidence"):
+        service.export("proj", 0)
+
+
 def test_export_rejects_unsupported_format(tmp_path: Path) -> None:
     service, _store, _projects = _service(tmp_path)
     with pytest.raises(ValueError, match="unsupported export format"):

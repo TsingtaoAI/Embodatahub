@@ -1,3 +1,23 @@
+<template>
+  <fieldset>
+    <legend>{{ copy.filters.filters }}</legend>
+    <div v-for="filter in filters" :key="filter.code" class="filter-row">
+      <input
+        type="checkbox"
+        :aria-label="copy.filters[filter.label]"
+        :checked="selected.includes(filter.code)"
+        :disabled="!configured(filter.code)"
+        @change="toggle(filter.code, $event)"
+      />
+      <button v-if="filter.stage" type="button" class="filter-link" @click="emit('open', filter.stage!)">
+        {{ copy.filters[filter.label] }}
+      </button>
+      <span v-else>{{ copy.filters[filter.label] }}</span>
+      <small v-if="!configured(filter.code)">{{ copy.filters.notConfigured }}</small>
+    </div>
+  </fieldset>
+</template>
+
 <script setup lang="ts">
 import type { FilterStageId } from '../../api'
 import type { Translation } from '../../i18n'
@@ -40,26 +60,6 @@ function toggle(code: string, event: Event) {
   emit('update:selected', checked ? [...props.selected, code] : props.selected.filter((item) => item !== code))
 }
 </script>
-
-<template>
-  <fieldset>
-    <legend>{{ copy.filters.filters }}</legend>
-    <div v-for="filter in filters" :key="filter.code" class="filter-row">
-      <input
-        type="checkbox"
-        :aria-label="copy.filters[filter.label]"
-        :checked="selected.includes(filter.code)"
-        :disabled="!configured(filter.code)"
-        @change="toggle(filter.code, $event)"
-      />
-      <button v-if="filter.stage" type="button" class="filter-link" @click="emit('open', filter.stage)">
-        {{ copy.filters[filter.label] }}
-      </button>
-      <span v-else>{{ copy.filters[filter.label] }}</span>
-      <small v-if="!configured(filter.code)">{{ copy.filters.notConfigured }}</small>
-    </div>
-  </fieldset>
-</template>
 
 <style scoped>
 fieldset { display: grid; gap: 6px; }

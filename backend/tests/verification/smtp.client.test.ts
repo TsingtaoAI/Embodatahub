@@ -97,7 +97,7 @@ const startFakeSmtp = async (): Promise<FakeSmtp> => {
         data,
         close: async () => {
             for (const socket of sockets) socket.destroy();
-            await new Promise<void>((resolve) => server.close(() => resolve()));
+            await new Promise<void>((resolve) => server.close(() => { resolve(); }));
         },
     };
 };
@@ -244,7 +244,7 @@ describe('sendMail', () => {
             expect(result.ok).toBe(false);
             expect(result.message).toContain('550');
         } finally {
-            await new Promise<void>((resolve) => server.close(() => resolve()));
+            await new Promise<void>((resolve) => server.close(() => { resolve(); }));
         }
     });
 

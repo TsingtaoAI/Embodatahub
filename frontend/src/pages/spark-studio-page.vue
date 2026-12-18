@@ -64,7 +64,7 @@ const onIframeLoaded = (): void => {
             {
                 type: 'spark-parent-origin',
                 payload: {
-                    origin: window.location.origin,
+                    origin: globalThis.location.origin,
                     referrer: document.referrer,
                 },
             },

@@ -1,33 +1,3 @@
-<script setup lang="ts">
-import { computed } from 'vue'
-import { useQuery } from '@tanstack/vue-query'
-import { Alert, Button, Tag } from 'antdv-next'
-import { fetchBenefitReport } from '../api'
-import type { Translation } from '../i18n'
-
-const props = defineProps<{ copy: Translation; projectId: string | null }>()
-const report = useQuery({
-  queryKey: computed(() => ['benefit', props.projectId]),
-  queryFn: () => fetchBenefitReport(props.projectId!),
-  enabled: computed(() => Boolean(props.projectId)),
-})
-const headings = computed(() => {
-  const label = props.copy.benefit
-  return [
-    label.rank,
-    label.issue,
-    label.impact,
-    label.severity,
-    label.episodes,
-    label.prevalence,
-    label.cost,
-    label.fixability,
-    label.priority,
-    label.note,
-  ]
-})
-</script>
-
 <template>
   <section class="benefit-page">
     <p v-if="!projectId">{{ copy.benefit.noProject }}</p>
@@ -48,13 +18,13 @@ const headings = computed(() => {
           {{ copy.benefit.scoredEpisodes }}: {{ report.data.value.scored_episodes }}
         </p>
         <Alert
-          v-if="report.data.value.unknown_codes.length"
+          v-if="report.data.value.unknown_codes.length > 0"
           type="warning"
           :title="copy.benefit.unknownHint(report.data.value.unknown_codes.length)"
         >
           <template #description>{{ report.data.value.unknown_codes.join(', ') }}</template>
         </Alert>
-        <p v-if="!report.data.value.rows.length">{{ copy.benefit.notRun }}</p>
+        <p v-if="report.data.value.rows.length === 0">{{ copy.benefit.notRun }}</p>
         <table v-else>
           <thead>
             <tr>
@@ -87,6 +57,36 @@ const headings = computed(() => {
     </template>
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
+import { Alert, Button, Tag } from 'antdv-next'
+import { fetchBenefitReport } from '../api'
+import type { Translation } from '../i18n'
+
+const props = defineProps<{ copy: Translation; projectId: string | null }>()
+const report = useQuery({
+  queryKey: computed(() => ['benefit', props.projectId]),
+  queryFn: () => fetchBenefitReport(props.projectId!),
+  enabled: computed(() => Boolean(props.projectId)),
+})
+const headings = computed(() => {
+  const label = props.copy.benefit
+  return [
+    label.rank,
+    label.issue,
+    label.impact,
+    label.severity,
+    label.episodes,
+    label.prevalence,
+    label.cost,
+    label.fixability,
+    label.priority,
+    label.note,
+  ]
+})
+</script>
 
 <style scoped>
 .benefit-page {

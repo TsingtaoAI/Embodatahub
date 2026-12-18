@@ -14,7 +14,7 @@ export interface TemporalAlignmentResult {
   total_duration_s?: number
   aligned_frame_count?: number
   sensor_stats?: Record<string, { native_fps: number; sample_count: number; coverage_ratio: number }>
-  issues?: Array<{ severity: string; sensor: string; detail: string }>
+  issues?: { severity: string; sensor: string; detail: string }[]
 }
 
 async function alignmentRequest(path: string, options?: RequestInit) {

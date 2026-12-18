@@ -28,7 +28,7 @@ export type EvidenceUnavailableReason =
   | 'legacy-v1-fields'
   | 'location'
 
-export type EvidenceInterval = {
+export interface EvidenceInterval {
   startSeconds: number | null
   endSeconds: number | null
   startFrame: number | null
@@ -78,7 +78,7 @@ export type SelectionEvidenceItem =
       unresolvedReferences: string[]
     }
 
-export type EvidenceProducer = {
+export interface EvidenceProducer {
   name: string | null
   kind: string | null
   version: string | null
@@ -89,13 +89,13 @@ export type EvidenceProducer = {
   source: string | null
 }
 
-export type EvidenceRecovery = {
+export interface EvidenceRecovery {
   interval: EvidenceInterval
   evidenceItems: SelectionEvidenceItem[]
   artifactRefs: string[]
 }
 
-export type EvidenceSelection = {
+export interface EvidenceSelection {
   source: EvidenceSource
   key: string
   eventId: string | null
@@ -219,10 +219,10 @@ function numberOrNull(value: unknown): number | null {
 function textOrNull(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const text = value.trim()
-  return text ? text : null
+  return text || null
 }
 
-function uniqueStrings(values: Array<string | null | undefined>): string[] {
+function uniqueStrings(values: (string | null | undefined)[]): string[] {
   const result: string[] = []
   for (const value of values) {
     if (value && !result.includes(value)) result.push(value)
@@ -336,7 +336,7 @@ function itemFromTimelineEvidence(
   }
 }
 
-function artifactRefsFromItems(items: SelectionEvidenceItem[]): string[] {
+function artifactReferencesFromItems(items: SelectionEvidenceItem[]): string[] {
   const references: string[] = []
   for (const item of items) {
     const reference =
@@ -388,7 +388,7 @@ function unavailableReasons(input: {
   if (!input.limitation) reasons.push('limitation')
   if (!input.producer) reasons.push('producer')
   if (producerVersionUnavailable(input.producer)) reasons.push('producer-version')
-  if (!input.evidenceItems.length) reasons.push('evidence')
+  if (input.evidenceItems.length === 0) reasons.push('evidence')
   if (!input.frame) reasons.push('frame')
   if (!hasInterval(input.interval)) reasons.push('interval')
   if (!input.stageId) reasons.push('stage')
@@ -403,8 +403,8 @@ function unavailableReasons(input: {
 export function selectionFromNormalizedEvent(entry: NormalizedEventEntry): EvidenceSelection {
   const event = entry.event
   if (isLegacyView(event)) {
-    const original = (event.original ?? {}) as Record<string, unknown>
-    const mergedOriginal: Record<string, unknown> = { ...(entry.original ?? {}), ...original }
+    const original = (event.original ?? {})
+    const mergedOriginal: Record<string, unknown> = { ...entry.original, ...original }
     const code = textOrNull(mergedOriginal.code) ?? textOrNull(mergedOriginal.type)
     const stageId =
       (isFilterStageId(mergedOriginal.stage_id) ? mergedOriginal.stage_id : null) ??
@@ -464,7 +464,7 @@ export function selectionFromNormalizedEvent(entry: NormalizedEventEntry): Evide
     endFrame: null,
   }
   const frame = frameFromItems(evidenceItems)
-  const artifactRefs = artifactRefsFromItems(evidenceItems)
+  const artifactReferences = artifactReferencesFromItems(evidenceItems)
   const stageId = isFilterStageId(event.detail_target?.stage_id)
     ? event.detail_target.stage_id
     : null
@@ -481,7 +481,7 @@ export function selectionFromNormalizedEvent(entry: NormalizedEventEntry): Evide
     interval,
     frame,
     evidenceItems,
-    artifactRefs,
+    artifactRefs: artifactReferences,
     confidence: event.confidence,
     limitation: textOrNull(event.limitation),
     producer: producerFromEvent(event.producer),
@@ -626,37 +626,51 @@ export function selectionFromTimelineAnnotation(
   const interval = timelineInterval(item, item.evidence)
   const evidenceItem = itemFromTimelineEvidence(item.evidence)
   const evidenceItems = evidenceItem ? [evidenceItem] : []
-  const artifactRefs = artifactRefsFromItems(evidenceItems)
+  const artifactReferences = artifactReferencesFromItems(evidenceItems)
   let recovery: EvidenceRecovery | null = null
   if (item.recovery) {
     const recoveryEvidence = itemFromTimelineEvidence(item.recovery.evidence)
     const recoveryItems = recoveryEvidence ? [recoveryEvidence] : []
-    const recoveryRefs = artifactRefsFromItems(recoveryItems)
+    const recoveryReferences = artifactReferencesFromItems(recoveryItems)
     recovery = {
       interval: timelineInterval(item.recovery, item.recovery.evidence),
       evidenceItems: recoveryItems,
-      artifactRefs: recoveryRefs,
+      artifactRefs: recoveryReferences,
     }
-    for (const reference of recoveryRefs) {
-      if (!artifactRefs.includes(reference)) artifactRefs.push(reference)
+    for (const reference of recoveryReferences) {
+      if (!artifactReferences.includes(reference)) artifactReferences.push(reference)
     }
   }
 
   let summary = ''
   let detail: string | null = null
-  if (kind === 'stage') {
+  switch (kind) {
+  case 'stage': {
     summary = item.name ?? ''
-  } else if (kind === 'subgoal') {
+
+  break;
+  }
+  case 'subgoal': {
     summary = item.name ?? ''
     detail = item.status ?? null
-  } else if (kind === 'mistake') {
+
+  break;
+  }
+  case 'mistake': {
     summary = item.type ?? ''
-  } else if (kind === 'instruction') {
+
+  break;
+  }
+  case 'instruction': {
     summary = item.reference ?? ''
     detail = item.reason ?? null
-  } else {
+
+  break;
+  }
+  default: {
     summary = item.status ?? ''
     detail = item.progress !== null && item.progress !== undefined ? String(item.progress) : null
+  }
   }
 
   const selection: EvidenceSelection = {
@@ -672,7 +686,7 @@ export function selectionFromTimelineAnnotation(
     interval,
     frame: null,
     evidenceItems,
-    artifactRefs,
+    artifactRefs: artifactReferences,
     confidence: numberOrNull(item.confidence),
     limitation: textOrNull(item.limitation),
     producer: producerFromTimeline(item.producer),

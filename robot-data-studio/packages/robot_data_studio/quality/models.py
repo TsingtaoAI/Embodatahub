@@ -30,6 +30,7 @@ FilterStageId = Literal[
     "multimodal_alignment",
 ]
 ExecutionFactorName = Literal["cleanliness", "steadiness", "efficiency"]
+FidelityStatus = Literal["recorded", "unavailable", "unverified"]
 
 SCORER_VERSION = "quality-rules-v3"
 EXECUTION_FACTOR_WEIGHT_MIN = 0.25
@@ -342,6 +343,32 @@ class ReviewTransitionError(Exception):
     """非法的审核跃迁。main.py 把它映射成 409 —— 这是「和当前状态冲突」, 不是「请求写错了」。"""
 
 
+class EpisodeFidelity(BaseModel):
+    """Independent, exportable fidelity basis for one episode."""
+
+    status: FidelityStatus
+    basis: str
+    unavailable_reasons: list[str] = Field(default_factory=list)
+    evidence_digest: str | None = None
+    value: float | None = None
+
+    @model_validator(mode="after")
+    def require_reasons_when_unavailable(self) -> EpisodeFidelity:
+        if self.status == "unavailable" and not self.unavailable_reasons:
+            raise ValueError("an unavailable fidelity dimension must name missing evidence")
+        return self
+
+
+class FidelityScoredFactor(BaseModel):
+    """A score retained as reference only because its signal is not recorded."""
+
+    name: str
+    value: float
+    source_signal: str
+    reference_only: bool = False
+    reason: str | None = None
+
+
 class EpisodeQualityResult(BaseModel):
     episode_index: int
     score: float | None
@@ -356,6 +383,8 @@ class EpisodeQualityResult(BaseModel):
     review: EpisodeReview | None = None
     cost: CostEntry | None = None
     execution_factors: ExecutionFactors | None = None
+    fidelity: EpisodeFidelity | None = None
+    reference_only_factors: list[FidelityScoredFactor] = Field(default_factory=list)
     updated_at: datetime
 
     @model_validator(mode="after")

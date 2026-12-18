@@ -135,7 +135,7 @@ test('audit-event schema keeps canonical, legacy and status-only codes disjoint'
     const schema = JSON.parse(
         fs.readFileSync(AUDIT_EVENT_SCHEMA_PATH, 'utf8'),
     ) as { $defs: Record<string, { enum?: string[] }> };
-    const groups: Array<[string, string[]]> = [
+    const groups: [string, string[]][] = [
         'CanonicalCode',
         'LegacyCode',
         'StatusOnlyCode',
@@ -209,7 +209,52 @@ test('validateRdsOriginDeclaration rejects unclassified on new writes', async ()
     assert.equal(validation.valid, false);
     assert.ok(
         validation.errors.some(
-            (error: string) => error.indexOf('origin') !== -1,
+            (error: string) => error.includes('origin'),
+        ),
+    );
+});
+
+test('v2 provenance profiles fail closed with an explicit contract gap', async () => {
+    const { validateProvenanceDocument, validateMixedExportAudit } =
+        await validator;
+    const schemaDeclared = validateProvenanceDocument({
+        schema_version: '2.0',
+        asset_type: 'dataset',
+        asset_id: 'v2-ds',
+        source: 'synthetic',
+        generators: [{ name: 'g', version: '1', asset_refs: ['v2-ds'] }],
+        signals: [],
+    });
+    assert.equal(schemaDeclared.valid, false);
+    assert.ok(
+        schemaDeclared.errors.some(
+            (error: string) =>
+                error.includes('v2 provenance contract unavailable') &&
+                error.includes('not registered'),
+        ),
+        schemaDeclared.errors.join('; '),
+    );
+
+    const profileDeclared = validateProvenanceDocument({
+        schema_version: '1.0',
+        asset_type: 'dataset',
+        asset_id: 'v2-profile-ds',
+        source: 'real',
+        signals: [],
+        profile: 'v2-appendix-c',
+    });
+    assert.equal(profileDeclared.valid, false);
+    assert.ok(
+        profileDeclared.errors.some((error: string) =>
+            error.includes('v2 provenance contract unavailable'),
+        ),
+    );
+
+    const audit = validateMixedExportAudit({ schema_version: '2.0' });
+    assert.equal(audit.valid, false);
+    assert.ok(
+        audit.errors.some((error: string) =>
+            error.includes('v2 provenance contract unavailable'),
         ),
     );
 });
@@ -223,7 +268,7 @@ test('validateRdsOriginDeclaration rejects malformed provenanceSha256', async ()
     assert.equal(invalid.valid, false);
     assert.ok(
         invalid.errors.some(
-            (error: string) => error.indexOf('provenanceSha256') !== -1,
+            (error: string) => error.includes('provenanceSha256'),
         ),
     );
 

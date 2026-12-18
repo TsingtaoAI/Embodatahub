@@ -25,20 +25,20 @@
                 {{ $t('worldModel.dataRoot') }}
             </q-chip>
             <q-chip
+                v-if="hasGpu"
                 icon="sym_o_model_training"
                 size="sm"
                 color="primary"
                 text-color="white"
-                v-if="hasGpu"
             >
                 {{ $t('worldModel.gpuAvailable') }}
             </q-chip>
             <q-chip
+                v-else
                 icon="sym_o_model_training"
                 size="sm"
                 color="orange-3"
                 text-color="orange-9"
-                v-else
             >
                 {{ $t('worldModel.gpuUnavailable') }}
             </q-chip>
@@ -69,7 +69,7 @@
                         <q-card-section>
                             <div class="text-h6 q-mb-md">{{ $t('worldModel.dataSource') }}</div>
                             <q-list>
-                                <q-item tag="label" v-ripple>
+                                <q-item v-ripple tag="label">
                                     <q-item-section avatar>
                                         <q-radio v-model="inputType" val="video" color="primary" />
                                     </q-item-section>
@@ -78,7 +78,7 @@
                                         <q-item-label caption>{{ $t('worldModel.uploadVideoHint') }}</q-item-label>
                                     </q-item-section>
                                 </q-item>
-                                <q-item tag="label" v-ripple>
+                                <q-item v-ripple tag="label">
                                     <q-item-section avatar>
                                         <q-radio v-model="inputType" val="rosbag" color="primary" />
                                     </q-item-section>
@@ -87,7 +87,7 @@
                                         <q-item-label caption>{{ $t('worldModel.uploadBagHint') }}</q-item-label>
                                     </q-item-section>
                                 </q-item>
-                                <q-item tag="label" v-ripple>
+                                <q-item v-ripple tag="label">
                                     <q-item-section avatar>
                                         <q-radio v-model="inputType" val="image_dir" color="primary" />
                                     </q-item-section>
@@ -111,7 +111,7 @@
                                     dense
                                     class="q-mb-md"
                                 >
-                                    <template v-slot:prepend>
+                                    <template #prepend>
                                         <q-icon name="sym_o_videocam" />
                                     </template>
                                 </q-file>
@@ -124,7 +124,7 @@
                                     dense
                                     class="q-mb-md"
                                 >
-                                    <template v-slot:prepend>
+                                    <template #prepend>
                                         <q-icon name="sym_o_folder" />
                                     </template>
                                 </q-file>
@@ -340,7 +340,7 @@
                                             round
                                             color="primary"
                                             icon="sym_o_visibility"
-                                            @click="viewModel(model)"
+                                            @click="() => viewModel(model)"
                                         >
                                             <q-tooltip>{{ $t('worldModel.openIn3dViewer') }}</q-tooltip>
                                         </q-btn>
@@ -349,7 +349,7 @@
                                             round
                                             color="positive"
                                             icon="sym_o_download"
-                                            @click="downloadModel(model)"
+                                            @click="() => downloadModel(model)"
                                         >
                                             <q-tooltip>{{ $t('worldModel.downloadModel') }}</q-tooltip>
                                         </q-btn>
@@ -433,7 +433,7 @@ const inputType = ref('video');
 const videoFile = ref<File | null>(null);
 const rosbagFile = ref<File | null>(null);
 const imageDirPath = ref('');
-const extractFps = ref(2.0);
+const extractFps = ref(2);
 const maxFrames = ref(300);
 const sceneName = ref('my_scene');
 const runColmap = ref(false);
@@ -448,14 +448,14 @@ const availableScenes = computed(() =>
         ? extractedScenes.value
         : [t('worldModel.noScenesHint')],
 );
-const trainIterations = ref(30000);
+const trainIterations = ref(30_000);
 const trainName = ref('my_model');
 const trainConfigFile = ref('train_default.yaml');
 const isTraining = ref(false);
 const trainingDone = ref(false);
 const trainingProgress = reactive({
     currentStep: 0,
-    totalSteps: 30000,
+    totalSteps: 30_000,
     loss: '-',
     numGaussians: '-',
     elapsed: '-',
@@ -501,10 +501,10 @@ async function startExtract(): Promise<void> {
 
     // 模拟提取过程
     const totalFrames = Math.floor(Math.random() * 100) + 200;
-    for (let i = 0; i < totalFrames; i++) {
+    for (let index = 0; index < totalFrames; index++) {
         // 模拟进度
-        if (i % 20 === 0) {
-            extractLogs.value.push(t('worldModel.log.progress', { i, total: totalFrames }));
+        if (index % 20 === 0) {
+            extractLogs.value.push(t('worldModel.log.progress', { i: index, total: totalFrames }));
         }
         await new Promise((r) => setTimeout(r, 5));
     }
@@ -535,8 +535,8 @@ async function startTraining(): Promise<void> {
     // 模拟训练过程
     for (let step = 1; step <= trainIterations.value; step += 100) {
         trainingProgress.currentStep = step;
-        trainingProgress.loss = `${(Math.random() * 0.1 + 0.01).toFixed(4)}`;
-        trainingProgress.numGaussians = `${Math.floor(Math.random() * 50000 + 50000)}`;
+        trainingProgress.loss = (Math.random() * 0.1 + 0.01).toFixed(4);
+        trainingProgress.numGaussians = `${Math.floor(Math.random() * 50_000 + 50_000)}`;
         trainingProgress.elapsed = `${Math.floor(step / 100)}m ${Math.floor(Math.random() * 60)}s`;
 
         if (step % 1000 === 0) {

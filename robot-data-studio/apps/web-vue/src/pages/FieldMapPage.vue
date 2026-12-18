@@ -1,53 +1,3 @@
-<script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useMutation } from '@tanstack/vue-query'
-import { Alert, Button, Input } from 'antdv-next'
-import { inspectDataset, readFieldMap, saveFieldMap, type HDF5FieldMapping } from '../api'
-import PathPicker from '../components/PathPicker.vue'
-import DatasetField from '../components/fieldmap/DatasetField.vue'
-import type { Translation } from '../i18n'
-
-const props = defineProps<{ copy: Translation; initialPath: string }>()
-const emit = defineEmits<{ import: [path: string] }>()
-const path = ref(props.initialPath)
-const mapping = ref<HDF5FieldMapping | null>(null)
-const layout = ref<'glob' | 'group'>('glob')
-const inspection = useMutation({
-  mutationFn: async (target: string) => {
-    const structure = await inspectDataset(target)
-    const existing = await readFieldMap(target).catch(() => null)
-    return { structure, existing }
-  },
-  onSuccess: ({ structure, existing }) => {
-    mapping.value = { ...(existing ?? structure.suggested_fieldmap) }
-    layout.value = mapping.value.episode_group ? 'group' : 'glob'
-    save.reset()
-  },
-})
-const save = useMutation({
-  mutationFn: (value: HDF5FieldMapping) => saveFieldMap(path.value, value),
-})
-const datasets = computed(() =>
-  (inspection.data.value?.structure.nodes ?? [])
-    .filter((node) => node.kind === 'dataset')
-    .map((node) => node.path),
-)
-const canSave = computed(() => {
-  const value = mapping.value
-  if (!value || !path.value.trim() || !value.action_dataset.trim()) return false
-  return layout.value === 'glob'
-    ? Boolean(value.episode_glob.trim())
-    : Boolean(value.episode_group?.trim())
-})
-function saveMapping() {
-  if (!mapping.value || !canSave.value) return
-  save.mutate({
-    ...mapping.value,
-    episode_group: layout.value === 'group' ? mapping.value.episode_group : null,
-  })
-}
-</script>
-
 <template>
   <section class="fieldmap-page">
     <h2>{{ copy.fieldMap.title }}</h2>
@@ -157,6 +107,56 @@ function saveMapping() {
     </template>
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useMutation } from '@tanstack/vue-query'
+import { Alert, Button, Input } from 'antdv-next'
+import { inspectDataset, readFieldMap, saveFieldMap, type HDF5FieldMapping } from '../api'
+import PathPicker from '../components/PathPicker.vue'
+import DatasetField from '../components/fieldmap/DatasetField.vue'
+import type { Translation } from '../i18n'
+
+const props = defineProps<{ copy: Translation; initialPath: string }>()
+const emit = defineEmits<{ import: [path: string] }>()
+const path = ref(props.initialPath)
+const mapping = ref<HDF5FieldMapping | null>(null)
+const layout = ref<'glob' | 'group'>('glob')
+const inspection = useMutation({
+  mutationFn: async (target: string) => {
+    const structure = await inspectDataset(target)
+    const existing = await readFieldMap(target).catch(() => null)
+    return { structure, existing }
+  },
+  onSuccess: ({ structure, existing }) => {
+    mapping.value = { ...(existing ?? structure.suggested_fieldmap) }
+    layout.value = mapping.value.episode_group ? 'group' : 'glob'
+    save.reset()
+  },
+})
+const save = useMutation({
+  mutationFn: (value: HDF5FieldMapping) => saveFieldMap(path.value, value),
+})
+const datasets = computed(() =>
+  (inspection.data.value?.structure.nodes ?? [])
+    .filter((node) => node.kind === 'dataset')
+    .map((node) => node.path),
+)
+const canSave = computed(() => {
+  const value = mapping.value
+  if (!value || !path.value.trim() || !value.action_dataset.trim()) return false
+  return layout.value === 'glob'
+    ? Boolean(value.episode_glob.trim())
+    : Boolean(value.episode_group?.trim())
+})
+function saveMapping() {
+  if (!mapping.value || !canSave.value) return
+  save.mutate({
+    ...mapping.value,
+    episode_group: layout.value === 'group' ? mapping.value.episode_group : null,
+  })
+}
+</script>
 
 <style scoped>
 .fieldmap-page {

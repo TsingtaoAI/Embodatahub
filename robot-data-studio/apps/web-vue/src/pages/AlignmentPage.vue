@@ -1,101 +1,3 @@
-<script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import {
-  Alert,
-  Button,
-  Card,
-  Checkbox,
-  Col,
-  Form,
-  FormItem,
-  InputNumber,
-  Row,
-  Select,
-  Space,
-  Slider,
-  Tabs,
-  TextArea,
-} from 'antdv-next'
-import { changeAlignmentModel, listAlignmentModels, runTemporalAlignment } from '../api/alignment'
-import type { Translation } from '../i18n'
-
-const props = defineProps<{ copy: Translation }>()
-const tab = ref<'temporal' | 'cross-modal' | 'models'>('temporal')
-const targetFps = ref(30)
-const interpolation = ref('linear')
-const maxGap = ref(100)
-const jitter = ref(5)
-const visionTactile = ref(true)
-const actionVision = ref(true)
-const threshold = ref(0.6)
-const radius = ref(10)
-const device = ref('cpu')
-const streams = ref(
-  JSON.stringify(
-    [
-      {
-        name: 'robot_joints',
-        timestamps: Array.from({ length: 100 }, (_, index) => index / 200),
-        modality: 'joint',
-      },
-      {
-        name: 'camera_rgb',
-        timestamps: Array.from({ length: 30 }, (_, index) => index / 30),
-        modality: 'vision',
-      },
-      {
-        name: 'tactile_gelsight',
-        timestamps: Array.from({ length: 60 }, (_, index) => index / 500 + 0.002),
-        modality: 'tactile',
-      },
-    ],
-    null,
-    2,
-  ),
-)
-const validationError = ref<string | null>(null)
-const client = useQueryClient()
-const models = useQuery({
-  queryKey: ['alignment-models'],
-  queryFn: listAlignmentModels,
-  enabled: () => tab.value === 'models',
-})
-const modelAction = useMutation({
-  mutationFn: ({ id, action }: { id: string; action: 'download' | 'remove' }) =>
-    changeAlignmentModel(id, action),
-  onSuccess: () => client.invalidateQueries({ queryKey: ['alignment-models'] }),
-})
-const alignment = useMutation({ mutationFn: runTemporalAlignment })
-const navigation = computed(() => [
-  { key: 'temporal', label: props.copy.alignment.temporal },
-  { key: 'cross-modal', label: props.copy.alignment.crossModal },
-  { key: 'models', label: props.copy.alignment.models },
-])
-
-function changeTab(value: string) {
-  if (value === 'temporal' || value === 'cross-modal' || value === 'models') tab.value = value
-}
-
-function run() {
-  validationError.value = null
-  try {
-    const parsed = JSON.parse(streams.value)
-    alignment.mutate({
-      streams: parsed,
-      config: {
-        target_fps: targetFps.value,
-        interpolation: interpolation.value,
-        max_gap_fill_ms: maxGap.value,
-        timestamp_jitter_threshold_ms: jitter.value,
-      },
-    })
-  } catch {
-    validationError.value = 'JSON 格式无效，请检查传感器数据'
-  }
-}
-</script>
-
 <template>
   <section class="alignment-page">
     <h2>{{ copy.alignment.title }}</h2>
@@ -237,7 +139,7 @@ function run() {
         </div>
         <Button
           :loading="modelAction.isPending.value"
-          @click="
+          @click="() =>
             modelAction.mutate({ id: String(id), action: model.cached ? 'remove' : 'download' })
           "
           >{{ model.cached ? 'Remove' : 'Download' }}</Button
@@ -246,6 +148,104 @@ function run() {
     </section>
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Col,
+  Form,
+  FormItem,
+  InputNumber,
+  Row,
+  Select,
+  Space,
+  Slider,
+  Tabs,
+  TextArea,
+} from 'antdv-next'
+import { changeAlignmentModel, listAlignmentModels, runTemporalAlignment } from '../api/alignment'
+import type { Translation } from '../i18n'
+
+const props = defineProps<{ copy: Translation }>()
+const tab = ref<'temporal' | 'cross-modal' | 'models'>('temporal')
+const targetFps = ref(30)
+const interpolation = ref('linear')
+const maxGap = ref(100)
+const jitter = ref(5)
+const visionTactile = ref(true)
+const actionVision = ref(true)
+const threshold = ref(0.6)
+const radius = ref(10)
+const device = ref('cpu')
+const streams = ref(
+  JSON.stringify(
+    [
+      {
+        name: 'robot_joints',
+        timestamps: Array.from({ length: 100 }, (_, index) => index / 200),
+        modality: 'joint',
+      },
+      {
+        name: 'camera_rgb',
+        timestamps: Array.from({ length: 30 }, (_, index) => index / 30),
+        modality: 'vision',
+      },
+      {
+        name: 'tactile_gelsight',
+        timestamps: Array.from({ length: 60 }, (_, index) => index / 500 + 0.002),
+        modality: 'tactile',
+      },
+    ],
+    null,
+    2,
+  ),
+)
+const validationError = ref<string | null>(null)
+const client = useQueryClient()
+const models = useQuery({
+  queryKey: ['alignment-models'],
+  queryFn: listAlignmentModels,
+  enabled: () => tab.value === 'models',
+})
+const modelAction = useMutation({
+  mutationFn: ({ id, action }: { id: string; action: 'download' | 'remove' }) =>
+    changeAlignmentModel(id, action),
+  onSuccess: () => client.invalidateQueries({ queryKey: ['alignment-models'] }),
+})
+const alignment = useMutation({ mutationFn: runTemporalAlignment })
+const navigation = computed(() => [
+  { key: 'temporal', label: props.copy.alignment.temporal },
+  { key: 'cross-modal', label: props.copy.alignment.crossModal },
+  { key: 'models', label: props.copy.alignment.models },
+])
+
+function changeTab(value: string) {
+  if (value === 'temporal' || value === 'cross-modal' || value === 'models') tab.value = value
+}
+
+function run() {
+  validationError.value = null
+  try {
+    const parsed = JSON.parse(streams.value)
+    alignment.mutate({
+      streams: parsed,
+      config: {
+        target_fps: targetFps.value,
+        interpolation: interpolation.value,
+        max_gap_fill_ms: maxGap.value,
+        timestamp_jitter_threshold_ms: jitter.value,
+      },
+    })
+  } catch {
+    validationError.value = 'JSON 格式无效，请检查传感器数据'
+  }
+}
+</script>
 
 <style scoped>
 .alignment-page {

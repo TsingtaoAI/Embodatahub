@@ -1,0 +1,35 @@
+{
+  "format": "droid_demo",
+  "format_version": "1.0",
+  "manifest_version": 1,
+  "robot_type": "franka_panda_droid",
+  "fps": 15.0,
+  "features": {
+    "observation.state": {
+      "dtype": "float64",
+      "shape": [7]
+    },
+    "action": {
+      "dtype": "float64",
+      "shape": [7]
+    }
+  },
+  "scalar_keys": [
+    "observation.state",
+    "action"
+  ],
+  "recordings": [
+    {
+      "episode_index": 0,
+      "recording_id": "droid_000001",
+      "instruction": "open the top drawer",
+      "path": "recordings/droid_000001/trajectory.json"
+    },
+    {
+      "episode_index": 1,
+      "recording_id": "droid_000002",
+      "instruction": "close the top drawer",
+      "path": "recordings/droid_000002/trajectory.json"
+    }
+  ]
+}

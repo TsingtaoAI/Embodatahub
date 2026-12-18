@@ -1,3 +1,88 @@
+<template>
+  <section class="normalized-events">
+    <Space direction="vertical" size="small" class="events-stack">
+      <header class="events-header">
+        <strong>{{ copy.normalizedEvents.title }}</strong>
+        <p>{{ copy.normalizedEvents.description }}</p>
+      </header>
+      <Alert v-if="error" type="error" :title="error" />
+      <Table
+        :key="`${tableKey}:matched`"
+        :columns="columns"
+        :data-source="matchedRows"
+        :loading="loading"
+        :pagination="false"
+        :on-row="rowProps"
+        :row-class-name="rowClassName"
+        row-key="key"
+        size="small"
+        :locale="{ emptyText: copy.normalizedEvents.empty }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'event'">
+            <Space direction="vertical" size="small">
+              <Space size="small" wrap>
+                <strong>{{ record.summary }}</strong>
+                <Tag v-if="record.legacy">{{ copy.normalizedEvents.legacy }}</Tag>
+              </Space>
+              <Space v-if="record.missingFields.length > 0" size="small" wrap>
+                <span>{{ copy.normalizedEvents.missingFields }}:</span>
+                <Tag v-for="field in record.missingFields" :key="field">{{ field }}</Tag>
+              </Space>
+              <pre v-if="record.legacy && record.originalText" class="legacy-original">{{
+                record.originalText
+              }}</pre>
+            </Space>
+          </template>
+          <template v-else-if="column.key === 'code'">{{ record.code }}</template>
+          <template v-else-if="column.key === 'category'">{{ record.category }}</template>
+          <template v-else-if="column.key === 'severity'">{{ record.severity }}</template>
+          <template v-else-if="column.key === 'stage'">{{ record.stage }}</template>
+          <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
+          <template v-else-if="column.key === 'evidence'">{{ record.evidence }}</template>
+        </template>
+      </Table>
+      <details v-if="unmatchedRows.length > 0" class="unmatched-events">
+        <summary>{{ copy.normalizedEvents.unmatchedTitle }}</summary>
+        <Table
+          :key="`${tableKey}:unmatched`"
+          :columns="columns"
+          :data-source="unmatchedRows"
+          :pagination="false"
+          :on-row="rowProps"
+          :row-class-name="rowClassName"
+          row-key="key"
+          size="small"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'event'">
+              <Space direction="vertical" size="small">
+                <Space size="small" wrap>
+                  <strong>{{ record.summary }}</strong>
+                  <Tag v-if="record.legacy">{{ copy.normalizedEvents.legacy }}</Tag>
+                </Space>
+                <Space v-if="record.missingFields.length > 0" size="small" wrap>
+                  <span>{{ copy.normalizedEvents.missingFields }}:</span>
+                  <Tag v-for="field in record.missingFields" :key="field">{{ field }}</Tag>
+                </Space>
+                <pre v-if="record.legacy && record.originalText" class="legacy-original">{{
+                  record.originalText
+                }}</pre>
+              </Space>
+            </template>
+            <template v-else-if="column.key === 'code'">{{ record.code }}</template>
+            <template v-else-if="column.key === 'category'">{{ record.category }}</template>
+            <template v-else-if="column.key === 'severity'">{{ record.severity }}</template>
+            <template v-else-if="column.key === 'stage'">{{ record.stage }}</template>
+            <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
+            <template v-else-if="column.key === 'evidence'">{{ record.evidence }}</template>
+          </template>
+        </Table>
+      </details>
+    </Space>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Alert, Space, Table, Tag } from 'antdv-next'
@@ -8,7 +93,7 @@ import type { Translation } from '../../i18n'
 import type { EvidenceInterval, EvidenceSelection } from './evidenceSelection'
 import { selectionFromNormalizedEvent } from './evidenceSelection'
 
-type EventRow = {
+interface EventRow {
   key: string
   selectionKey: string
   legacy: boolean
@@ -44,11 +129,11 @@ function formatInterval(interval: EvidenceInterval): string {
   if (interval.startFrame !== null && interval.endFrame !== null) {
     parts.push(`${interval.startFrame}–${interval.endFrame} f`)
   }
-  return parts.length ? parts.join(' · ') : props.copy.evidence.unavailable
+  return parts.length > 0 ? parts.join(' · ') : props.copy.evidence.unavailable
 }
 
 function displayValue(value: string | null | undefined): string {
-  return value && value.trim() ? value : props.copy.evidence.unavailable
+  return value?.trim() ? value : props.copy.evidence.unavailable
 }
 
 function buildRow(entry: NormalizedEventEntry, index: number): EventRow {
@@ -143,7 +228,7 @@ const columns = computed<NonNullable<TableProps<EventRow>['columns']>>(() => {
 
 function rowProps(record: EventRow) {
   return {
-    'onClick': () => emit('select', record.selection),
+    'onClick': () => { emit('select', record.selection); },
     'style': { cursor: 'pointer' },
   }
 }
@@ -152,91 +237,6 @@ function rowClassName(record: EventRow): string {
   return record.selectionKey === props.selectedKey ? 'selected-event-row' : ''
 }
 </script>
-
-<template>
-  <section class="normalized-events">
-    <Space direction="vertical" size="small" class="events-stack">
-      <header class="events-header">
-        <strong>{{ copy.normalizedEvents.title }}</strong>
-        <p>{{ copy.normalizedEvents.description }}</p>
-      </header>
-      <Alert v-if="error" type="error" :title="error" />
-      <Table
-        :key="`${tableKey}:matched`"
-        :columns="columns"
-        :data-source="matchedRows"
-        :loading="loading"
-        :pagination="false"
-        :on-row="rowProps"
-        :row-class-name="rowClassName"
-        row-key="key"
-        size="small"
-        :locale="{ emptyText: copy.normalizedEvents.empty }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'event'">
-            <Space direction="vertical" size="small">
-              <Space size="small" wrap>
-                <strong>{{ record.summary }}</strong>
-                <Tag v-if="record.legacy">{{ copy.normalizedEvents.legacy }}</Tag>
-              </Space>
-              <Space v-if="record.missingFields.length" size="small" wrap>
-                <span>{{ copy.normalizedEvents.missingFields }}:</span>
-                <Tag v-for="field in record.missingFields" :key="field">{{ field }}</Tag>
-              </Space>
-              <pre v-if="record.legacy && record.originalText" class="legacy-original">{{
-                record.originalText
-              }}</pre>
-            </Space>
-          </template>
-          <template v-else-if="column.key === 'code'">{{ record.code }}</template>
-          <template v-else-if="column.key === 'category'">{{ record.category }}</template>
-          <template v-else-if="column.key === 'severity'">{{ record.severity }}</template>
-          <template v-else-if="column.key === 'stage'">{{ record.stage }}</template>
-          <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
-          <template v-else-if="column.key === 'evidence'">{{ record.evidence }}</template>
-        </template>
-      </Table>
-      <details v-if="unmatchedRows.length" class="unmatched-events">
-        <summary>{{ copy.normalizedEvents.unmatchedTitle }}</summary>
-        <Table
-          :key="`${tableKey}:unmatched`"
-          :columns="columns"
-          :data-source="unmatchedRows"
-          :pagination="false"
-          :on-row="rowProps"
-          :row-class-name="rowClassName"
-          row-key="key"
-          size="small"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'event'">
-              <Space direction="vertical" size="small">
-                <Space size="small" wrap>
-                  <strong>{{ record.summary }}</strong>
-                  <Tag v-if="record.legacy">{{ copy.normalizedEvents.legacy }}</Tag>
-                </Space>
-                <Space v-if="record.missingFields.length" size="small" wrap>
-                  <span>{{ copy.normalizedEvents.missingFields }}:</span>
-                  <Tag v-for="field in record.missingFields" :key="field">{{ field }}</Tag>
-                </Space>
-                <pre v-if="record.legacy && record.originalText" class="legacy-original">{{
-                  record.originalText
-                }}</pre>
-              </Space>
-            </template>
-            <template v-else-if="column.key === 'code'">{{ record.code }}</template>
-            <template v-else-if="column.key === 'category'">{{ record.category }}</template>
-            <template v-else-if="column.key === 'severity'">{{ record.severity }}</template>
-            <template v-else-if="column.key === 'stage'">{{ record.stage }}</template>
-            <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
-            <template v-else-if="column.key === 'evidence'">{{ record.evidence }}</template>
-          </template>
-        </Table>
-      </details>
-    </Space>
-  </section>
-</template>
 
 <style scoped>
 .normalized-events {

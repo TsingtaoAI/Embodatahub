@@ -31,6 +31,7 @@ from .models import (
     InstructionDeclaration,
     InstructionEpisode,
     aggregate_status,
+    profile_snapshot_payload,
 )
 
 INSTRUCTION_CONSISTENCY_CHECK_ID = "instruction_consistency"
@@ -225,11 +226,7 @@ def _materialize(
 ) -> InstructionConsistencyFinding:
     payload: dict[str, object] = {
         "check": INSTRUCTION_CONSISTENCY_CHECK_ID,
-        "profile": {
-            "profile_id": identity.profile_id,
-            "version": identity.version,
-            "digest": identity.digest,
-        },
+        "profile": profile_snapshot_payload(identity),
         "episode_id": draft.episode_id,
         "code": draft.code,
         "expected": draft.expected,
@@ -264,6 +261,9 @@ def evaluate_instruction_consistency_check(
         profile_id=profile.profile_id,
         version=profile.version,
         digest=profile.content_digest(),
+        dictionary_id=profile.dictionary_id,
+        dictionary_version=profile.dictionary_version,
+        dictionary_digest=profile.dictionary_digest,
     )
     if profile.instructions is None:
         return InstructionConsistencyCheckResult(

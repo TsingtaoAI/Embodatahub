@@ -122,7 +122,7 @@ function createSaveHarness(initialCleaningResults: RdsCleaningResultEntity[] = [
         findOneOrFail: jest.fn(async () => dataset),
         delete: jest.fn(async (entity: unknown) => {
             if (entity === RdsCleaningResultEntity) {
-                savedCleaningResults.splice(0, savedCleaningResults.length);
+                savedCleaningResults.splice(0);
             }
         }),
         save: jest.fn(async (entity: unknown, value: any) => {
@@ -286,7 +286,7 @@ describe('RDS cost accounting DTO and migration', () => {
         const results = [
             costPayload(0, 0.1),
             costPayload(1, 0.2),
-            costPayload(2, 0.000000004),
+            costPayload(2, 0.000_000_004),
         ];
 
         const savedDto = await service.saveResults('ds-uuid', savePayload(results));

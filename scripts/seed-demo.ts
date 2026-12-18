@@ -9,6 +9,8 @@
  *   普通用户: user@demo.com / demo123456
  */
 
+/* eslint-disable @typescript-eslint/no-require-imports, unicorn/no-for-loop, unicorn/prefer-top-level-await, unicorn/catch-error-name, unicorn/no-process-exit */
+
 import 'dotenv/config';
 import { DataSource } from 'typeorm';
 

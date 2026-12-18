@@ -1,0 +1,33 @@
+{
+  "format": "robodojo_demo",
+  "format_version": "1.0",
+  "manifest_version": 1,
+  "robot_type": "franka_panda",
+  "fps": 30.0,
+  "features": {
+    "observation.state": {
+      "dtype": "float32",
+      "shape": [3]
+    },
+    "action": {
+      "dtype": "float32",
+      "shape": [3]
+    }
+  },
+  "scalar_keys": [
+    "observation.state",
+    "action"
+  ],
+  "episodes": [
+    {
+      "episode_index": 1,
+      "task": "stack",
+      "file": "tasks/stack/episode_000001.json"
+    },
+    {
+      "episode_index": 0,
+      "task": "pick_place",
+      "file": "tasks/pick_place/episode_000000.json"
+    }
+  ]
+}

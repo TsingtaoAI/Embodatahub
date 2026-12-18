@@ -12,12 +12,15 @@ from robot_data_studio.labeling.export import (
     EXPORT_SCHEMA_VERSION,
     TIMELINE_SCHEMA_VERSION,
     UNAVAILABLE,
+    UnresolvedEvidenceError,
     build_annotation_records,
     build_json_export,
     build_jsonl_export,
     build_lerobot_csv,
+    collect_evidence_paths,
     export_filename,
     export_timeline,
+    require_resolved_dense_evidence,
 )
 from robot_data_studio.sidecar_notes import COMPANION_SCHEMA_VERSION
 
@@ -224,6 +227,7 @@ def test_json_export_is_deterministic_and_preserves_manifest_context() -> None:
         "canonical_inputs",
         "linked_event_ids",
         "execution_score",
+        "field_dictionary",
         "evidence_paths",
         "annotation_count",
     }
@@ -238,6 +242,7 @@ def test_json_export_is_deterministic_and_preserves_manifest_context() -> None:
     assert manifest["canonical_inputs"] == ["dataset://proj/ep-0/frames"]
     assert manifest["linked_event_ids"] == ["evt-01"]
     assert manifest["execution_score"] == timeline["execution_score"]
+    assert manifest["field_dictionary"] is None
     assert manifest["evidence_paths"] == [
         "artifacts/label-timeline/evidence/thumb.jpg",
         "artifacts/label-timeline/evidence/recovery.jpg",
@@ -246,6 +251,44 @@ def test_json_export_is_deterministic_and_preserves_manifest_context() -> None:
     assert manifest["annotation_count"] == 6
     assert "generated_at" not in manifest
     assert "exported_at" not in manifest
+
+
+def test_dense_evidence_paths_and_gate_cover_object_transitions() -> None:
+    timeline = _timeline()
+    transition_ref = "artifacts/label-timeline/evidence/transition.png"
+    timeline["object_states"] = [
+        {
+            "object_id": "cup-1",
+            "category": "grasp_target",
+            "transitions": [
+                {
+                    "status": "confirmed",
+                    "from_state": "on_table",
+                    "to_state": "grasped",
+                    "producer": _producer(),
+                    "confidence": 0.9,
+                    "limitation": "gripper contact",
+                    "evidence": _evidence(artifact_ref=transition_ref),
+                }
+            ],
+        }
+    ]
+    require_resolved_dense_evidence(timeline)
+    artifact = build_json_export(
+        timeline,
+        reference=REFERENCE,
+        producer_identity="deterministic-stage",
+        producer_versions=PRODUCER_VERSIONS,
+    )
+    assert transition_ref in artifact["manifest"]["evidence_paths"]
+
+    timeline["object_states"][0]["transitions"][0]["evidence"]["resolved"] = False
+    timeline["object_states"][0]["transitions"][0]["evidence"][
+        "unresolved_references"
+    ] = ["transition evidence unavailable"]
+    with pytest.raises(UnresolvedEvidenceError, match="object_states"):
+        require_resolved_dense_evidence(timeline)
+    assert transition_ref in collect_evidence_paths(timeline)
 
 
 def test_annotation_records_keep_order_ids_and_source_fields() -> None:
@@ -537,3 +580,48 @@ def test_exports_preserve_package_context_and_reject_unsupported_inputs() -> Non
     assert package["manifest"]["annotation_count"] == 6
     with pytest.raises(ValueError, match="sidecar_notes payload"):
         _export(timeline, "json", {"notes": []})
+
+
+def test_export_manifest_records_field_dictionary_version_and_declarations() -> None:
+    timeline = _timeline()
+    timeline["field_dictionary"] = {
+        "dictionary_id": "rds-canonical-fields",
+        "dictionary_version": "1.0.0",
+        "dictionary_digest": "a" * 64,
+        "status": "resolved",
+        "limitation": "",
+        "declarations": [
+            {
+                "path": "observation.state",
+                "unit": "rad",
+                "axis": "z",
+                "sampling_rate_hz": 10.0,
+                "action_target": False,
+            },
+            {
+                "path": "action",
+                "unit": "rad",
+                "axis": "z",
+                "sampling_rate_hz": 10.0,
+                "action_target": True,
+            },
+        ],
+    }
+    artifact = _export(timeline, "json")
+    package = json.loads(artifact.content)
+    assert package["manifest"]["field_dictionary"] == timeline["field_dictionary"]
+    assert artifact.manifest["field_dictionary"] == timeline["field_dictionary"]
+
+    jsonl_records = [
+        json.loads(line)
+        for line in _export(timeline, "jsonl").content.decode("utf-8").splitlines()
+    ]
+    assert jsonl_records[0]["field_dictionary"] == timeline["field_dictionary"]
+
+    rows = list(
+        csv.DictReader(
+            io.StringIO(_export(timeline, "lerobot").content.decode("utf-8"))
+        )
+    )
+    assert json.loads(rows[0]["field_dictionary_json"]) == timeline["field_dictionary"]
+    assert "field_dictionary_json=null" not in rows[0]["field_limitations"]

@@ -17,10 +17,10 @@ function renderWithClient(ui: React.ReactElement) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
-type StubbedResponse = { status?: number; body: unknown };
+interface StubbedResponse { status?: number; body: unknown }
 
 function stubFetchSequence(responses: StubbedResponse[]) {
-  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const calls: { url: string; init?: RequestInit }[] = [];
   const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
     calls.push({ url: String(url), init });
     const next = responses.shift();
@@ -198,7 +198,7 @@ test("scan export writes a UTF-8 BOM so Excel keeps Chinese headers readable", a
   Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
   const click = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
-    .mockImplementation(() => undefined);
+    .mockImplementation(() => {});
 
   renderWithClient(
     <ScanPage copy={copy} onOpenFieldMap={vi.fn()} onImportDataset={vi.fn()} />,
@@ -230,7 +230,7 @@ test("field map page prefills the form from the backend suggestion", async () =>
   await user.click(screen.getByRole("button", { name: copy.fieldMap.inspect }));
 
   await waitFor(() =>
-    expect(screen.getByLabelText(copy.fieldMap.actionDataset)).toHaveValue("actions/cmd"),
+    { expect(screen.getByLabelText(copy.fieldMap.actionDataset)).toHaveValue("actions/cmd"); },
   );
   expect(screen.getByLabelText(`${copy.fieldMap.stateDataset} (${copy.fieldMap.optional})`)).toHaveValue(
     "robot/joint_position",
@@ -263,7 +263,7 @@ test("an existing field map wins over the fresh suggestion", async () => {
   });
   await user.click(screen.getByRole("button", { name: copy.fieldMap.inspect }));
 
-  await waitFor(() => expect(screen.getByLabelText(copy.fieldMap.fps)).toHaveValue(12.5));
+  await waitFor(() => { expect(screen.getByLabelText(copy.fieldMap.fps)).toHaveValue(12.5); });
   expect(screen.getByLabelText(copy.fieldMap.robotType)).toHaveValue("private_arm");
 });
 
@@ -282,7 +282,7 @@ test("saving a glob-layout mapping clears episode_group and offers the import", 
   });
   await user.click(screen.getByRole("button", { name: copy.fieldMap.inspect }));
   await waitFor(() =>
-    expect(screen.getByLabelText(copy.fieldMap.actionDataset)).toHaveValue("actions/cmd"),
+    { expect(screen.getByLabelText(copy.fieldMap.actionDataset)).toHaveValue("actions/cmd"); },
   );
 
   await user.click(screen.getByRole("button", { name: copy.fieldMap.save }));
@@ -327,12 +327,12 @@ test("switching to the group layout sends the group pattern instead of the glob"
 
   // 后端建议带 group 时, 表单应当直接切到「一文件多集」而不是让用户自己再点一次。
   await waitFor(() =>
-    expect(screen.getByLabelText(copy.fieldMap.episodeGroup)).toHaveValue("data/demo_*"),
+    { expect(screen.getByLabelText(copy.fieldMap.episodeGroup)).toHaveValue("data/demo_*"); },
   );
 
   await user.click(screen.getByRole("button", { name: copy.fieldMap.save }));
 
-  await waitFor(() => expect(calls).toHaveLength(3));
+  await waitFor(() => { expect(calls).toHaveLength(3); });
   const payload = JSON.parse(String(calls[2].init?.body));
   expect(payload.mapping.episode_group).toBe("data/demo_*");
 });

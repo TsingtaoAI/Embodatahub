@@ -15,7 +15,7 @@ import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -23,12 +23,12 @@ from uuid import uuid4
 from ..audit import policy, provenance
 
 __all__ = [
-    "ProvenanceBinding",
     "ExportDecision",
-    "validate_upload_declaration",
-    "persist_provenance_binding",
-    "load_provenance_binding",
+    "ProvenanceBinding",
     "build_export_decision",
+    "load_provenance_binding",
+    "persist_provenance_binding",
+    "validate_upload_declaration",
 ]
 
 # Legacy rows have no artifact and therefore no real content hash. Digest input
@@ -105,6 +105,51 @@ def _persist_json(path: Path, document: Mapping[str, Any]) -> Path:
         if path.read_bytes() != payload:
             raise ValueError(f"provenance artifact is immutable: {path}") from None
     return path
+
+
+def _profile_rejection_dir(artifact_dir: Path | str | None) -> Path:
+    return _artifact_dir(artifact_dir) / "profile-rejections"
+
+
+def _persist_profile_rejection(
+    raw_document: Mapping[str, Any],
+    artifact_dir: Path | str | None,
+    document_ref: str,
+    unsupported: provenance.UnsupportedProvenanceProfile,
+) -> Path:
+    if not isinstance(document_ref, str) or not document_ref.strip():
+        raise ValueError("document_ref: must be a non-empty string")
+    rejected_at = datetime.now(UTC)
+    record = {
+        "record_type": provenance.PROFILE_REJECTION_RECORD_TYPE,
+        "record_id": uuid4().hex,
+        "document_ref": document_ref,
+        "content_sha256": _document_digest(raw_document),
+        "profile": unsupported.profile,
+        "declaration": dict(unsupported.declaration),
+        "reason": str(provenance.UnsupportedProvenanceProfileError(unsupported)),
+        "rejected_at": rejected_at.isoformat(timespec="seconds"),
+    }
+    typed = provenance.validate_provenance_profile_rejection(record)
+    payload = _canonical_bytes(asdict(typed))
+    filename = f"{rejected_at.strftime('%Y%m%dT%H%M%S%fZ')}-{typed.record_id}.json"
+    path = _profile_rejection_dir(artifact_dir) / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as handle:
+        handle.write(payload)
+    return path
+
+
+def _reject_unsupported_profile(
+    raw_document: Mapping[str, Any],
+    artifact_dir: Path | str | None,
+    document_ref: str,
+) -> None:
+    unsupported = provenance.detect_unsupported_provenance_profile(raw_document)
+    if unsupported is None:
+        return
+    _persist_profile_rejection(raw_document, artifact_dir, document_ref, unsupported)
+    raise provenance.UnsupportedProvenanceProfileError(unsupported)
 
 
 def _parse_object(value: object, field: str, reasons: list[str]) -> dict[str, Any] | None:
@@ -214,6 +259,7 @@ def validate_upload_declaration(
     asset_id: str = "dataset",
     *,
     artifact_dir: Path | str | None = None,
+    document_ref: str = "provenance_json",
 ) -> ProvenanceBinding:
     """Validate an external ingestion declaration and persist its provenance.
 
@@ -228,6 +274,8 @@ def validate_upload_declaration(
         asset_id = "dataset"
 
     raw_document = _parse_object(provenance_json, "provenance_json", reasons)
+    if raw_document is not None:
+        _reject_unsupported_profile(raw_document, artifact_dir, document_ref)
     declarations = _parse_signals(signals_json, "signals_json", reasons)
 
     typed: provenance.AssetProvenance | None = None
@@ -295,10 +343,10 @@ def validate_upload_declaration(
 
     document = _asset_payload(typed) if typed is not None else document_for_policy
     if not isinstance(document, dict):
-        raise ValueError("provenance_document: no validated document is available")
+        raise ValueError("provenance_document: no validated document is available")  # noqa: TRY004 - v1 validation contract
     final_typed = policy.validate_provenance_document(document)
     if not isinstance(final_typed, provenance.AssetProvenance):
-        raise ValueError("provenance_document: must be an AssetProvenance document")
+        raise ValueError("provenance_document: must be an AssetProvenance document")  # noqa: TRY004 - v1 validation contract
     document = _asset_payload(final_typed)
 
     digest = _document_digest(document)
@@ -312,7 +360,10 @@ def validate_upload_declaration(
 
 
 def persist_provenance_binding(
-    document: Mapping[str, Any], artifact_dir: Path | str
+    document: Mapping[str, Any],
+    artifact_dir: Path | str,
+    *,
+    document_ref: str = "provenance_document",
 ) -> ProvenanceBinding:
     """Persist an already validated document as a content-addressed artifact.
 
@@ -320,9 +371,11 @@ def persist_provenance_binding(
     the project created from an uploaded dataset). The document is revalidated
     here; its digest is the filename, so ``provenance_index`` can resolve it.
     """
+    if isinstance(document, Mapping):
+        _reject_unsupported_profile(dict(document), artifact_dir, document_ref)
     typed = policy.validate_provenance_document(dict(document))
     if not isinstance(typed, provenance.AssetProvenance):
-        raise ValueError("provenance_document: must be an AssetProvenance document")
+        raise ValueError("provenance_document: must be an AssetProvenance document")  # noqa: TRY004 - v1 validation contract
     payload = _asset_payload(typed)
     digest = _document_digest(payload)
     path = _persist_json(_artifact_dir(artifact_dir) / f"{digest}.json", payload)
@@ -524,8 +577,10 @@ def build_export_decision(
                         _unique(
                             [
                                 *verified.reasons,
-                                "confirmation: selection changed after confirmation; "
-                                "a new confirmation is required",
+                                (
+                                    "confirmation: selection changed after confirmation; "
+                                    "a new confirmation is required"
+                                ),
                             ]
                         )
                     ),
@@ -546,7 +601,7 @@ def build_export_decision(
         "audit_id": record_id,
         "export_id": f"export-{record_id}",
         "actor_id": actor,
-        "confirmed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "confirmed_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "destination": destination_value,
         "total_episodes": sum(counts.values()),
         "origin_counts": counts,
@@ -555,7 +610,7 @@ def build_export_decision(
     }
     typed_audit = policy.validate_provenance_document(audit)
     if not isinstance(typed_audit, provenance.MixedExportAudit):
-        raise ValueError("export audit: policy returned an unexpected document type")
+        raise ValueError("export audit: policy returned an unexpected document type")  # noqa: TRY004 - v1 validation contract
     canonical_audit = asdict(typed_audit)
     path = _persist_json(_audit_file(audit_dir, record_id), canonical_audit)
     stored_record = _load_audit(audit_dir, record_id)

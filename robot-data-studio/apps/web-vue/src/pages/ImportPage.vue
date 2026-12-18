@@ -1,63 +1,3 @@
-<script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useMutation, useQuery } from '@tanstack/vue-query'
-import { Alert, Button, Input, Progress } from 'antdv-next'
-import { importDataset, listDatasetPaths, listFormats, type Project } from '../api'
-import PathPicker from '../components/PathPicker.vue'
-import { useDatasetUpload } from '../composables/useDatasetUpload'
-import type { Translation } from '../i18n'
-
-const props = defineProps<{
-  copy: Translation
-  initialPath: string
-  projectUuid: string | null
-  projectName: string
-  cleaning?: boolean
-}>()
-const emit = defineEmits<{ imported: [project: Project] }>()
-const path = ref(props.initialPath)
-const format = ref('auto')
-const scene = ref('')
-const taskVersion = ref('')
-const generatorVersion = ref('')
-const fileInput = ref<HTMLInputElement | null>(null)
-const folderInput = ref<HTMLInputElement | null>(null)
-const isDragging = ref(false)
-const formats = useQuery({ queryKey: ['formats'], queryFn: listFormats })
-const paths = useQuery({
-  queryKey: ['dataset-paths'],
-  queryFn: listDatasetPaths,
-  staleTime: 60_000,
-})
-const importFormats = computed(() => (formats.data.value ?? []).filter((item) => item.can_import))
-const upload = useDatasetUpload((uploadedPath) => {
-  path.value = uploadedPath
-})
-const importMutation = useMutation({
-  mutationFn: () =>
-    importDataset(path.value, format.value, props.projectUuid ?? undefined, {
-      scene: scene.value,
-      task_version: taskVersion.value,
-      generator_version: generatorVersion.value,
-    }),
-  onSuccess: (project) => emit('imported', project),
-})
-
-function chooseFiles(event: Event, folder: boolean) {
-  const input = event.target as HTMLInputElement
-  if (input.files) void upload.upload(input.files, folder)
-  input.value = ''
-}
-
-function dropFiles(event: DragEvent) {
-  isDragging.value = false
-  const files = event.dataTransfer?.files
-  if (!files?.length) return
-  const firstEntry = event.dataTransfer?.items[0]?.webkitGetAsEntry?.()
-  void upload.upload(files, Boolean(firstEntry?.isDirectory))
-}
-</script>
-
 <template>
   <section class="import-page">
     <p v-if="projectUuid">{{ copy.import.linkedProject }}: {{ projectName || projectUuid }}</p>
@@ -152,6 +92,66 @@ function dropFiles(event: DragEvent) {
     />
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useMutation, useQuery } from '@tanstack/vue-query'
+import { Alert, Button, Input, Progress } from 'antdv-next'
+import { importDataset, listDatasetPaths, listFormats, type Project } from '../api'
+import PathPicker from '../components/PathPicker.vue'
+import { useDatasetUpload } from '../composables/useDatasetUpload'
+import type { Translation } from '../i18n'
+
+const props = defineProps<{
+  copy: Translation
+  initialPath: string
+  projectUuid: string | null
+  projectName: string
+  cleaning?: boolean
+}>()
+const emit = defineEmits<{ imported: [project: Project] }>()
+const path = ref(props.initialPath)
+const format = ref('auto')
+const scene = ref('')
+const taskVersion = ref('')
+const generatorVersion = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
+const folderInput = ref<HTMLInputElement | null>(null)
+const isDragging = ref(false)
+const formats = useQuery({ queryKey: ['formats'], queryFn: listFormats })
+const paths = useQuery({
+  queryKey: ['dataset-paths'],
+  queryFn: listDatasetPaths,
+  staleTime: 60_000,
+})
+const importFormats = computed(() => (formats.data.value ?? []).filter((item) => item.can_import))
+const upload = useDatasetUpload((uploadedPath) => {
+  path.value = uploadedPath
+})
+const importMutation = useMutation({
+  mutationFn: () =>
+    importDataset(path.value, format.value, props.projectUuid ?? undefined, {
+      scene: scene.value,
+      task_version: taskVersion.value,
+      generator_version: generatorVersion.value,
+    }),
+  onSuccess: (project) => { emit('imported', project); },
+})
+
+function chooseFiles(event: Event, folder: boolean) {
+  const input = event.target as HTMLInputElement
+  if (input.files) void upload.upload(input.files, folder)
+  input.value = ''
+}
+
+function dropFiles(event: DragEvent) {
+  isDragging.value = false
+  const files = event.dataTransfer?.files
+  if (!files?.length) return
+  const firstEntry = event.dataTransfer?.items[0]?.webkitGetAsEntry?.()
+  void upload.upload(files, Boolean(firstEntry?.isDirectory))
+}
+</script>
 
 <style scoped>
 .import-page {

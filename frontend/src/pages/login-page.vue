@@ -95,16 +95,16 @@
                                 :color="mode === 'login' ? 'primary' : 'grey-7'"
                                 :class="{ 'text-weight-bold': mode === 'login' }"
                                 :label="$t('auth.login')"
-                                @click="mode = 'login'"
                                 no-caps
+                                @click="mode = 'login'"
                             />
                             <q-btn
                                 flat
                                 :color="mode === 'register' ? 'primary' : 'grey-7'"
                                 :class="{ 'text-weight-bold': mode === 'register' }"
                                 :label="$t('auth.register')"
-                                @click="mode = 'register'"
                                 no-caps
+                                @click="mode = 'register'"
                             />
                         </div>
 
@@ -119,15 +119,15 @@
                                 :color="channel === option ? 'primary' : 'grey-7'"
                                 :class="{ 'text-weight-bold': channel === option }"
                                 :label="channelLabel(option)"
-                                @click="selectChannel(option)"
+                                @click="() => selectChannel(option)"
                             />
                         </div>
 
                         <!-- Email / Password Form -->
                         <q-form
                             v-if="channel === 'password'"
-                            @submit="onSubmit"
                             class="q-gutter-md"
+                            @submit="onSubmit"
                         >
                             <!-- Registration-only: Name -->
                             <q-input
@@ -211,7 +211,7 @@
                         </q-form>
 
                         <!-- Verification-code Form (SMS / email) -->
-                        <q-form v-else @submit="onSubmitCode" class="q-gutter-md">
+                        <q-form v-else class="q-gutter-md" @submit="onSubmitCode">
                             <!-- 注册页会把没启用的验证码通道也列出来, 为的是让位置先可见。
                                  通道没启用时整个表单置灰, 这里说清楚为什么、去哪儿开。 -->
                             <div
@@ -404,7 +404,7 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { useMutation, useQuery } from '@tanstack/vue-query';
+import { useQuery } from '@tanstack/vue-query';
 import {
     getAvailableProviders,
     login,
@@ -520,32 +520,32 @@ watch(availableChannels, (channels) => {
     }
 });
 
-const emailFormatRule = (val: string): boolean | string =>
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val) || t('auth.emailInvalid');
+const emailFormatRule = (value: string): boolean | string =>
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || t('auth.emailInvalid');
 
 /** 前端能认的大陆手机号写法(与后端 normalizePhone 收的口径一致)。 */
 const CN_MOBILE_INPUT = /^(?:\+?86)?1[3-9]\d{9}$/;
 
 /** 注册表单里那个**选填**手机号: 留空放行, 填了就必须是大陆手机号。 */
-const optionalPhoneRule = (val: string): boolean | string =>
-    !val ||
-    CN_MOBILE_INPUT.test(val.replace(/[\s\-()]/g, '')) ||
+const optionalPhoneRule = (value: string): boolean | string =>
+    !value ||
+    CN_MOBILE_INPUT.test(value.replaceAll(/[\s\-()]/g, '')) ||
     t('auth.phoneInvalid');
 
 /** 验证码表单里那个「目标」字段的校验(手机号或邮箱, 取决于通道)。 */
-const codeTargetRule = (val: string): boolean | string => {
-    if (!val) {
+const codeTargetRule = (value: string): boolean | string => {
+    if (!value) {
         return channel.value === 'sms'
             ? t('auth.phoneRequired')
             : t('auth.emailRequired');
     }
     if (channel.value === 'sms') {
         return (
-            CN_MOBILE_INPUT.test(val.replace(/[\s\-()]/g, '')) ||
+            CN_MOBILE_INPUT.test(value.replaceAll(/[\s\-()]/g, '')) ||
             t('auth.phoneInvalid')
         );
     }
-    return emailFormatRule(val);
+    return emailFormatRule(value);
 };
 
 const currentTarget = computed(() =>
@@ -586,8 +586,8 @@ onUnmounted(() => {
     if (countdownTimer !== null) clearInterval(countdownTimer);
 });
 
-const notifyError = (err: unknown, fallbackKey: string): void => {
-    const axiosError = err as { response?: { data?: { message?: string } } };
+const notifyError = (error_: unknown, fallbackKey: string): void => {
+    const axiosError = error_ as { response?: { data?: { message?: string } } };
     $q.notify({
         message: axiosError?.response?.data?.message || t(fallbackKey),
         color: 'negative',
@@ -610,8 +610,8 @@ const onSendCode = async (): Promise<void> => {
             color: 'positive',
             position: 'top',
         });
-    } catch (err: unknown) {
-        notifyError(err, 'auth.sendCodeFailed');
+    } catch (error_: unknown) {
+        notifyError(error_, 'auth.sendCodeFailed');
     } finally {
         isSendingCode.value = false;
     }
@@ -630,16 +630,12 @@ const loginWithFakeOAuth = (): void => {
 const onSubmit = async () => {
     isSubmitting.value = true;
     try {
-        if (mode.value === 'login') {
-            await loginWithEmail(email.value, password.value);
-        } else {
-            await registerWithEmail(
+        await (mode.value === 'login' ? loginWithEmail(email.value, password.value) : registerWithEmail(
                 name.value,
                 email.value,
                 password.value,
                 registerPhone.value,
-            );
-        }
+            ));
         $q.notify({
             message: mode.value === 'login' ? t('auth.loginSuccess') : t('auth.registerSuccess'),
             color: 'positive',
@@ -647,8 +643,8 @@ const onSubmit = async () => {
         });
         // Reload to clear auth cache and trigger route guard redirect
         globalThis.location.reload();
-    } catch (err: unknown) {
-        notifyError(err, 'auth.operationFailed');
+    } catch (error_: unknown) {
+        notifyError(error_, 'auth.operationFailed');
     } finally {
         isSubmitting.value = false;
     }
@@ -661,22 +657,20 @@ const onSubmitCode = async (): Promise<void> => {
     try {
         const target = currentTarget.value;
         const codeChannel = channel.value === 'sms' ? 'sms' : 'email';
-        if (mode.value === 'login') {
-            await loginWithCode(codeChannel, target, code.value);
-        } else {
-            await registerWithCode({
-                name: name.value,
-                channel: codeChannel,
-                target,
-                code: code.value,
-                // 选填项留空就不发, 免得后端收到空串(IsOptional 只放过 undefined)。
-                password: password.value || undefined,
-                email:
-                    channel.value === 'sms'
-                        ? optionalEmail.value || undefined
-                        : undefined,
-            });
-        }
+        await (mode.value === 'login'
+            ? loginWithCode(codeChannel, target, code.value)
+            : registerWithCode({
+                  name: name.value,
+                  channel: codeChannel,
+                  target,
+                  code: code.value,
+                  // 选填项留空就不发, 免得后端收到空串(IsOptional 只放过 undefined)。
+                  password: password.value || undefined,
+                  email:
+                      channel.value === 'sms'
+                          ? optionalEmail.value || undefined
+                          : undefined,
+              }));
         $q.notify({
             message:
                 mode.value === 'login'
@@ -687,8 +681,8 @@ const onSubmitCode = async (): Promise<void> => {
         });
         // Reload to clear auth cache and trigger route guard redirect
         globalThis.location.reload();
-    } catch (err: unknown) {
-        notifyError(err, 'auth.operationFailed');
+    } catch (error_: unknown) {
+        notifyError(error_, 'auth.operationFailed');
     } finally {
         isSubmitting.value = false;
     }

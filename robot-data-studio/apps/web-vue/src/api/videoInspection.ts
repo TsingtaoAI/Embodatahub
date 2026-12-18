@@ -1,22 +1,22 @@
 import { apiUrl, request } from './client'
 
-export type VideoRun = {
+export interface VideoRun {
   id: string
   status: 'queued' | 'running' | 'completed' | 'failed'
   outcome: 'passed' | 'review' | 'excluded' | null
   score: number | null
-  findings: Array<{
+  findings: {
     code: string
     severity: string
     message: string
     start_seconds: number | null
     end_seconds: number | null
     frame: number | null
-  }>
+  }[]
   error: string | null
 }
 
-export type VideoArchiveRecord = {
+export interface VideoArchiveRecord {
   id: string
   item_id: string
   project_uuid: string
@@ -31,7 +31,7 @@ export type VideoArchiveOutcome = Partial<VideoArchiveRecord> & {
   error?: string | null
 }
 
-export type VideoItem = {
+export interface VideoItem {
   id: string
   batch_id: string | null
   display_name: string
@@ -49,17 +49,17 @@ export type VideoItem = {
   archive_records: VideoArchiveRecord[]
 }
 
-export type VideoBatch = {
+export interface VideoBatch {
   id: string
   display_name: string
   uploaded_by: string
   uploader_uuid: string | null
   item_ids: string[]
   created_at: string
-  file_issues: Array<{ relative_path: string; status: 'skipped' | 'failed'; message: string; created_at: string }>
+  file_issues: { relative_path: string; status: 'skipped' | 'failed'; message: string; created_at: string }[]
 }
 
-export type VideoBatchSummary = {
+export interface VideoBatchSummary {
   batch: VideoBatch
   item_count: number
   file_issue_count: number
@@ -67,13 +67,13 @@ export type VideoBatchSummary = {
   outcome_counts: Record<'passed' | 'review' | 'excluded', number>
 }
 
-export type VideoBatchDetail = {
+export interface VideoBatchDetail {
   batch: VideoBatch
   items: VideoItem[]
 }
 
-export type VideoProjectOption = { uuid: string; name: string }
-export type VideoMissionOption = { uuid: string; name: string }
+export interface VideoProjectOption { uuid: string; name: string }
+export interface VideoMissionOption { uuid: string; name: string }
 
 function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => void) {
   return new Promise<T>((resolve, reject) => {
@@ -99,7 +99,7 @@ function upload<T>(path: string, form: FormData, onProgress?: (pct: number) => v
         reject(new Error(`Upload failed (${xhr.status})`))
       }
     })
-    xhr.addEventListener('error', () => reject(new Error('Network error during upload')))
+    xhr.addEventListener('error', () => { reject(new Error('Network error during upload')); })
     xhr.send(form)
   })
 }

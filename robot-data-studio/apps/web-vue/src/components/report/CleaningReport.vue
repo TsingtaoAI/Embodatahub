@@ -1,3 +1,174 @@
+<template>
+  <section class="report">
+    <header>
+      <div>
+        <h2>{{ copy.report.title }} · {{ datasetName(project.dataset.path) }}</h2>
+        <p>
+          {{ copy.report.analyzed(summary.total) }} · {{ project.dataset.format }}
+          {{ project.dataset.version }}
+        </p>
+      </div>
+      <div class="actions">
+        <Button @click="emit('inspect')">{{ copy.report.inspectEpisodes }}</Button>
+        <Button @click="download">{{ copy.report.exportReport }}</Button>
+        <Button
+          type="primary"
+          :disabled="!summary.passed_count"
+          :loading="exportPending"
+          @click="exportClean"
+          >{{ copy.report.exportCleanDataset }}</Button
+        >
+      </div>
+    </header>
+    <Alert v-if="exportError" type="error" :title="exportError.message" />
+    <Alert
+      v-if="summary.requires_rerun"
+      type="warning"
+      :title="copy.quality.rerunRequired"
+      :description="
+        summary.previous_scorer_version
+          ? `${copy.quality.rerunExplanation} ${copy.quality.previousScorerVersion}: ${summary.previous_scorer_version}`
+          : copy.quality.rerunExplanation
+      "
+    />
+    <section class="snapshot">
+      <div>
+        {{ copy.report.episodes }}<strong>{{ project.dataset.total_episodes }}</strong>
+      </div>
+      <div>
+        {{ copy.report.frames }}<strong>{{ project.dataset.total_frames }}</strong>
+      </div>
+      <div>
+        {{ copy.report.duration }}<strong>{{ duration.toFixed(1) }} s</strong>
+      </div>
+      <div>
+        {{ copy.report.rate }}<strong>{{ project.dataset.fps }} Hz</strong>
+      </div>
+      <div>
+        {{ copy.report.sourceFormat
+        }}<strong>{{ project.dataset.format }} · {{ project.dataset.version }}</strong>
+      </div>
+      <div>
+        {{ copy.report.overallScore
+        }}<strong>{{ meanScore === null ? copy.quality.notScored : `${meanScore} / 100` }}</strong>
+      </div>
+    </section>
+    <section class="card">
+      <h3>{{ copy.report.qualityDistribution }}</h3>
+      <p>{{ copy.report.scoreHint }}</p>
+      <div class="score-bars" role="list" :aria-label="copy.cleaningSummary.scoreChart">
+        <button
+          v-for="result in sortedResults"
+          :key="result.episode_index"
+          type="button"
+          :aria-label="`Episode ${String(result.episode_index).padStart(6, '0')} score ${Math.round((result.score ?? 0) * 100)} status ${copy.status[result.status]}`"
+          @click="() => emit('select', result.episode_index)"
+        >
+          <span
+            :class="result.status"
+            :style="{ height: `${Math.max(5, Math.round((result.score ?? 0) * 100))}%` }"
+          />
+        </button>
+      </div>
+      <div class="status-groups">
+        <div v-for="group in statusGroups" :key="group.status">
+          <strong>{{ group.label }} {{ group.count }}</strong>
+          <div>
+            <Button
+              v-for="result in summary.results
+                .filter((item) => item.status === group.status)
+                .slice(0, 6)"
+              :key="result.episode_index"
+              type="link"
+              :aria-label="`#${String(result.episode_index).padStart(6, '0')} ${group.label}`"
+              @click="() => emit('select', result.episode_index)"
+            >
+              #{{ String(result.episode_index).padStart(6, '0') }}
+            </Button>
+            <small v-if="group.count > 6">+{{ group.count - 6 }}</small>
+            <small v-if="!group.count">—</small>
+          </div>
+        </div>
+      </div>
+    </section>
+    <SignalCharts
+      :copy="copy"
+      :episodes="episodes"
+      :selected="selectedReportEpisode"
+      :signals="signals.data.value ?? null"
+      :pending="signals.isLoading.value"
+      :error="Boolean(signals.error.value)"
+      @select="selectedReportEpisode = $event"
+    />
+    <div class="details">
+      <section class="card">
+        <h3>{{ copy.report.dataContract }}</h3>
+        <dl>
+          <template v-for="row in contractRows" :key="row[0]">
+            <dt>{{ row[0] }}</dt>
+            <dd>{{ row[1] }}</dd>
+          </template>
+        </dl>
+      </section>
+      <section class="card">
+        <h3>{{ copy.report.taskAndSensors }}</h3>
+        <p>{{ tasks[0] ?? copy.report.noTask }}</p>
+        <small v-if="tasks.length > 1">+{{ tasks.length - 1 }} more task descriptions</small>
+        <p>{{ copy.report.robot }}: {{ project.dataset.robot_type || copy.report.notDeclared }}</p>
+        <p>{{ copy.report.cameras }}: {{ cameraSummary }}</p>
+        <p>
+          {{ copy.report.streams }}:
+          {{ project.dataset.video_keys.join(', ') || copy.report.notDeclared }}
+        </p>
+        <p v-if="durations.length > 0">
+          {{ copy.report.episodeLength }}:
+          {{ durations[Math.floor((durations.length - 1) / 2)].toFixed(1) }}s median ·
+          {{ durations[0].toFixed(1) }}–{{ durations[durations.length - 1].toFixed(1) }}s
+        </p>
+      </section>
+    </div>
+    <section class="card">
+      <h3>{{ copy.quality.executionFactors }}</h3>
+      <p>
+        {{ copy.quality.unifiedScore }}:
+        {{ meanScore === null ? copy.quality.notScored : `${meanScore} / 100` }}
+      </p>
+      <p>
+        {{ copy.quality.deterministicScore }}:
+        {{ deterministicMean === null ? copy.quality.notEvaluated : deterministicMean }}
+      </p>
+      <p>
+        {{ copy.quality.vlmScore }}:
+        {{ vlmMean === null ? copy.quality.notEvaluated : vlmMean }}
+      </p>
+      <p v-for="factor in executionFactorSummary" :key="factor.name">
+        {{ factor.label }}:
+        {{
+          factor.value !== null
+            ? factor.value
+            : factor.recorded
+              ? copy.quality.unavailable
+              : copy.quality.notRecorded
+        }}
+      </p>
+    </section>
+    <section class="card">
+      <h3>{{ copy.report.qualityFindings }}</h3>
+      <h4>{{ copy.report.visualTemporal }}</h4>
+      <p v-for="metric in visualMetrics" :key="metric.id">{{ metric.name }}: {{ metric.value }}</p>
+      <h4>{{ copy.report.motionControl }}</h4>
+      <p v-for="metric in motionMetrics" :key="metric.id">{{ metric.name }}: {{ metric.value }}</p>
+      <h4>{{ copy.report.recommendedActions }}</h4>
+      <p v-for="action in recommendedActions" :key="action || ''">{{ action }}</p>
+      <p v-if="recommendedActions.length === 0">{{ copy.report.noActions }}</p>
+      <small
+        >Report schema v1.0 · {{ filters?.stages.length ?? 0 }} checks ·
+        {{ summary.scorer_version }}</small
+      >
+    </section>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
@@ -80,7 +251,7 @@ const executionFactorSummary = computed(() =>
     return {
       name,
       label: props.copy.quality[name],
-      value: values.length
+      value: values.length > 0
         ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100)
         : null,
       recorded,
@@ -91,7 +262,7 @@ function meanComponent(selector: (result: CleaningSummary['results'][number]) =>
   const values = props.summary.results
     .map(selector)
     .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
-  return values.length
+  return values.length > 0
     ? Math.round((values.reduce((sum, value) => sum + value, 0) / values.length) * 100)
     : null
 }
@@ -133,9 +304,9 @@ function feature(name: string) {
 const cameraSummary = computed(() => {
   const cameras = props.project.dataset.video_keys
     .map((key) => feature(key))
-    .filter((value): value is Record<string, unknown> => Boolean(value))
-  if (!cameras.length) return '0'
-  const shape = cameras[0].shape
+    .filter(Boolean)
+  if (cameras.length === 0) return '0'
+  const shape = cameras[0]?.shape
   const dimensions = Array.isArray(shape) && shape.every((value) => typeof value === 'number')
     ? ` · ${shape.join(' × ')}` : ''
   return `${cameras.length} RGB${dimensions}`
@@ -189,7 +360,7 @@ const recommendedActions = computed(() =>
     !schemaString(actionSchema.value, ['quaternion_order', 'quaternion_convention'])
       ? props.copy.report.declareSemantics
       : null,
-  ].filter((item): item is string => Boolean(item)),
+  ].filter(Boolean),
 )
 function download() {
   const payload = buildCleaningReport(
@@ -212,177 +383,6 @@ function exportClean() {
   )
 }
 </script>
-
-<template>
-  <section class="report">
-    <header>
-      <div>
-        <h2>{{ copy.report.title }} · {{ datasetName(project.dataset.path) }}</h2>
-        <p>
-          {{ copy.report.analyzed(summary.total) }} · {{ project.dataset.format }}
-          {{ project.dataset.version }}
-        </p>
-      </div>
-      <div class="actions">
-        <Button @click="emit('inspect')">{{ copy.report.inspectEpisodes }}</Button>
-        <Button @click="download">{{ copy.report.exportReport }}</Button>
-        <Button
-          type="primary"
-          :disabled="!summary.passed_count"
-          :loading="exportPending"
-          @click="exportClean"
-          >{{ copy.report.exportCleanDataset }}</Button
-        >
-      </div>
-    </header>
-    <Alert v-if="exportError" type="error" :title="exportError.message" />
-    <Alert
-      v-if="summary.requires_rerun"
-      type="warning"
-      :title="copy.quality.rerunRequired"
-      :description="
-        summary.previous_scorer_version
-          ? `${copy.quality.rerunExplanation} ${copy.quality.previousScorerVersion}: ${summary.previous_scorer_version}`
-          : copy.quality.rerunExplanation
-      "
-    />
-    <section class="snapshot">
-      <div>
-        {{ copy.report.episodes }}<strong>{{ project.dataset.total_episodes }}</strong>
-      </div>
-      <div>
-        {{ copy.report.frames }}<strong>{{ project.dataset.total_frames }}</strong>
-      </div>
-      <div>
-        {{ copy.report.duration }}<strong>{{ duration.toFixed(1) }} s</strong>
-      </div>
-      <div>
-        {{ copy.report.rate }}<strong>{{ project.dataset.fps }} Hz</strong>
-      </div>
-      <div>
-        {{ copy.report.sourceFormat
-        }}<strong>{{ project.dataset.format }} · {{ project.dataset.version }}</strong>
-      </div>
-      <div>
-        {{ copy.report.overallScore
-        }}<strong>{{ meanScore === null ? copy.quality.notScored : `${meanScore} / 100` }}</strong>
-      </div>
-    </section>
-    <section class="card">
-      <h3>{{ copy.report.qualityDistribution }}</h3>
-      <p>{{ copy.report.scoreHint }}</p>
-      <div class="score-bars" role="list" :aria-label="copy.cleaningSummary.scoreChart">
-        <button
-          v-for="result in sortedResults"
-          :key="result.episode_index"
-          type="button"
-          :aria-label="`Episode ${String(result.episode_index).padStart(6, '0')} score ${Math.round((result.score ?? 0) * 100)} status ${copy.status[result.status]}`"
-          @click="emit('select', result.episode_index)"
-        >
-          <span
-            :class="result.status"
-            :style="{ height: `${Math.max(5, Math.round((result.score ?? 0) * 100))}%` }"
-          />
-        </button>
-      </div>
-      <div class="status-groups">
-        <div v-for="group in statusGroups" :key="group.status">
-          <strong>{{ group.label }} {{ group.count }}</strong>
-          <div>
-            <Button
-              v-for="result in summary.results
-                .filter((item) => item.status === group.status)
-                .slice(0, 6)"
-              :key="result.episode_index"
-              type="link"
-              :aria-label="`#${String(result.episode_index).padStart(6, '0')} ${group.label}`"
-              @click="emit('select', result.episode_index)"
-            >
-              #{{ String(result.episode_index).padStart(6, '0') }}
-            </Button>
-            <small v-if="group.count > 6">+{{ group.count - 6 }}</small>
-            <small v-if="!group.count">—</small>
-          </div>
-        </div>
-      </div>
-    </section>
-    <SignalCharts
-      :copy="copy"
-      :episodes="episodes"
-      :selected="selectedReportEpisode"
-      :signals="signals.data.value ?? null"
-      :pending="signals.isLoading.value"
-      :error="Boolean(signals.error.value)"
-      @select="selectedReportEpisode = $event"
-    />
-    <div class="details">
-      <section class="card">
-        <h3>{{ copy.report.dataContract }}</h3>
-        <dl>
-          <template v-for="row in contractRows" :key="row[0]">
-            <dt>{{ row[0] }}</dt>
-            <dd>{{ row[1] }}</dd>
-          </template>
-        </dl>
-      </section>
-      <section class="card">
-        <h3>{{ copy.report.taskAndSensors }}</h3>
-        <p>{{ tasks[0] ?? copy.report.noTask }}</p>
-        <small v-if="tasks.length > 1">+{{ tasks.length - 1 }} more task descriptions</small>
-        <p>{{ copy.report.robot }}: {{ project.dataset.robot_type || copy.report.notDeclared }}</p>
-        <p>{{ copy.report.cameras }}: {{ cameraSummary }}</p>
-        <p>
-          {{ copy.report.streams }}:
-          {{ project.dataset.video_keys.join(', ') || copy.report.notDeclared }}
-        </p>
-        <p v-if="durations.length">
-          {{ copy.report.episodeLength }}:
-          {{ durations[Math.floor((durations.length - 1) / 2)].toFixed(1) }}s median ·
-          {{ durations[0].toFixed(1) }}–{{ durations[durations.length - 1].toFixed(1) }}s
-        </p>
-      </section>
-    </div>
-    <section class="card">
-      <h3>{{ copy.quality.executionFactors }}</h3>
-      <p>
-        {{ copy.quality.unifiedScore }}:
-        {{ meanScore === null ? copy.quality.notScored : `${meanScore} / 100` }}
-      </p>
-      <p>
-        {{ copy.quality.deterministicScore }}:
-        {{ deterministicMean === null ? copy.quality.notEvaluated : deterministicMean }}
-      </p>
-      <p>
-        {{ copy.quality.vlmScore }}:
-        {{ vlmMean === null ? copy.quality.notEvaluated : vlmMean }}
-      </p>
-      <p v-for="factor in executionFactorSummary" :key="factor.name">
-        {{ factor.label }}:
-        {{
-          factor.value !== null
-            ? factor.value
-            : factor.recorded
-              ? copy.quality.unavailable
-              : copy.quality.notRecorded
-        }}
-      </p>
-    </section>
-    <section class="card">
-      <h3>{{ copy.report.qualityFindings }}</h3>
-      <h4>{{ copy.report.visualTemporal }}</h4>
-      <p v-for="metric in visualMetrics" :key="metric.id">{{ metric.name }}: {{ metric.value }}</p>
-      <h4>{{ copy.report.motionControl }}</h4>
-      <p v-for="metric in motionMetrics" :key="metric.id">{{ metric.name }}: {{ metric.value }}</p>
-      <h4>{{ copy.report.recommendedActions }}</h4>
-      <p v-for="action in recommendedActions" :key="action">{{ action }}</p>
-      <p v-if="!recommendedActions.length">{{ copy.report.noActions }}</p>
-      <small
-        >Report schema v1.0 · {{ filters?.stages.length ?? 0 }} checks ·
-        {{ summary.scorer_version }}</small
-      >
-    </section>
-  </section>
-</template>
 
 <style scoped>
 .report {

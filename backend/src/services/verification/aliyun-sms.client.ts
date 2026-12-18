@@ -34,9 +34,9 @@ export interface SmsSendResult {
 
 function percentEncode(value: string): string {
     return encodeURIComponent(value)
-        .replace(/\+/g, '%20')
-        .replace(/\*/g, '%2A')
-        .replace(/%7E/g, '~');
+        .replaceAll('+', '%20')
+        .replaceAll('*', '%2A')
+        .replaceAll('%7E', '~');
 }
 
 /** 阿里云要求 UTC 且形如 2026-09-27T12:00:00Z(不带毫秒)。 */

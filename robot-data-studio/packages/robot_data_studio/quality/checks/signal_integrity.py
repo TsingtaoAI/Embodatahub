@@ -299,6 +299,9 @@ def evaluate_signal_integrity_check(
         profile_id=profile.profile_id,
         version=profile.version,
         digest=profile.content_digest(),
+        dictionary_id=profile.dictionary_id,
+        dictionary_version=profile.dictionary_version,
+        dictionary_digest=profile.dictionary_digest,
     )
     if profile.signals is None:
         return SignalIntegrityCheckResult(

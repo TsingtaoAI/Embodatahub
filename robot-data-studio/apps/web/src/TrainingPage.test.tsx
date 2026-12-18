@@ -15,7 +15,7 @@ function renderWithClient(ui: React.ReactElement) {
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
 }
 
-type Route = { status?: number; body?: unknown };
+interface Route { status?: number; body?: unknown }
 
 /** 按 `METHOD /path` 路由, 记下每次调用的请求体 —— 断言「发出去的是什么」比断言画面更硬。 */
 function stubApi(routes: Record<string, Route>) {
@@ -43,9 +43,9 @@ const FREE_GPU: GpuInfo = {
   index: 1,
   uuid: "GPU-bbbb",
   name: "NVIDIA GeForce RTX 5090",
-  memory_total_mb: 32607,
+  memory_total_mb: 32_607,
   memory_used_mb: 3012,
-  memory_free_mb: 29595,
+  memory_free_mb: 29_595,
   utilization: 0,
   processes: [],
   reserved_by: null,
@@ -57,9 +57,9 @@ const BLOCKED_GPU: GpuInfo = {
   index: 0,
   uuid: "GPU-aaaa",
   name: "NVIDIA GeForce RTX 5090",
-  memory_total_mb: 32607,
+  memory_total_mb: 32_607,
   memory_used_mb: 9564,
-  memory_free_mb: 22546,
+  memory_free_mb: 22_546,
   utilization: 3,
   processes: ["/data/isaac-env/bin/python3", "python"],
   reserved_by: null,
@@ -153,7 +153,7 @@ test("submits the job with the config, run name and step budget", async () => {
   await user.click(screen.getByRole("button", { name: label.submit }));
 
   await waitFor(() =>
-    expect(calls.some((call) => call.key === "POST /api/training/jobs")).toBe(true),
+    { expect(calls.some((call) => call.key === "POST /api/training/jobs")).toBe(true); },
   );
   const posted = calls.find((call) => call.key === "POST /api/training/jobs");
   expect(posted?.body).toEqual({
@@ -266,7 +266,7 @@ test("stopping posts to the stop endpoint", async () => {
   await user.click(await screen.findByRole("button", { name: label.stop }));
 
   await waitFor(() =>
-    expect(calls.some((call) => call.key === "POST /api/training/jobs/abc123/stop")).toBe(true),
+    { expect(calls.some((call) => call.key === "POST /api/training/jobs/abc123/stop")).toBe(true); },
   );
 });
 
@@ -283,7 +283,7 @@ test("deleting a finished job issues a DELETE", async () => {
   await user.click(await screen.findByRole("button", { name: label.remove }));
 
   await waitFor(() =>
-    expect(calls.some((call) => call.key === "DELETE /api/training/jobs/abc123")).toBe(true),
+    { expect(calls.some((call) => call.key === "DELETE /api/training/jobs/abc123")).toBe(true); },
   );
 });
 

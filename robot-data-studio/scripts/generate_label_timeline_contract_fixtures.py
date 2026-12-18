@@ -56,6 +56,52 @@ def annotation() -> dict[str, Any]:
     }
 
 
+def evidence_at(
+    start_frame: int,
+    end_frame: int,
+    *,
+    frame: int | None = None,
+    resolved: bool = True,
+    artifact_ref: str | None = "default",
+    unresolved_references: list[str] | None = None,
+) -> dict[str, Any]:
+    if artifact_ref == "default":
+        artifact_ref = AVAILABLE_ARTIFACTS[0]
+    if resolved:
+        references: list[str] = []
+    else:
+        references = list(unresolved_references or ["unresolved evidence reference"])
+    return {
+        "frame": frame if frame is not None else (start_frame if resolved else None),
+        "start_frame": start_frame if resolved else None,
+        "end_frame": end_frame if resolved else None,
+        "start_seconds": start_frame * 0.1 if resolved else None,
+        "end_seconds": end_frame * 0.1 if resolved else None,
+        "artifact_ref": artifact_ref,
+        "resolved": resolved,
+        "unresolved_references": references,
+    }
+
+
+def annotation_at(
+    start_frame: int,
+    end_frame: int,
+    *,
+    confidence: float | None = 0.9,
+    limitation: str = "constructed contract fixture",
+    evidence_override: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    item = annotation()
+    item["confidence"] = confidence
+    item["limitation"] = limitation
+    item["evidence"] = (
+        deepcopy(evidence_override)
+        if evidence_override is not None
+        else evidence_at(start_frame, end_frame)
+    )
+    return item
+
+
 def stage(name: str, start: float, end: float, start_frame: int, end_frame: int) -> dict[str, Any]:
     return {
         **annotation(),
@@ -237,6 +283,274 @@ def build() -> dict[str, tuple[dict[str, Any], str]]:
     bad_legacy = legacy()
     bad_legacy["missing_v1_fields"] = []
     fixtures["legacy_invalid_missing_fields.json"] = (bad_legacy, "reject")
+
+    object_states = timeline()
+    object_states["object_states"] = [
+        {
+            "object_id": "cup-1",
+            "category": "grasp_target",
+            "transitions": [
+                {
+                    **annotation_at(2, 3),
+                    "status": "confirmed",
+                    "from_state": "on_table",
+                    "to_state": "grasped",
+                    "start_frame": 2,
+                    "end_frame": 3,
+                    "start_seconds": 0.2,
+                    "end_seconds": 0.3,
+                },
+                {
+                    **annotation_at(
+                        4,
+                        5,
+                        confidence=None,
+                        limitation="no deterministic evidence supports release",
+                    ),
+                    "status": "indeterminate",
+                    "from_state": "grasped",
+                    "to_state": None,
+                    "start_frame": 4,
+                    "end_frame": 5,
+                    "start_seconds": 0.4,
+                    "end_seconds": 0.5,
+                },
+            ],
+        },
+        {
+            "object_id": "mat-1",
+            "category": "placement_location",
+            "transitions": [
+                {
+                    **annotation_at(6, 7),
+                    "status": "confirmed",
+                    "from_state": "empty",
+                    "to_state": "occupied",
+                    "start_frame": 6,
+                    "end_frame": 7,
+                    "start_seconds": 0.6,
+                    "end_seconds": 0.7,
+                }
+            ],
+        },
+        {
+            "object_id": "bottle-1",
+            "category": "operated_object",
+            "transitions": [
+                {
+                    **annotation_at(8, 9),
+                    "status": "confirmed",
+                    "from_state": "upright",
+                    "to_state": "poured",
+                    "start_frame": 8,
+                    "end_frame": 9,
+                    "start_seconds": 0.8,
+                    "end_seconds": 0.9,
+                }
+            ],
+        },
+    ]
+    fixtures["timeline_valid_object_states.json"] = (object_states, "accept")
+
+    target_frames = timeline()
+    target_frames["target_frames"] = [
+        {
+            **annotation_at(2, 2, limitation="first grasp target frame"),
+            "object_id": "cup-1",
+            "kind": "first_target",
+            "status": "recorded",
+            "frame": 2,
+        },
+        {
+            **annotation_at(
+                0,
+                2,
+                confidence=None,
+                limitation="final result frame was not captured",
+                evidence_override=evidence_at(
+                    0,
+                    2,
+                    resolved=False,
+                    artifact_ref=None,
+                    unresolved_references=["final result frame unavailable in source video"],
+                ),
+            ),
+            "object_id": "cup-1",
+            "kind": "final_result",
+            "status": "unavailable",
+            "frame": None,
+        },
+        {
+            **annotation_at(8, 8, limitation="final placement frame"),
+            "object_id": "mat-1",
+            "kind": "final_result",
+            "status": "recorded",
+            "frame": 8,
+        },
+    ]
+    fixtures["timeline_valid_target_frames.json"] = (target_frames, "accept")
+
+    multimodal = timeline()
+    multimodal["multimodal_evidence"] = [
+        {
+            "evidence_id": "depth-frame-1",
+            "modality": "depth",
+            "sensor_id": "camera-depth-0",
+            "reference_kind": "frame",
+            "signal_path": None,
+            "evidence": {
+                "frame": 3,
+                "start_frame": None,
+                "end_frame": None,
+                "start_seconds": None,
+                "end_seconds": None,
+                "artifact_ref": AVAILABLE_ARTIFACTS[0],
+                "resolved": True,
+                "unresolved_references": [],
+            },
+        },
+        {
+            "evidence_id": "tactile-clip-1",
+            "modality": "tactile",
+            "sensor_id": "tactile-left",
+            "reference_kind": "time_interval",
+            "signal_path": None,
+            "evidence": {
+                "frame": None,
+                "start_frame": 2,
+                "end_frame": 4,
+                "start_seconds": 0.2,
+                "end_seconds": 0.4,
+                "artifact_ref": AVAILABLE_ARTIFACTS[0],
+                "resolved": True,
+                "unresolved_references": [],
+            },
+        },
+        {
+            "evidence_id": "wrench-segment-1",
+            "modality": "force_torque",
+            "sensor_id": "ft-sensor-0",
+            "reference_kind": "signal_segment",
+            "signal_path": "signals/wrench",
+            "evidence": {
+                "frame": None,
+                "start_frame": 4,
+                "end_frame": 6,
+                "start_seconds": 0.4,
+                "end_seconds": 0.6,
+                "artifact_ref": AVAILABLE_ARTIFACTS[0],
+                "resolved": True,
+                "unresolved_references": [],
+            },
+        },
+    ]
+    fixtures["timeline_valid_multimodal_evidence.json"] = (multimodal, "accept")
+
+    bad_object_evidence = timeline()
+    bad_object_evidence["object_states"] = [
+        {
+            "object_id": "cup-1",
+            "category": "grasp_target",
+            "transitions": [
+                {
+                    **annotation_at(
+                        2,
+                        3,
+                        evidence_override=evidence_at(
+                            2,
+                            3,
+                            resolved=False,
+                            unresolved_references=["frame evidence unresolved"],
+                        ),
+                    ),
+                    "status": "confirmed",
+                    "from_state": "on_table",
+                    "to_state": "grasped",
+                    "start_frame": 2,
+                    "end_frame": 3,
+                    "start_seconds": 0.2,
+                    "end_seconds": 0.3,
+                }
+            ],
+        }
+    ]
+    fixtures["timeline_invalid_object_state_unresolved_evidence.json"] = (
+        bad_object_evidence,
+        "reject",
+    )
+
+    bad_indeterminate = timeline()
+    bad_indeterminate["object_states"] = [
+        {
+            "object_id": "cup-1",
+            "category": "grasp_target",
+            "transitions": [
+                {
+                    **annotation_at(2, 3, confidence=0.4, limitation=""),
+                    "status": "indeterminate",
+                    "from_state": "on_table",
+                    "to_state": "grasped",
+                    "start_frame": 2,
+                    "end_frame": 3,
+                    "start_seconds": 0.2,
+                    "end_seconds": 0.3,
+                }
+            ],
+        }
+    ]
+    fixtures["timeline_invalid_object_state_indeterminate_without_reason.json"] = (
+        bad_indeterminate,
+        "reject",
+    )
+
+    bad_target_frame = timeline()
+    bad_target_frame["target_frames"] = [
+        {
+            **annotation_at(
+                2,
+                2,
+                evidence_override=evidence_at(
+                    2,
+                    2,
+                    resolved=False,
+                    unresolved_references=["target frame artifact unresolved"],
+                ),
+            ),
+            "object_id": "cup-1",
+            "kind": "first_target",
+            "status": "recorded",
+            "frame": 2,
+        }
+    ]
+    fixtures["timeline_invalid_target_frame_recorded_unresolved.json"] = (
+        bad_target_frame,
+        "reject",
+    )
+
+    bad_multimodal = timeline()
+    bad_multimodal["multimodal_evidence"] = [
+        {
+            "evidence_id": "tactile-missing-1",
+            "modality": "tactile",
+            "sensor_id": "tactile-left",
+            "reference_kind": "time_interval",
+            "signal_path": None,
+            "evidence": {
+                "frame": None,
+                "start_frame": 2,
+                "end_frame": 4,
+                "start_seconds": 0.2,
+                "end_seconds": 0.4,
+                "artifact_ref": "artifacts/label-timeline/missing.png",
+                "resolved": False,
+                "unresolved_references": ["artifacts/label-timeline/missing.png"],
+            },
+        }
+    ]
+    fixtures["timeline_invalid_multimodal_evidence_unresolved.json"] = (
+        bad_multimodal,
+        "reject",
+    )
 
     return fixtures
 

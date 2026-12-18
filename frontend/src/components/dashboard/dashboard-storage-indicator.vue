@@ -81,7 +81,7 @@ const option = computed(() => {
                 // eslint-disable-next-line @typescript-eslint/no-explicit-any
                 formatter: (params: any) => {
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-                    const pct = params.percent != null ? ` (${params.percent}%)` : '';
+                    const pct = params.percent == null ? '' : ` (${params.percent}%)`;
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/restrict-template-expressions
                     return `${params.name}: ${formatSize(params.value)}${pct}`;
                 },

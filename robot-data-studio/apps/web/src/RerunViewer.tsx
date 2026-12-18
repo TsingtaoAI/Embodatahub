@@ -3,17 +3,17 @@ import { useEffect, useRef } from "react";
 
 const episodeTimeline = "episode_time";
 
-type ViewerEventPayload = {
+interface ViewerEventPayload {
   recording_id: string;
   timeline?: string;
   time?: number;
-};
+}
 
-type RerunViewerProps = {
+interface RerunViewerProperties {
   recordingUrl: string;
-};
+}
 
-export default function RerunViewer({ recordingUrl }: RerunViewerProps) {
+export default function RerunViewer({ recordingUrl }: RerunViewerProperties) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -24,9 +24,9 @@ export default function RerunViewer({ recordingUrl }: RerunViewerProps) {
       height: "100%",
       hide_welcome_screen: true,
       theme: "light",
-      base_url: new URL(`${import.meta.env.BASE_URL}rerun/`, window.location.origin).toString(),
+      base_url: new URL(`${import.meta.env.BASE_URL}rerun/`, globalThis.location.origin).toString(),
     } as const;
-    const absoluteRecordingUrl = new URL(recordingUrl, window.location.href).toString();
+    const absoluteRecordingUrl = new URL(recordingUrl, globalThis.location.href).toString();
     const offRecordingOpen = viewer.on("recording_open", (event: ViewerEventPayload) => {
       viewer.set_active_timeline(event.recording_id, episodeTimeline);
     });

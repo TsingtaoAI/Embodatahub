@@ -1,32 +1,3 @@
-<script setup lang="ts">
-import { Button, Input } from 'antdv-next'
-import type { FormatInfo } from '../../api'
-import type { ExportScope } from '../../composables/useDatasetExport'
-import type { Translation } from '../../i18n'
-
-defineProps<{
-  copy: Translation
-  formats: FormatInfo[]
-  format: string
-  outputDir: string
-  scope: ExportScope
-  count: number
-  checkedCount: number
-  cleaningReady: boolean
-  pending: boolean
-  montagePending: boolean
-  montageDisabled: boolean
-  montageUrl: string | null
-}>()
-const emit = defineEmits<{
-  'update:format': [value: string]
-  'update:outputDir': [value: string]
-  'update:scope': [value: ExportScope]
-  export: []
-  montage: []
-}>()
-</script>
-
 <template>
   <section class="export-panel">
     <label>
@@ -92,6 +63,35 @@ const emit = defineEmits<{
     </div>
   </section>
 </template>
+
+<script setup lang="ts">
+import { Button, Input } from 'antdv-next'
+import type { FormatInfo } from '../../api'
+import type { ExportScope } from '../../composables/useDatasetExport'
+import type { Translation } from '../../i18n'
+
+defineProps<{
+  copy: Translation
+  formats: FormatInfo[]
+  format: string
+  outputDir: string
+  scope: ExportScope
+  count: number
+  checkedCount: number
+  cleaningReady: boolean
+  pending: boolean
+  montagePending: boolean
+  montageDisabled: boolean
+  montageUrl: string | null
+}>()
+const emit = defineEmits<{
+  'update:format': [value: string]
+  'update:outputDir': [value: string]
+  'update:scope': [value: ExportScope]
+  export: []
+  montage: []
+}>()
+</script>
 
 <style scoped>
 .export-panel {

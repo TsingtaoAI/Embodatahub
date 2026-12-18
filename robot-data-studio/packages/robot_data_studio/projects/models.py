@@ -40,6 +40,22 @@ class Project(BaseModel):
     generator_version: str | None = None
 
 
+class EpisodeActionSourceView(BaseModel):
+    episode_index: int
+    episode_id: str
+    origin: str
+    provenance_ref: str | None = None
+    provenance_sha256: str | None = None
+    signal_derivations: dict[str, str]
+    action_signals: list[str]
+    action_source: Literal["recorded", "estimated", "absent", "unclassified"]
+
+
+class ProvenanceView(BaseModel):
+    project_id: str
+    episodes: list[EpisodeActionSourceView]
+
+
 class CreateProjectRequest(BaseModel):
     path: str
     format_hint: str | None = None

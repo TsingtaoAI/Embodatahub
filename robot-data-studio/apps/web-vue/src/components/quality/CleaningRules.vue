@@ -1,3 +1,53 @@
+<template>
+  <fieldset class="rules">
+    <legend>{{ copy.filters.filters }}</legend>
+    <div v-for="stage in stages" :key="stage" class="rule">
+      <label>
+        <input
+          type="checkbox"
+          :checked="enabled.includes(stage)"
+          :disabled="
+            stage === 'orientation_alignment' ||
+            (stage === 'kinematic_consistency' && !kinematicsConfigured)
+          "
+          @change="updateStage(stage, $event, enabled)"
+        />
+        {{ label(stage, copy) }}
+      </label>
+      <input
+        type="range"
+        min="0.25"
+        max="3"
+        step="0.25"
+        :value="weights[stage]"
+        :aria-label="label(stage, copy)"
+        @input="emit('update:weight', stage, Number(($event.target as HTMLInputElement).value))"
+      />
+    </div>
+  </fieldset>
+  <fieldset class="rules">
+    <legend>{{ copy.quality.executionFactorWeights }}</legend>
+    <div v-for="factor in executionFactors" :key="factor" class="rule">
+      <label>{{ factorLabel(factor, copy) }}</label>
+      <input
+        type="range"
+        min="0.25"
+        max="3"
+        step="0.25"
+        :value="executionWeights[factor]"
+        :aria-label="factorLabel(factor, copy)"
+        @input="
+          emit(
+            'update:executionWeight',
+            factor,
+            Number(($event.target as HTMLInputElement).value),
+          )
+        "
+      />
+    </div>
+  </fieldset>
+</template>
+
 <script setup lang="ts">
 import type { ExecutionFactorName, FilterStageId } from '../../api'
 import type { Translation } from '../../i18n'
@@ -55,56 +105,6 @@ function factorLabel(factor: ExecutionFactorName, copy: Translation) {
   return labels[factor]
 }
 </script>
-
-<template>
-  <fieldset class="rules">
-    <legend>{{ copy.filters.filters }}</legend>
-    <div v-for="stage in stages" :key="stage" class="rule">
-      <label>
-        <input
-          type="checkbox"
-          :checked="enabled.includes(stage)"
-          :disabled="
-            stage === 'orientation_alignment' ||
-            (stage === 'kinematic_consistency' && !kinematicsConfigured)
-          "
-          @change="updateStage(stage, $event, enabled)"
-        />
-        {{ label(stage, copy) }}
-      </label>
-      <input
-        type="range"
-        min="0.25"
-        max="3"
-        step="0.25"
-        :value="weights[stage]"
-        :aria-label="label(stage, copy)"
-        @input="emit('update:weight', stage, Number(($event.target as HTMLInputElement).value))"
-      />
-    </div>
-  </fieldset>
-  <fieldset class="rules">
-    <legend>{{ copy.quality.executionFactorWeights }}</legend>
-    <div v-for="factor in executionFactors" :key="factor" class="rule">
-      <label>{{ factorLabel(factor, copy) }}</label>
-      <input
-        type="range"
-        min="0.25"
-        max="3"
-        step="0.25"
-        :value="executionWeights[factor]"
-        :aria-label="factorLabel(factor, copy)"
-        @input="
-          emit(
-            'update:executionWeight',
-            factor,
-            Number(($event.target as HTMLInputElement).value),
-          )
-        "
-      />
-    </div>
-  </fieldset>
-</template>
 
 <style scoped>
 .rules {

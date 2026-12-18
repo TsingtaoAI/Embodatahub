@@ -10,6 +10,7 @@ from robot_data_studio.lerobot.models import (
     EpisodeFrame,
     EpisodeSummary,
 )
+from robot_data_studio.projects.archive_evidence import build_archive_report
 from robot_data_studio.projects.models import Project
 from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality.execution import (
@@ -301,6 +302,61 @@ def test_scorer_factors_preserve_stage_scores_and_independent_weights() -> None:
     )
     assert changed_factor_weight.execution_factors == base.execution_factors
     assert changed_factor_weight.data_quality_score != base.data_quality_score
+
+
+def test_scorer_exports_fidelity_dimension_and_downgrades_estimated_actions() -> None:
+    reader = StubReader(_frames([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]))
+    filter_episode = _complete_episode(1.0)
+    scorer = EpisodeQualityScorer()
+
+    recorded = scorer.score_episode(
+        reader,
+        0,
+        1.0,
+        1.0,
+        CleaningConfig(),
+        filter_episode,
+        signal_derivations={"action": "recorded", "wrench": "recorded"},
+    )
+    assert recorded.status == "passed"
+    assert recorded.fidelity is not None
+    assert recorded.fidelity.status == "recorded"
+    assert recorded.fidelity.basis == "recorded_signals"
+    assert recorded.reference_only_factors == []
+
+    estimated = scorer.score_episode(
+        reader,
+        0,
+        1.0,
+        1.0,
+        CleaningConfig(),
+        filter_episode,
+        signal_derivations={"action": "estimated"},
+    )
+    assert estimated.fidelity is not None
+    assert estimated.fidelity.status == "unavailable"
+    assert "holdout error for derived signals" in estimated.fidelity.unavailable_reasons
+    assert "OOD evidence for derived signals" in estimated.fidelity.unavailable_reasons
+    assert {factor.name for factor in estimated.reference_only_factors} == {
+        "state_action_alignment",
+        "kinematic_consistency",
+    }
+    assert all(factor.reference_only for factor in estimated.reference_only_factors)
+    assert estimated.status == "review"
+    assert any(
+        finding.code == "fidelity_reference_only" for finding in estimated.findings
+    )
+
+    document, _, _ = build_archive_report(
+        project_id="proj",
+        episode_index=0,
+        episode_id="proj/ep-0",
+        quality=estimated,
+        quality_version="quality-rules-v3",
+        audit_events=(),
+    )
+    assert document["quality_result"]["fidelity"]["status"] == "unavailable"
+    assert document["quality_result"]["reference_only_factors"]
 
 
 def test_scorer_reports_all_factors_unavailable_as_unscored() -> None:

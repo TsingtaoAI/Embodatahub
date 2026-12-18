@@ -17,16 +17,16 @@ const GRADE_COLORS: Record<TrainImpact, { background: string; color: string }> =
   D: { background: "#F1F5F9", color: "#475569" },
 };
 
-interface Props {
+interface Properties {
   copy: Translation;
   projectId: string | null;
 }
 
-export default function BenefitPage({ copy, projectId }: Props) {
+export default function BenefitPage({ copy, projectId }: Properties) {
   const label = copy.benefit;
   const report = useQuery({
     queryKey: ["benefit", projectId],
-    queryFn: () => fetchBenefitReport(projectId as string),
+    queryFn: () => fetchBenefitReport(projectId!),
     enabled: Boolean(projectId),
   });
 
@@ -50,7 +50,7 @@ export default function BenefitPage({ copy, projectId }: Props) {
         </div>
         <button
           type="button"
-          style={secondaryBtn}
+          style={secondaryButton}
           disabled={report.isFetching}
           onClick={() => report.refetch()}
         >
@@ -58,7 +58,7 @@ export default function BenefitPage({ copy, projectId }: Props) {
         </button>
       </div>
 
-      {report.error && <div style={errorBox}>{(report.error as Error).message}</div>}
+      {report.error && <div style={errorBox}>{(report.error).message}</div>}
 
       {report.data && (
         <div style={statRow}>
@@ -188,7 +188,7 @@ const statRow: React.CSSProperties = {
   fontSize: "0.9rem",
 };
 
-const secondaryBtn: React.CSSProperties = {
+const secondaryButton: React.CSSProperties = {
   padding: "0.4rem 1rem",
   background: "#F1F5F9",
   color: "#334155",

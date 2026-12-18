@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
 
@@ -15,6 +15,11 @@ class FormatInfo(BaseModel):
     can_import: bool
     can_export: bool
     requires_extra: bool = False
+    format_version: str | None = None
+    contract_version: str | None = None
+    capabilities: dict[str, bool] | None = None
+    validation_rules: list[str] = Field(default_factory=list)
+    sidecar_requirements: list[str] = Field(default_factory=list)
 
 
 class ExportResult(BaseModel):

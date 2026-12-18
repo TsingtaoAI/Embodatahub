@@ -46,6 +46,7 @@ from robot_data_studio.quality.checks import (
     evaluate_video_timing_check,
 )
 from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
+from robot_data_studio.quality.field_dictionary import FieldDictionary
 from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.filter_models import ALL_FILTER_CHECK_IDS, FilterCheckResult
 
@@ -85,11 +86,21 @@ class _EpisodeResult:
 
 def _profile_fields(identity: object) -> dict[str, str | None]:
     if identity is None:
-        return {"profile_id": None, "profile_version": None, "profile_digest": None}
+        return {
+            "profile_id": None,
+            "profile_version": None,
+            "profile_digest": None,
+            "dictionary_id": None,
+            "dictionary_version": None,
+            "dictionary_digest": None,
+        }
     return {
         "profile_id": getattr(identity, "profile_id", None),
         "profile_version": getattr(identity, "version", None),
         "profile_digest": getattr(identity, "digest", None),
+        "dictionary_id": getattr(identity, "dictionary_id", None),
+        "dictionary_version": getattr(identity, "dictionary_version", None),
+        "dictionary_digest": getattr(identity, "dictionary_digest", None),
     }
 
 
@@ -206,7 +217,8 @@ def _merge_results(
 
 
 def _series_for(
-    data: EpisodeCheckData, path: str
+    data: EpisodeCheckData,
+    path: str,
 ) -> SignalSeries | None:
     if path in _STATE_PATHS:
         array = data.states
@@ -222,7 +234,11 @@ def _series_for(
     if any(current <= previous for previous, current in pairwise(timestamps)):
         return None
     values = tuple(tuple(float(component) for component in row) for row in array)
-    return SignalSeries(path=path, timestamps=timestamps, values=values)
+    return SignalSeries(
+        path=path,
+        timestamps=timestamps,
+        values=values,
+    )
 
 
 def _signal_paths(profile: FieldRuleProfile) -> list[str]:
@@ -237,7 +253,10 @@ def _signal_paths(profile: FieldRuleProfile) -> list[str]:
     return paths
 
 
-def _signal_series(data: EpisodeCheckData, profile: FieldRuleProfile) -> list[SignalSeries]:
+def _signal_series(
+    data: EpisodeCheckData,
+    profile: FieldRuleProfile,
+) -> list[SignalSeries]:
     series = []
     for path in _signal_paths(profile):
         item = _series_for(data, path)
@@ -368,11 +387,15 @@ def _run_field_metadata(
     profile: FieldRuleProfile,
     store: DeclarationSnapshotStore | None,
     context: EventContext | None,
+    field_dictionary: FieldDictionary | None = None,
+    dictionary_error: str | None = None,
 ) -> _EpisodeResult:
     result = evaluate_field_metadata_check(
         profile,
         _signal_series(data, profile),
         snapshot_store=store,
+        field_dictionary=field_dictionary,
+        dictionary_error=dictionary_error,
     )
     return _convert(result, field_metadata_finding_to_event, context)
 
@@ -439,6 +462,8 @@ def run_deterministic_checks(
     store: DeclarationSnapshotStore | None,
     context: EventContext | None,
     episode_errors: Mapping[int, str] | None = None,
+    field_dictionary: FieldDictionary | None = None,
+    dictionary_error: str | None = None,
 ) -> CheckComposition:
     """Run every configured check and compose one result per check."""
     data = list(episodes)
@@ -501,7 +526,16 @@ def run_deterministic_checks(
                 )
             )
         try:
-            metadata_parts.append(_run_field_metadata(item, profile, store, episode_context))
+            metadata_parts.append(
+                _run_field_metadata(
+                    item,
+                    profile,
+                    store,
+                    episode_context,
+                    field_dictionary,
+                    dictionary_error,
+                )
+            )
         except Exception as error:  # noqa: BLE001
             metadata_parts.append(
                 _EpisodeResult(

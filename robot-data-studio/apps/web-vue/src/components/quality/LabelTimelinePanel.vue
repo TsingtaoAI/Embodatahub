@@ -1,8 +1,257 @@
+<template>
+  <section class="label-timeline">
+    <header class="timeline-header">
+      <div>
+        <h3>{{ copy.labelTimeline.title }}</h3>
+        <p>{{ copy.labelTimeline.description }}</p>
+      </div>
+      <div class="timeline-actions">
+        <Button
+          type="primary"
+          :loading="produce.isPending.value"
+          :disabled="projectId === null || episodeIndex === null"
+          @click="generateTimeline"
+        >
+          {{
+            timeline
+              ? copy.labelTimeline.regenerate
+              : produce.isPending.value
+                ? copy.labelTimeline.generating
+                : copy.labelTimeline.generate
+          }}
+        </Button>
+        <Button
+          v-if="timeline"
+          :loading="replay.isPending.value"
+          :disabled="replay.isPending.value"
+          @click="replayTimeline"
+        >
+          {{ replay.isPending.value ? copy.labelTimeline.replaying : copy.labelTimeline.replay }}
+        </Button>
+      </div>
+    </header>
+
+    <Alert
+      v-if="query.error.value || produce.error.value || replay.error.value || exportMutation.error.value"
+      type="error"
+      :title="
+        query.error.value?.message ??
+        produce.error.value?.message ??
+        replay.error.value?.message ??
+        exportMutation.error.value?.message ??
+        ''
+      "
+    />
+    <Spin v-if="query.isPending.value" />
+    <p v-else-if="!timeline" class="timeline-empty">{{ copy.labelTimeline.notProduced }}</p>
+
+    <template v-if="timeline">
+      <dl class="facts">
+        <dt>{{ copy.labelTimeline.episodeId }}</dt>
+        <dd>{{ timeline.episode_id }}</dd>
+        <dt>{{ copy.labelTimeline.labelVersion }}</dt>
+        <dd><code>{{ timeline.label_version }}</code></dd>
+        <dt>{{ copy.labelTimeline.reference }}</dt>
+        <dd><code>{{ timeline.artifact_ref }}</code></dd>
+        <dt>{{ copy.labelTimeline.producer }}</dt>
+        <dd>{{ timeline.producer_identity }}</dd>
+        <dt>{{ copy.labelTimeline.outcome }}</dt>
+        <dd>
+          <Tag>{{ timeline.outcome.status }}</Tag>
+          {{ copy.labelTimeline.progress }}: {{ formatPercent(timeline.outcome.progress) }} ·
+          {{ copy.labelTimeline.confidence }}: {{ formatConfidence(timeline.outcome.confidence) }} ·
+          {{ copy.labelTimeline.limitation }}: {{ displayValue(timeline.outcome.limitation) }} ·
+          {{ formatProducer(timeline.outcome.producer) }} · {{ formatEvidence(timeline.outcome.evidence) }}
+        </dd>
+        <dt>{{ copy.labelTimeline.executionScore }}</dt>
+        <dd>
+          {{ displayValue(timeline.execution_score.value) }}
+          <template v-if="timeline.execution_score.value !== null">
+            ({{ timeline.execution_score.producer_name }})
+          </template>
+          · {{ timeline.execution_score.limitation }}
+        </dd>
+        <dt>{{ copy.labelTimeline.canonicalInputs }}</dt>
+        <dd>
+          <ul v-if="timeline.canonical_inputs.length > 0" class="chip-list">
+            <li v-for="input in timeline.canonical_inputs" :key="input">
+              <code>{{ input }}</code>
+            </li>
+          </ul>
+          <span v-else>{{ copy.labelTimeline.unavailable }}</span>
+        </dd>
+        <dt>{{ copy.labelTimeline.evidencePaths }}</dt>
+        <dd>
+          <ul v-if="evidencePaths.length > 0" class="chip-list">
+            <li v-for="path in evidencePaths" :key="path">
+              <code>{{ path }}</code>
+            </li>
+          </ul>
+          <span v-else>{{ copy.labelTimeline.unavailable }}</span>
+        </dd>
+        <dt>{{ copy.labelTimeline.linkedEvents }}</dt>
+        <dd>
+          <span v-if="timeline.linked_event_ids.length === 0">
+            {{ copy.labelTimeline.unavailable }}
+          </span>
+          <Tag v-for="eventId in timeline.linked_event_ids" v-else :key="eventId">
+            {{ eventId }}
+          </Tag>
+        </dd>
+      </dl>
+
+      <section v-for="section in annotationSections" :key="section.key" class="timeline-section">
+        <h4>{{ section.title }}</h4>
+        <p v-if="section.rows.length === 0">{{ section.empty }}</p>
+        <div v-else class="table-wrap">
+          <Table
+            :columns="annotationColumns"
+            :data-source="section.rows"
+            :pagination="false"
+            :on-row="annotationRowProps"
+            :row-class-name="annotationRowClassName"
+            row-key="key"
+            size="small"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'event'">
+                <strong>{{ record.title }}</strong>
+                <Tag v-if="record.badge">{{ record.badge }}</Tag>
+                <small v-if="record.detail">{{ record.detail }}</small>
+              </template>
+              <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
+              <template v-else-if="column.key === 'confidence'">{{ record.confidence }}</template>
+              <template v-else-if="column.key === 'limitation'">{{ record.limitation }}</template>
+              <template v-else-if="column.key === 'producer'">{{ record.producer }}</template>
+              <template v-else-if="column.key === 'evidence'">{{ record.evidence }}</template>
+            </template>
+          </Table>
+        </div>
+      </section>
+
+      <details class="replay-panel">
+        <summary>{{ copy.labelTimeline.replayOptions }}</summary>
+        <p>{{ copy.labelTimeline.replayNote }}</p>
+        <div class="option-grid">
+          <label>
+            <span>{{ copy.labelTimeline.replayModel }}</span>
+            <Input
+              :value="replayOptions.model ?? ''"
+              :placeholder="copy.labelTimeline.overridePlaceholder"
+              @update:value="setReplayOption('model', $event)"
+            />
+          </label>
+          <label>
+            <span>{{ copy.labelTimeline.replayModelVersion }}</span>
+            <Input
+              :value="replayOptions.model_version ?? ''"
+              :placeholder="copy.labelTimeline.overridePlaceholder"
+              @update:value="setReplayOption('model_version', $event)"
+            />
+          </label>
+          <label>
+            <span>{{ copy.labelTimeline.replayPromptVersion }}</span>
+            <Input
+              :value="replayOptions.prompt_version ?? ''"
+              :placeholder="copy.labelTimeline.overridePlaceholder"
+              @update:value="setReplayOption('prompt_version', $event)"
+            />
+          </label>
+          <label>
+            <span>{{ copy.labelTimeline.replayTaxonomyVersion }}</span>
+            <Input
+              :value="replayOptions.taxonomy_version ?? ''"
+              :placeholder="copy.labelTimeline.overridePlaceholder"
+              @update:value="setReplayOption('taxonomy_version', $event)"
+            />
+          </label>
+        </div>
+      </details>
+
+      <div v-if="replayResult" class="replay-result">
+        <strong>{{ copy.labelTimeline.replayResult }}</strong>
+        <p>
+          {{
+            replayResult.replay.available
+              ? copy.labelTimeline.replayProduced
+              : copy.labelTimeline.replayUnavailable
+          }}
+          · {{ copy.labelTimeline.reference }}: <code>{{ replayResult.reference }}</code>
+        </p>
+        <p>
+          {{ copy.labelTimeline.replayCurrentUnchanged }}:
+          <code>{{ replayResult.current_ref ?? copy.labelTimeline.unavailable }}</code>
+        </p>
+        <p v-if="replayResult.replay.unavailable_reason">
+          {{ replayResult.replay.unavailable_reason }}
+        </p>
+        <p v-if="replayResult.semantic.reason">{{ replayResult.semantic.reason }}</p>
+      </div>
+
+      <section class="export-panel">
+        <h4>{{ copy.labelTimeline.exportSection }}</h4>
+        <label>
+          <span>{{ copy.labelTimeline.format }}</span>
+          <select :value="exportFormat" @change="exportFormat = ($event.target as HTMLSelectElement).value as LabelTimelineExportFormat">
+            <option value="json">{{ copy.labelTimeline.formatJson }}</option>
+            <option value="jsonl">{{ copy.labelTimeline.formatJsonl }}</option>
+            <option value="lerobot">{{ copy.labelTimeline.formatLerobot }}</option>
+          </select>
+        </label>
+        <label>
+          <span>{{ copy.labelTimeline.exportReference }}</span>
+          <select :value="exportReference" @change="exportReference = ($event.target as HTMLSelectElement).value">
+            <option v-for="option in exportReferenceOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+        </label>
+        <Button type="primary" :loading="exportMutation.isPending.value" @click="exportPackage">
+          {{ exportMutation.isPending.value ? copy.labelTimeline.exporting : copy.labelTimeline.exportButton }}
+        </Button>
+        <span v-if="downloadedFilename" role="status">
+          {{ copy.labelTimeline.downloaded(downloadedFilename) }}
+        </span>
+      </section>
+    </template>
+
+    <details class="legacy-panel" :open="!timeline">
+      <summary>{{ copy.labelTimeline.legacyTitle }}</summary>
+      <p>{{ copy.labelTimeline.legacyNote }}</p>
+      <Alert v-if="legacy.error.value" type="error" :title="legacy.error.value.message" />
+      <Spin v-if="legacy.isPending.value" />
+      <template v-else-if="legacyView">
+        <p>
+          {{ copy.labelTimeline.legacyMissingFields }}:
+          <Tag v-for="field in legacyView.missing_v1_fields" :key="field">{{ field }}</Tag>
+        </p>
+        <p v-if="legacyView.subtasks.length === 0">{{ copy.labelTimeline.legacyEmpty }}</p>
+        <div v-else class="table-wrap">
+          <Table
+            :columns="legacyColumns"
+            :data-source="legacyRows"
+            :pagination="false"
+            row-key="key"
+            size="small"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'prompt'">{{ record.prompt }}</template>
+              <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
+              <template v-else-if="column.key === 'skill'">{{ record.skill }}</template>
+              <template v-else-if="column.key === 'track'">{{ record.track }}</template>
+              <template v-else-if="column.key === 'mistake'">{{ record.mistake }}</template>
+            </template>
+          </Table>
+        </div>
+      </template>
+    </details>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Alert, Button, Input, Spin, Table, Tag } from 'antdv-next'
 import type {
-  LabelTimeline,
   LabelTimelineExportFormat,
   LabelTimelineReplayRequest,
   TimelineAnnotationBase,
@@ -17,7 +266,7 @@ import {
   type TimelineSelectionKind,
 } from './evidenceSelection'
 
-type AnnotationRow = {
+interface AnnotationRow {
   key: string
   title: string
   badge: string
@@ -30,7 +279,7 @@ type AnnotationRow = {
   selection: EvidenceSelection
 }
 
-type LegacySubtaskRow = {
+interface LegacySubtaskRow {
   key: string
   prompt: string
   interval: string
@@ -63,8 +312,8 @@ const downloadedFilename = ref<string | null>(null)
 const replayOptions = ref<LabelTimelineReplayRequest>({})
 
 const replayReference = computed(() => replayResult.value?.reference ?? null)
-const exportReferenceOptions = computed<Array<{ value: string; label: string }>>(() => {
-  const options: Array<{ value: string; label: string }> = [
+const exportReferenceOptions = computed<{ value: string; label: string }[]>(() => {
+  const options: { value: string; label: string }[] = [
     { value: '', label: props.copy.labelTimeline.currentVersion },
   ]
   if (replayReference.value) {
@@ -168,8 +417,8 @@ function formatProducer(producer: TimelineProducer | null | undefined): string {
     provenance?.model_version,
     provenance?.prompt_version,
     provenance?.taxonomy_version,
-  ].filter((value): value is string => Boolean(value))
-  const suffix = versions.length ? ` · ${versions.join(' / ')}` : ''
+  ].filter(Boolean)
+  const suffix = versions.length > 0 ? ` · ${versions.join(' / ')}` : ''
   return `${producer.name} (${producer.kind})${suffix}`
 }
 
@@ -332,7 +581,7 @@ function annotationRowProps(record: AnnotationRow) {
   return {
     'tabIndex': 0,
     'style': { cursor: 'pointer' },
-    'onClick': () => emit('select', record.selection),
+    'onClick': () => { emit('select', record.selection); },
     'onKeydown': (event: KeyboardEvent) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault()
@@ -384,256 +633,6 @@ async function exportPackage() {
   }
 }
 </script>
-
-<template>
-  <section class="label-timeline">
-    <header class="timeline-header">
-      <div>
-        <h3>{{ copy.labelTimeline.title }}</h3>
-        <p>{{ copy.labelTimeline.description }}</p>
-      </div>
-      <div class="timeline-actions">
-        <Button
-          type="primary"
-          :loading="produce.isPending.value"
-          :disabled="projectId === null || episodeIndex === null"
-          @click="generateTimeline"
-        >
-          {{
-            timeline
-              ? copy.labelTimeline.regenerate
-              : produce.isPending.value
-                ? copy.labelTimeline.generating
-                : copy.labelTimeline.generate
-          }}
-        </Button>
-        <Button
-          v-if="timeline"
-          :loading="replay.isPending.value"
-          :disabled="replay.isPending.value"
-          @click="replayTimeline"
-        >
-          {{ replay.isPending.value ? copy.labelTimeline.replaying : copy.labelTimeline.replay }}
-        </Button>
-      </div>
-    </header>
-
-    <Alert
-      v-if="query.error.value || produce.error.value || replay.error.value || exportMutation.error.value"
-      type="error"
-      :title="
-        query.error.value?.message ??
-        produce.error.value?.message ??
-        replay.error.value?.message ??
-        exportMutation.error.value?.message ??
-        ''
-      "
-    />
-    <Spin v-if="query.isPending.value" />
-    <p v-else-if="!timeline" class="timeline-empty">{{ copy.labelTimeline.notProduced }}</p>
-
-    <template v-if="timeline">
-      <dl class="facts">
-        <dt>{{ copy.labelTimeline.episodeId }}</dt>
-        <dd>{{ timeline.episode_id }}</dd>
-        <dt>{{ copy.labelTimeline.labelVersion }}</dt>
-        <dd><code>{{ timeline.label_version }}</code></dd>
-        <dt>{{ copy.labelTimeline.reference }}</dt>
-        <dd><code>{{ timeline.artifact_ref }}</code></dd>
-        <dt>{{ copy.labelTimeline.producer }}</dt>
-        <dd>{{ timeline.producer_identity }}</dd>
-        <dt>{{ copy.labelTimeline.outcome }}</dt>
-        <dd>
-          <Tag>{{ timeline.outcome.status }}</Tag>
-          {{ copy.labelTimeline.progress }}: {{ formatPercent(timeline.outcome.progress) }} ·
-          {{ copy.labelTimeline.confidence }}: {{ formatConfidence(timeline.outcome.confidence) }} ·
-          {{ copy.labelTimeline.limitation }}: {{ displayValue(timeline.outcome.limitation) }} ·
-          {{ formatProducer(timeline.outcome.producer) }} · {{ formatEvidence(timeline.outcome.evidence) }}
-        </dd>
-        <dt>{{ copy.labelTimeline.executionScore }}</dt>
-        <dd>
-          {{ displayValue(timeline.execution_score.value) }}
-          <template v-if="timeline.execution_score.value !== null">
-            ({{ timeline.execution_score.producer_name }})
-          </template>
-          · {{ timeline.execution_score.limitation }}
-        </dd>
-        <dt>{{ copy.labelTimeline.canonicalInputs }}</dt>
-        <dd>
-          <ul v-if="timeline.canonical_inputs.length" class="chip-list">
-            <li v-for="input in timeline.canonical_inputs" :key="input">
-              <code>{{ input }}</code>
-            </li>
-          </ul>
-          <span v-else>{{ copy.labelTimeline.unavailable }}</span>
-        </dd>
-        <dt>{{ copy.labelTimeline.evidencePaths }}</dt>
-        <dd>
-          <ul v-if="evidencePaths.length" class="chip-list">
-            <li v-for="path in evidencePaths" :key="path">
-              <code>{{ path }}</code>
-            </li>
-          </ul>
-          <span v-else>{{ copy.labelTimeline.unavailable }}</span>
-        </dd>
-        <dt>{{ copy.labelTimeline.linkedEvents }}</dt>
-        <dd>
-          <span v-if="!timeline.linked_event_ids.length">
-            {{ copy.labelTimeline.unavailable }}
-          </span>
-          <Tag v-for="eventId in timeline.linked_event_ids" v-else :key="eventId">
-            {{ eventId }}
-          </Tag>
-        </dd>
-      </dl>
-
-      <section v-for="section in annotationSections" :key="section.key" class="timeline-section">
-        <h4>{{ section.title }}</h4>
-        <p v-if="!section.rows.length">{{ section.empty }}</p>
-        <div v-else class="table-wrap">
-          <Table
-            :columns="annotationColumns"
-            :data-source="section.rows"
-            :pagination="false"
-            :on-row="annotationRowProps"
-            :row-class-name="annotationRowClassName"
-            row-key="key"
-            size="small"
-          >
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'event'">
-                <strong>{{ record.title }}</strong>
-                <Tag v-if="record.badge">{{ record.badge }}</Tag>
-                <small v-if="record.detail">{{ record.detail }}</small>
-              </template>
-              <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
-              <template v-else-if="column.key === 'confidence'">{{ record.confidence }}</template>
-              <template v-else-if="column.key === 'limitation'">{{ record.limitation }}</template>
-              <template v-else-if="column.key === 'producer'">{{ record.producer }}</template>
-              <template v-else-if="column.key === 'evidence'">{{ record.evidence }}</template>
-            </template>
-          </Table>
-        </div>
-      </section>
-
-      <details class="replay-panel">
-        <summary>{{ copy.labelTimeline.replayOptions }}</summary>
-        <p>{{ copy.labelTimeline.replayNote }}</p>
-        <div class="option-grid">
-          <label>
-            <span>{{ copy.labelTimeline.replayModel }}</span>
-            <Input
-              :value="replayOptions.model ?? ''"
-              :placeholder="copy.labelTimeline.overridePlaceholder"
-              @update:value="setReplayOption('model', $event)"
-            />
-          </label>
-          <label>
-            <span>{{ copy.labelTimeline.replayModelVersion }}</span>
-            <Input
-              :value="replayOptions.model_version ?? ''"
-              :placeholder="copy.labelTimeline.overridePlaceholder"
-              @update:value="setReplayOption('model_version', $event)"
-            />
-          </label>
-          <label>
-            <span>{{ copy.labelTimeline.replayPromptVersion }}</span>
-            <Input
-              :value="replayOptions.prompt_version ?? ''"
-              :placeholder="copy.labelTimeline.overridePlaceholder"
-              @update:value="setReplayOption('prompt_version', $event)"
-            />
-          </label>
-          <label>
-            <span>{{ copy.labelTimeline.replayTaxonomyVersion }}</span>
-            <Input
-              :value="replayOptions.taxonomy_version ?? ''"
-              :placeholder="copy.labelTimeline.overridePlaceholder"
-              @update:value="setReplayOption('taxonomy_version', $event)"
-            />
-          </label>
-        </div>
-      </details>
-
-      <div v-if="replayResult" class="replay-result">
-        <strong>{{ copy.labelTimeline.replayResult }}</strong>
-        <p>
-          {{
-            replayResult.replay.available
-              ? copy.labelTimeline.replayProduced
-              : copy.labelTimeline.replayUnavailable
-          }}
-          · {{ copy.labelTimeline.reference }}: <code>{{ replayResult.reference }}</code>
-        </p>
-        <p>
-          {{ copy.labelTimeline.replayCurrentUnchanged }}:
-          <code>{{ replayResult.current_ref ?? copy.labelTimeline.unavailable }}</code>
-        </p>
-        <p v-if="replayResult.replay.unavailable_reason">
-          {{ replayResult.replay.unavailable_reason }}
-        </p>
-        <p v-if="replayResult.semantic.reason">{{ replayResult.semantic.reason }}</p>
-      </div>
-
-      <section class="export-panel">
-        <h4>{{ copy.labelTimeline.exportSection }}</h4>
-        <label>
-          <span>{{ copy.labelTimeline.format }}</span>
-          <select :value="exportFormat" @change="exportFormat = ($event.target as HTMLSelectElement).value as LabelTimelineExportFormat">
-            <option value="json">{{ copy.labelTimeline.formatJson }}</option>
-            <option value="jsonl">{{ copy.labelTimeline.formatJsonl }}</option>
-            <option value="lerobot">{{ copy.labelTimeline.formatLerobot }}</option>
-          </select>
-        </label>
-        <label>
-          <span>{{ copy.labelTimeline.exportReference }}</span>
-          <select :value="exportReference" @change="exportReference = ($event.target as HTMLSelectElement).value">
-            <option v-for="option in exportReferenceOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
-        </label>
-        <Button type="primary" :loading="exportMutation.isPending.value" @click="exportPackage">
-          {{ exportMutation.isPending.value ? copy.labelTimeline.exporting : copy.labelTimeline.exportButton }}
-        </Button>
-        <span v-if="downloadedFilename" role="status">
-          {{ copy.labelTimeline.downloaded(downloadedFilename) }}
-        </span>
-      </section>
-    </template>
-
-    <details class="legacy-panel" :open="!timeline">
-      <summary>{{ copy.labelTimeline.legacyTitle }}</summary>
-      <p>{{ copy.labelTimeline.legacyNote }}</p>
-      <Alert v-if="legacy.error.value" type="error" :title="legacy.error.value.message" />
-      <Spin v-if="legacy.isPending.value" />
-      <template v-else-if="legacyView">
-        <p>
-          {{ copy.labelTimeline.legacyMissingFields }}:
-          <Tag v-for="field in legacyView.missing_v1_fields" :key="field">{{ field }}</Tag>
-        </p>
-        <p v-if="!legacyView.subtasks.length">{{ copy.labelTimeline.legacyEmpty }}</p>
-        <div v-else class="table-wrap">
-          <Table
-            :columns="legacyColumns"
-            :data-source="legacyRows"
-            :pagination="false"
-            row-key="key"
-            size="small"
-          >
-            <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'prompt'">{{ record.prompt }}</template>
-              <template v-else-if="column.key === 'interval'">{{ record.interval }}</template>
-              <template v-else-if="column.key === 'skill'">{{ record.skill }}</template>
-              <template v-else-if="column.key === 'track'">{{ record.track }}</template>
-              <template v-else-if="column.key === 'mistake'">{{ record.mistake }}</template>
-            </template>
-          </Table>
-        </div>
-      </template>
-    </details>
-  </section>
-</template>
 
 <style scoped>
 .label-timeline {

@@ -543,6 +543,31 @@ def build_acceptance_report(
     }
 
 
+F6_1_FUNCTIONAL_VERIFICATION = [
+    "",
+    "## F6.1 linked timeline functional verification",
+    "",
+    "This is functional verification with constructed fixtures, not a golden-set accuracy",
+    "measurement. `tests/linked-timeline.test.ts` builds a 1200-second (20-minute) episode with",
+    "500 annotation items and verifies that continuous ruler dragging is throttled to animation",
+    "frames, does not refetch timeline/event/episode data, and renders only items intersecting",
+    "the visible time window rather than one DOM node per frame. Event-click verification uses",
+    "a normalized audit event with a filter stage: it seeks the shared clock to the item start,",
+    "highlights the interval, selects the same evidence item, and opens the matching filter",
+    "detail. No cleaning, review, annotation, archive or audit write request is issued.",
+    "",
+    "The camera rule is exercised with both a single-camera and a multi-camera episode: a",
+    "frame-only v1 item uses the single declared camera key deterministically, while an",
+    "ambiguous camera yields `camera-unavailable` instead of guessing. Curve-source checks",
+    "cover filter-detail curves for staged items, episode report curves for unstaged items,",
+    "and an explicit unavailable reason when neither exists.",
+    "",
+    "These checks validate synchronized-playback behavior only. They make no production",
+    "accuracy claim, report no golden-set accuracy threshold as achieved, and do not change",
+    "any golden-set metric from `unavailable` / `unverified`.",
+]
+
+
 def render_acceptance_markdown(report: dict[str, Any]) -> str:
     lines = [
         "# LabelTimeline v1 acceptance report",
@@ -574,6 +599,7 @@ def render_acceptance_markdown(report: dict[str, Any]) -> str:
         "| --- |",
     ]
     lines.extend(f"| `{scenario}` |" for scenario in report["scenarios"])
+    lines.extend(F6_1_FUNCTIONAL_VERIFICATION)
     lines.extend(
         [
             "",

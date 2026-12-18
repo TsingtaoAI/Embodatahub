@@ -1,7 +1,7 @@
 import { request } from './client'
 import type { FilterStageId } from './types'
 
-export type NormalizedFrameEvidence = {
+export interface NormalizedFrameEvidence {
   kind: 'frame'
   camera: string
   frame: number
@@ -9,7 +9,7 @@ export type NormalizedFrameEvidence = {
   artifact_ref?: string
 }
 
-export type NormalizedArtifactEvidence = {
+export interface NormalizedArtifactEvidence {
   kind: 'artifact'
   artifact_ref: string
   camera?: string
@@ -17,7 +17,7 @@ export type NormalizedArtifactEvidence = {
   timestamp_seconds?: number
 }
 
-export type NormalizedIntervalEvidence = {
+export interface NormalizedIntervalEvidence {
   kind: 'interval'
   start_seconds: number
   end_seconds: number
@@ -25,7 +25,7 @@ export type NormalizedIntervalEvidence = {
   signal?: string
 }
 
-export type NormalizedMeasurementEvidence = {
+export interface NormalizedMeasurementEvidence {
   kind: 'measurement'
   name: string
   value: number
@@ -41,7 +41,7 @@ export type NormalizedEvidence =
   | NormalizedIntervalEvidence
   | NormalizedMeasurementEvidence
 
-export type NormalizedProducer = {
+export interface NormalizedProducer {
   kind: 'deterministic' | 'vlm'
   name: string
   version: string
@@ -50,14 +50,14 @@ export type NormalizedProducer = {
   prompt_version?: string
 }
 
-export type NormalizedDetailTarget = {
+export interface NormalizedDetailTarget {
   project_id: string
   run_id: string
   stage_id: string
   episode_id?: string
 }
 
-export type NormalizedAuditEvent = {
+export interface NormalizedAuditEvent {
   schema_version: string
   event_id: string
   dataset_id: string
@@ -77,7 +77,7 @@ export type NormalizedAuditEvent = {
   created_at: string
 }
 
-export type NormalizedLegacyView = {
+export interface NormalizedLegacyView {
   view: 'legacy'
   original: Record<string, unknown>
   taxonomy_status: string
@@ -86,7 +86,7 @@ export type NormalizedLegacyView = {
 
 export type NormalizedEventDocument = NormalizedAuditEvent | NormalizedLegacyView
 
-export type NormalizedEventEntry = {
+export interface NormalizedEventEntry {
   event: NormalizedEventDocument
   original: Record<string, unknown>
   notes: string[]
@@ -193,7 +193,7 @@ function isEventDocument(value: unknown): value is NormalizedEventDocument {
 
 export function validateNormalizedEventEntries(payload: unknown): NormalizedEventEntry[] {
   if (!Array.isArray(payload)) {
-    throw new Error('Normalized audit events response must be an array')
+    throw new TypeError('Normalized audit events response must be an array')
   }
   return payload.map((item, index) => {
     if (
@@ -205,11 +205,11 @@ export function validateNormalizedEventEntries(payload: unknown): NormalizedEven
     ) {
       throw new Error(`Normalized audit events entry ${index} is malformed`)
     }
-    return item as NormalizedEventEntry
+    return item as unknown as NormalizedEventEntry
   })
 }
 
-type EpisodeTokenResult = {
+interface EpisodeTokenResult {
   matched: boolean
   foreign: boolean
 }
@@ -258,9 +258,9 @@ export function classifyNormalizedEventEpisode(
   episodeIndex: number,
 ): EpisodeMatch {
   const event = entry.event
-  const original = (entry.original ?? {}) as Record<string, unknown>
+  const original = (entry.original ?? {})
   if (isLegacyView(event)) {
-    const legacyOriginal = (event.original ?? {}) as Record<string, unknown>
+    const legacyOriginal = (event.original ?? {})
     const result = episodeTokenMatch(
       [
         legacyOriginal.episode_id,

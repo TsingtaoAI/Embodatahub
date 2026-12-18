@@ -138,17 +138,15 @@ export function useCleaning(
       const configured = Boolean(
         kinematics?.urdf_path &&
         kinematics.end_effector_link &&
-        kinematics.joint_names.length &&
-        kinematics.eef_position_indices.length,
+        kinematics.joint_names.length > 0 &&
+        kinematics.eef_position_indices.length > 0,
       )
       const savedStages = currentProject?.filter_config?.enabled_filter_stages ?? defaultStages
-      enabledStages.value = Array.from(
-        new Set(
+      enabledStages.value = [...new Set(
           configured
             ? [...savedStages, 'kinematic_consistency']
             : savedStages.filter((stage) => stage !== 'kinematic_consistency'),
-        ),
-      ) as FilterStageId[]
+        )] as FilterStageId[]
       weights.value = { ...defaultWeights }
       executionWeights.value = { ...defaultExecutionWeights }
     },

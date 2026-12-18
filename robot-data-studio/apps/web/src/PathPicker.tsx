@@ -10,7 +10,7 @@ import { useState } from "react";
 import DirectoryPickerDialog from "./DirectoryPickerDialog";
 import type { Translation } from "./i18n";
 
-interface Props {
+interface Properties {
   copy: Translation;
   label: string;
   value: string;
@@ -34,7 +34,7 @@ export default function PathPicker({
   style,
   variant = "inline",
   onChange,
-}: Props) {
+}: Properties) {
   const picker = copy.pathPicker;
   const host = variant === "host";
   const [open, setOpen] = useState(false);
@@ -50,21 +50,21 @@ export default function PathPicker({
           aria-label={label}
           value={value}
           placeholder={placeholder}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => { onChange(event.target.value); }}
           style={host ? undefined : { ...inputStyle, flex: 1 }}
         />
         <button
           type="button"
           aria-expanded={open}
-          onClick={() => setOpen(true)}
+          onClick={() => { setOpen(true); }}
           className={host ? "path-picker-toggle" : undefined}
-          style={host ? undefined : secondaryBtn}
+          style={host ? undefined : secondaryButton}
         >
           {picker.browse}
         </button>
       </div>
 
-      {open && <DirectoryPickerDialog copy={copy} initialPath={value} onClose={() => setOpen(false)} onSelect={(selected) => { onChange(selected); setOpen(false); }} />}
+      {open && <DirectoryPickerDialog copy={copy} initialPath={value} onClose={() => { setOpen(false); }} onSelect={(selected) => { onChange(selected); setOpen(false); }} />}
     </div>
   );
 }
@@ -85,7 +85,7 @@ const inputStyle: React.CSSProperties = {
   fontSize: "0.9rem",
 };
 
-const secondaryBtn: React.CSSProperties = {
+const secondaryButton: React.CSSProperties = {
   padding: "0.4rem 0.8rem",
   background: "#F1F5F9",
   color: "#334155",

@@ -14,12 +14,12 @@ export type SignalIntervalUnavailableReason =
   | 'signal-missing'
   | 'no-data'
 
-export type SignalWindow = {
+export interface SignalWindow {
   startSeconds: number
   endSeconds: number
 }
 
-export type SignalSlice = {
+export interface SignalSlice {
   name: string
   startIndex: number
   endIndex: number
@@ -29,7 +29,7 @@ export type SignalSlice = {
   pointCount: number
 }
 
-export type SignalIntervalSlice = {
+export interface SignalIntervalSlice {
   available: boolean
   reason: SignalIntervalUnavailableReason | null
   bounds: SignalWindow | null
@@ -43,7 +43,7 @@ export type SignalHighlightBand = SignalWindow & {
   endRatio: number
 }
 
-export type SignalIntervalOptions = {
+export interface SignalIntervalOptions {
   episodeDurationSeconds?: number | null
   frameCount?: number | null
   fps?: number | null
@@ -147,24 +147,24 @@ export function buildSignalIntervalSlice(
     return { ...EMPTY_SLICE, bounds, reason: 'no-detail' }
   }
   const series = detail.series ?? {}
-  if (!Object.keys(series).length) {
+  if (Object.keys(series).length === 0) {
     return { ...EMPTY_SLICE, bounds, reason: 'no-series' }
   }
-  const signalNames = [...new Set(selection?.signalNames ?? [])]
-  if (!signalNames.length) {
+  const signalNames = [...new Set(selection?.signalNames)]
+  if (signalNames.length === 0) {
     return { ...EMPTY_SLICE, bounds, signalNames, reason: 'no-signal-name' }
   }
   const signals: SignalSlice[] = []
   const missingSignalNames: string[] = []
   for (const name of signalNames) {
     const values = series[name]
-    if (!Array.isArray(values) || !values.length) {
+    if (!Array.isArray(values) || values.length === 0) {
       missingSignalNames.push(name)
       continue
     }
     const { startIndex, endIndex } = timeRangeToIndices(values.length, bounds, duration)
     const slice = values.slice(startIndex, endIndex + 1)
-    if (!slice.length) {
+    if (slice.length === 0) {
       missingSignalNames.push(name)
       continue
     }
@@ -178,13 +178,13 @@ export function buildSignalIntervalSlice(
       pointCount: slice.length,
     })
   }
-  if (!signals.length) {
+  if (signals.length === 0) {
     return {
       ...EMPTY_SLICE,
       bounds,
       signalNames,
       missingSignalNames,
-      reason: missingSignalNames.length ? 'signal-missing' : 'no-data',
+      reason: missingSignalNames.length > 0 ? 'signal-missing' : 'no-data',
     }
   }
   return {

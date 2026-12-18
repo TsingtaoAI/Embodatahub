@@ -66,6 +66,28 @@ RDS 在本机运行，数据集始终留在你的磁盘上，不上传云端。�
 
 通过质检的 episode 归档时会在 RDS 保存包含审计报告快照、当前标注包和 provenance 文档的内容寻址证据包，并提供完整率汇总与只读校验接口。证据包内容、失败语义、旧归档记录、完整率公式、重归档/重试和 API 示例见[归档证据包与产物完整率](docs/ARCHIVE_EVIDENCE.md)。
 
+字段字典 v1 契约、profile 联动、未登记 v2 provenance 输入的 fail-closed 拒绝与审计，以及只读 episode 动作来源视图和经测试验证的示例，见[使用教程](docs/USER_GUIDE.md)与[确定性检查](docs/DETERMINISTIC_CHECKS.md)。
+
+版本化数据集适配器契约、RoboDojo 风格与 DROID 风格示范适配器、fail-closed 格式处理及新适配器接入验收流程，见[数据集适配器契约与接入指南](docs/DATASET_ADAPTERS.md)。
+版本化 golden 集与黄金配对语料的组成、冻结验收绑定、`LabelTimeline v1` 可选附加字段兼容性以及长集与子目标证据规则，连同经测试验证的示例，见[黄金语料与密集标注证据](docs/GOLDEN_CORPUS_AND_DENSE_ANNOTATION.md)。
+版本绑定的模型运行、同批对比、按记录版本重跑、标注差异、模型生命周期与冻结 golden 发布门禁，连同可执行示例，见[模型治理](docs/MODEL_GOVERNANCE.md)。
+可排队标注批次的预算暂停、幂等续跑、有限重试、取消处理与统一 GPU 准入，连同可执行示例，见[批处理编排](docs/BATCH_ORCHESTRATION.md)。
+冲突评审仲裁槽位、人工复核队列、版本化抽样配置与每月人机一致率报告，连同可执行示例，见[评审仲裁](docs/REVIEW_ARBITRATION.md)。
+独立信号保真度维度、推定信号的参考分降级、冻结合集上的可复现标注器训练与版本化保真度发布门禁，连同可执行示例，见[保真度治理](docs/FIDELITY_GOVERNANCE.md)。
+带范围约束的 MotionCore 任务、管线、保留来源链的产物与统一 GPU 准入契约，通过明确标记非生产的 mock 适配器验证，见[MotionCore mock 集成](docs/MOTIONCORE_MOCK_INTEGRATION.md)。
+数据集审计看板、数据卡、八维自查、分级授权、客户交付包与显式不可用状态的监控，连同可执行示例，见[交付合规](docs/DELIVERY_COMPLIANCE.md)。
+版本化多模态摄取、v2 真值适配器契约、对齐阈值、接触/滑移判定与未解析证据导出阻断，连同可执行示例，见[多模态证据](docs/MULTIMODAL_EVIDENCE.md)。
+质检工作台的 golden/保真度、模型生命周期、批次/GPU、评审/抽样、交付与多模态面板，以及显式不可用状态与留痕确认流程，见[工作台面板](docs/WORKBENCH_PANELS.md)。
+
+
+
+
+
+
+
+
+
+
 ## 环境要求
 
 - Python 3.11+

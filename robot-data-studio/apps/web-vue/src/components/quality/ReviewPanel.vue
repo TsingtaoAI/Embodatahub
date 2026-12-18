@@ -1,3 +1,172 @@
+<template>
+  <section class="review-panel">
+    <div v-if="requiresRerun">
+      <strong>{{ copy.quality.rerunRequired }}</strong>
+      <p>{{ copy.quality.rerunExplanation }}</p>
+    </div>
+    <Alert
+      v-if="syncWarning"
+      type="warning"
+      :title="copy.review.syncFailedTitle"
+      :description="`${copy.review.syncFailedHint} ${syncWarning}`"
+    />
+    <p>
+      {{ copy.status[quality.status] }} · {{ quality.score == null ? copy.status.unscored : `${Math.round(quality.score * 100)} / 100` }} · {{ quality.source }}
+    </p>
+    <dl>
+      <dt>{{ copy.quality.unifiedScore }}</dt>
+      <dd>{{ scoreText(quality.score) }}</dd>
+      <dt>{{ copy.quality.deterministicScore }}</dt>
+      <dd>{{ scoreText(quality.data_quality_score) }}</dd>
+      <dt>{{ copy.quality.vlmScore }}</dt>
+      <dd>{{ scoreText(quality.task_success_score) }}</dd>
+      <template v-for="(value, name) in quality.per_attribute_scores" :key="name">
+        <dt>{{ String(name).replaceAll('_', ' ') }}</dt><dd>{{ Math.round(value * 100) }}</dd>
+      </template>
+    </dl>
+    <h3>{{ copy.quality.executionFactors }}</h3>
+    <dl v-if="quality.execution_factors">
+      <template v-for="name in executionFactorNames" :key="name">
+        <dt>{{ executionFactorLabel(name) }}</dt>
+        <dd>{{ executionFactorText(quality.execution_factors[name]) }}</dd>
+      </template>
+    </dl>
+    <p v-else>{{ copy.quality.notRecorded }}</p>
+    <h3>{{ copy.quality.issuesFound(quality.findings.length) }}</h3>
+    <p v-if="quality.findings.length === 0">{{ copy.quality.noFindings }}</p>
+    <ul v-else>
+      <li v-for="(finding, index) in quality.findings" :key="`${finding.code}-${finding.message}`">
+        <Button type="link" size="small" @click="() => selectFinding(finding, index)">
+          {{ finding.message }}
+        </Button>
+      </li>
+    </ul>
+    <div class="review-basis">
+      <h3>{{ copy.review.basisTitle }}</h3>
+      <p>{{ copy.review.basisHint }}</p>
+      <p v-if="basisLoading">{{ copy.review.basisLoading }}</p>
+      <Alert
+        v-else-if="basisError"
+        type="warning"
+        :title="copy.review.basisUnavailable"
+        :description="basisError"
+      />
+      <template v-else>
+        <p v-if="basisRows.length === 0">{{ copy.review.noBasisEvents }}</p>
+        <ul v-else class="basis-list">
+          <li v-for="row in basisRows" :key="row.key">
+            <Checkbox
+              :checked="row.eventId ? basisChecked(row.eventId) : false"
+              :disabled="row.legacy || pending"
+              @change="row.eventId ? toggleBasis(row.eventId, $event) : undefined"
+            >
+              {{ row.label }}
+            </Checkbox>
+            <small>{{ row.detail }}</small>
+          </li>
+        </ul>
+        <small v-if="selectedBasisCount">
+          {{ copy.review.selectedBasisCount(selectedBasisCount) }}
+        </small>
+      </template>
+    </div>
+    <div v-if="stage === 'pending' || stage === 'verified'" class="review-actions">
+      <Button v-if="stage === 'pending'" :disabled="pending" @click="emit('review', 'verify')">
+        {{ copy.review.verify }}
+      </Button>
+      <Button v-else :disabled="pending" @click="emit('review', 'approve')">
+        {{ copy.review.approve }}
+      </Button>
+      <Button :disabled="pending" danger @click="emit('review', 'reject')">
+        {{ copy.review.reject }}
+      </Button>
+    </div>
+    <p v-else>{{ stage === 'approved' ? copy.review.stageApproved : copy.review.stageRejected }}</p>
+    <p v-if="entries.length === 0">{{ copy.review.neverReviewed }}</p>
+    <div v-else>
+      <h3>{{ copy.review.trail }}</h3>
+      <div v-for="entry in entries" :key="`${entry.label}-${entry.decision.at}`" class="review-entry">
+        <p>
+          <strong>{{ entry.label }}</strong>
+          {{
+            entry.decision.actor.anonymous
+              ? copy.review.anonymous
+              : entry.decision.actor.name || entry.decision.actor.email || entry.decision.actor.uuid
+          }}
+          <small>{{ new Date(entry.decision.at).toLocaleString() }}</small>
+          <em v-if="entry.decision.note">{{ entry.decision.note }}</em>
+        </p>
+        <div class="decision-trace">
+          <p>
+            <strong>{{ copy.review.basisEvents }}</strong>:
+            <template v-if="entry.decision.basis_events?.length">
+              <span
+                v-for="basis in entry.decision.basis_events"
+                :key="basis.event_id"
+                class="trace-item"
+              >
+                {{ basis.code }} · {{ basis.summary }}
+                <small>{{ basis.event_id }}</small>
+              </span>
+            </template>
+            <span v-else>{{ basisEmptyText(entry.decision) }}</span>
+          </p>
+          <p>
+            <strong>{{ copy.review.producerSnapshots }}</strong>:
+            <template v-if="entry.decision.producer_snapshots?.length">
+              <span
+                v-for="(snapshot, index) in entry.decision.producer_snapshots"
+                :key="`${snapshot.source}-${snapshot.name ?? 'none'}-${index}`"
+                class="trace-item"
+              >
+                {{ producerVersionText(snapshot) }}
+              </span>
+            </template>
+            <span v-else>{{ copy.review.notRecorded }}</span>
+          </p>
+          <p>
+            <strong>{{ copy.review.vlmSnapshot }}</strong>: {{ vlmText(entry.decision.vlm_snapshot) }}
+          </p>
+          <p>
+            <strong>{{ copy.review.effectiveStatus }}</strong>: {{ effectiveStatusText(entry.decision) }}
+          </p>
+          <p>
+            <strong>{{ copy.review.gateDenialReasons }}</strong>: {{ gateReasonsText(entry.decision) }}
+          </p>
+        </div>
+      </div>
+      <small v-if="quality.review?.manual">{{ copy.review.directHint }}</small>
+    </div>
+    <div class="review-cost">
+      <h3>{{ copy.cost.perEpisode }}</h3>
+      <template v-if="quality.cost">
+        <p>
+          <strong>{{ copy.cost.tokens }}</strong>:
+          {{ quality.cost.input_tokens }} in / {{ quality.cost.output_tokens }} out
+        </p>
+        <p>
+          <strong>{{ copy.cost.images }}</strong>: {{ quality.cost.image_count }} ·
+          <strong>{{ copy.cost.duration }}</strong>: {{ quality.cost.duration_seconds }}s
+        </p>
+        <p>
+          <strong>{{ copy.cost.unitPrice }}</strong>:
+          {{ quality.cost.input_price_per_million }} /
+          {{ quality.cost.output_price_per_million }}
+        </p>
+        <p>
+          <strong>{{ copy.cost.total }}</strong>: {{ quality.cost.cost }}
+          <em>(
+          {{ quality.cost.cost_source === "measured" ? copy.cost.measured
+          : quality.cost.cost_source === "estimated" ? copy.cost.estimatedTag
+          : copy.cost.unrecorded }}
+          )</em>
+        </p>
+      </template>
+      <p v-else>{{ copy.cost.unrecorded }}</p>
+    </div>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Alert, Button, Checkbox } from 'antdv-next'
@@ -52,7 +221,7 @@ function selectFinding(finding: QualityFinding, index: number) {
 }
 const stage = computed(() => props.quality.review?.stage ?? 'pending')
 const entries = computed(() => {
-  const result: Array<{ label: string; decision: StageDecision }> = []
+  const result: { label: string; decision: StageDecision }[] = []
   const review = props.quality.review
   if (review?.verification) {
     result.push({
@@ -84,7 +253,7 @@ const entries = computed(() => {
   return result
 })
 
-type BasisRow = {
+interface BasisRow {
   key: string
   eventId: string | null
   label: string
@@ -191,7 +360,7 @@ function effectiveStatusText(decision: StageDecision): string {
 
 function gateReasonsText(decision: StageDecision): string {
   if (decision.gate_denial_reasons === undefined) return props.copy.review.notRecorded
-  if (!decision.gate_denial_reasons.length) return props.copy.review.noneRecorded
+  if (decision.gate_denial_reasons.length === 0) return props.copy.review.noneRecorded
   return decision.gate_denial_reasons.join('; ')
 }
 
@@ -214,175 +383,6 @@ function scoreText(value: number | null): string {
   return value === null ? props.copy.quality.notEvaluated : String(Math.round(value * 100))
 }
 </script>
-
-<template>
-  <section class="review-panel">
-    <div v-if="requiresRerun">
-      <strong>{{ copy.quality.rerunRequired }}</strong>
-      <p>{{ copy.quality.rerunExplanation }}</p>
-    </div>
-    <Alert
-      v-if="syncWarning"
-      type="warning"
-      :title="copy.review.syncFailedTitle"
-      :description="`${copy.review.syncFailedHint} ${syncWarning}`"
-    />
-    <p>
-      {{ copy.status[quality.status] }} · {{ quality.score == null ? copy.status.unscored : `${Math.round(quality.score * 100)} / 100` }} · {{ quality.source }}
-    </p>
-    <dl>
-      <dt>{{ copy.quality.unifiedScore }}</dt>
-      <dd>{{ scoreText(quality.score) }}</dd>
-      <dt>{{ copy.quality.deterministicScore }}</dt>
-      <dd>{{ scoreText(quality.data_quality_score) }}</dd>
-      <dt>{{ copy.quality.vlmScore }}</dt>
-      <dd>{{ scoreText(quality.task_success_score) }}</dd>
-      <template v-for="(value, name) in quality.per_attribute_scores" :key="name">
-        <dt>{{ String(name).replaceAll('_', ' ') }}</dt><dd>{{ Math.round(value * 100) }}</dd>
-      </template>
-    </dl>
-    <h3>{{ copy.quality.executionFactors }}</h3>
-    <dl v-if="quality.execution_factors">
-      <template v-for="name in executionFactorNames" :key="name">
-        <dt>{{ executionFactorLabel(name) }}</dt>
-        <dd>{{ executionFactorText(quality.execution_factors[name]) }}</dd>
-      </template>
-    </dl>
-    <p v-else>{{ copy.quality.notRecorded }}</p>
-    <h3>{{ copy.quality.issuesFound(quality.findings.length) }}</h3>
-    <p v-if="!quality.findings.length">{{ copy.quality.noFindings }}</p>
-    <ul v-else>
-      <li v-for="(finding, index) in quality.findings" :key="`${finding.code}-${finding.message}`">
-        <Button type="link" size="small" @click="selectFinding(finding, index)">
-          {{ finding.message }}
-        </Button>
-      </li>
-    </ul>
-    <div class="review-basis">
-      <h3>{{ copy.review.basisTitle }}</h3>
-      <p>{{ copy.review.basisHint }}</p>
-      <p v-if="basisLoading">{{ copy.review.basisLoading }}</p>
-      <Alert
-        v-else-if="basisError"
-        type="warning"
-        :title="copy.review.basisUnavailable"
-        :description="basisError"
-      />
-      <template v-else>
-        <p v-if="!basisRows.length">{{ copy.review.noBasisEvents }}</p>
-        <ul v-else class="basis-list">
-          <li v-for="row in basisRows" :key="row.key">
-            <Checkbox
-              :checked="row.eventId ? basisChecked(row.eventId) : false"
-              :disabled="row.legacy || pending"
-              @change="row.eventId ? toggleBasis(row.eventId, $event) : undefined"
-            >
-              {{ row.label }}
-            </Checkbox>
-            <small>{{ row.detail }}</small>
-          </li>
-        </ul>
-        <small v-if="selectedBasisCount">
-          {{ copy.review.selectedBasisCount(selectedBasisCount) }}
-        </small>
-      </template>
-    </div>
-    <div v-if="stage === 'pending' || stage === 'verified'" class="review-actions">
-      <Button v-if="stage === 'pending'" :disabled="pending" @click="emit('review', 'verify')">
-        {{ copy.review.verify }}
-      </Button>
-      <Button v-else :disabled="pending" @click="emit('review', 'approve')">
-        {{ copy.review.approve }}
-      </Button>
-      <Button :disabled="pending" danger @click="emit('review', 'reject')">
-        {{ copy.review.reject }}
-      </Button>
-    </div>
-    <p v-else>{{ stage === 'approved' ? copy.review.stageApproved : copy.review.stageRejected }}</p>
-    <p v-if="!entries.length">{{ copy.review.neverReviewed }}</p>
-    <div v-else>
-      <h3>{{ copy.review.trail }}</h3>
-      <div v-for="entry in entries" :key="`${entry.label}-${entry.decision.at}`" class="review-entry">
-        <p>
-          <strong>{{ entry.label }}</strong>
-          {{
-            entry.decision.actor.anonymous
-              ? copy.review.anonymous
-              : entry.decision.actor.name || entry.decision.actor.email || entry.decision.actor.uuid
-          }}
-          <small>{{ new Date(entry.decision.at).toLocaleString() }}</small>
-          <em v-if="entry.decision.note">{{ entry.decision.note }}</em>
-        </p>
-        <div class="decision-trace">
-          <p>
-            <strong>{{ copy.review.basisEvents }}</strong>:
-            <template v-if="entry.decision.basis_events?.length">
-              <span
-                v-for="basis in entry.decision.basis_events"
-                :key="basis.event_id"
-                class="trace-item"
-              >
-                {{ basis.code }} · {{ basis.summary }}
-                <small>{{ basis.event_id }}</small>
-              </span>
-            </template>
-            <span v-else>{{ basisEmptyText(entry.decision) }}</span>
-          </p>
-          <p>
-            <strong>{{ copy.review.producerSnapshots }}</strong>:
-            <template v-if="entry.decision.producer_snapshots?.length">
-              <span
-                v-for="(snapshot, index) in entry.decision.producer_snapshots"
-                :key="`${snapshot.source}-${snapshot.name ?? 'none'}-${index}`"
-                class="trace-item"
-              >
-                {{ producerVersionText(snapshot) }}
-              </span>
-            </template>
-            <span v-else>{{ copy.review.notRecorded }}</span>
-          </p>
-          <p>
-            <strong>{{ copy.review.vlmSnapshot }}</strong>: {{ vlmText(entry.decision.vlm_snapshot) }}
-          </p>
-          <p>
-            <strong>{{ copy.review.effectiveStatus }}</strong>: {{ effectiveStatusText(entry.decision) }}
-          </p>
-          <p>
-            <strong>{{ copy.review.gateDenialReasons }}</strong>: {{ gateReasonsText(entry.decision) }}
-          </p>
-        </div>
-      </div>
-      <small v-if="quality.review?.manual">{{ copy.review.directHint }}</small>
-    </div>
-    <div class="review-cost">
-      <h3>{{ copy.cost.perEpisode }}</h3>
-      <template v-if="quality.cost">
-        <p>
-          <strong>{{ copy.cost.tokens }}</strong>:
-          {{ quality.cost.input_tokens }} in / {{ quality.cost.output_tokens }} out
-        </p>
-        <p>
-          <strong>{{ copy.cost.images }}</strong>: {{ quality.cost.image_count }} ·
-          <strong>{{ copy.cost.duration }}</strong>: {{ quality.cost.duration_seconds }}s
-        </p>
-        <p>
-          <strong>{{ copy.cost.unitPrice }}</strong>:
-          {{ quality.cost.input_price_per_million }} /
-          {{ quality.cost.output_price_per_million }}
-        </p>
-        <p>
-          <strong>{{ copy.cost.total }}</strong>: {{ quality.cost.cost }}
-          <em>(
-          {{ quality.cost.cost_source === "measured" ? copy.cost.measured
-          : quality.cost.cost_source === "estimated" ? copy.cost.estimatedTag
-          : copy.cost.unrecorded }}
-          )</em>
-        </p>
-      </template>
-      <p v-else>{{ copy.cost.unrecorded }}</p>
-    </div>
-  </section>
-</template>
 
 <style scoped>
 .review-panel {

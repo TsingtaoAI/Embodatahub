@@ -192,7 +192,7 @@
                                                         : 'grey-7'
                                                 "
                                                 :label="t('settings.clearSecret')"
-                                                @click="toggleClear(field)"
+                                                @click="() => toggleClear(field)"
                                             />
                                         </div>
                                         <div
@@ -240,7 +240,7 @@
                             color="primary"
                             :label="t('settings.reload')"
                             :disable="saving"
-                            @click="reloadGroup(group)"
+                            @click="() => reloadGroup(group)"
                         />
                         <q-btn
                             unelevated
@@ -252,7 +252,7 @@
                             "
                             :loading="saving"
                             :disable="Object.keys(changedFor(group)).length === 0"
-                            @click="saveGroup(group)"
+                            @click="() => saveGroup(group)"
                         />
                     </q-card-actions>
                 </q-card>
@@ -270,17 +270,18 @@
                     <q-card-section class="row q-col-gutter-md items-start">
                         <div class="col-12 col-md-3">
                             <q-select
+                                v-model="testChannel"
                                 dense
                                 outlined
                                 emit-value
                                 map-options
                                 :label="t('settings.test.channel')"
                                 :options="channelOptions"
-                                v-model="testChannel"
                             />
                         </div>
                         <div class="col-12 col-md-5">
                             <q-input
+                                v-model="testTarget"
                                 dense
                                 outlined
                                 :label="t('settings.test.target')"
@@ -289,7 +290,6 @@
                                         ? t('settings.test.targetSms')
                                         : t('settings.test.targetEmail')
                                 "
-                                v-model="testTarget"
                                 @keyup.enter="sendTest"
                             />
                         </div>

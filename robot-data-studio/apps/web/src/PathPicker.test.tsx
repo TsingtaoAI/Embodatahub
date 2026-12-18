@@ -26,7 +26,7 @@ function listing(overrides: Partial<FsListing> = {}): FsListing {
   return { path: "/samples", parent: "/", entries: [], truncated: false, ...overrides };
 }
 
-function stubFetch(responses: Array<{ status?: number; body: unknown }>) {
+function stubFetch(responses: { status?: number; body: unknown }[]) {
   const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -79,7 +79,7 @@ test("browsing lists entries, walks into a folder and adopts it as the path", as
   await user.click(screen.getByRole("button", { name: copy.pathPicker.browse }));
 
   // 空路径要交给后端落到 samples 目录 —— 前端自己猜 "/" 对用户没有价值。
-  await waitFor(() => expect(calls).toHaveLength(1));
+  await waitFor(() => { expect(calls).toHaveLength(1); });
   expect(calls[0]).toBe("/api/fs/list");
   expect(await screen.findByText(/alpha/)).toBeInTheDocument();
   // 已有映射的 HDF5 要一眼看得出来, 免得用户跑去配第二遍。
@@ -87,7 +87,7 @@ test("browsing lists entries, walks into a folder and adopts it as the path", as
 
   await user.click(screen.getByRole("button", { name: /alpha/ }));
 
-  await waitFor(() => expect(calls).toHaveLength(2));
+  await waitFor(() => { expect(calls).toHaveLength(2); });
   expect(calls[1]).toBe(`/api/fs/list?path=${encodeURIComponent("/samples/alpha")}`);
   expect(await screen.findByText(copy.pathPicker.empty)).toBeInTheDocument();
   // 逛到别的目录不等于选中: 输入框必须等到用户点「选此目录」才改。
@@ -148,12 +148,12 @@ test("the panel opens at the typed path and can walk back up via the breadcrumb"
   renderPicker("/data/private_arm/run_1");
 
   await user.click(screen.getByRole("button", { name: copy.pathPicker.browse }));
-  await waitFor(() => expect(calls).toHaveLength(1));
+  await waitFor(() => { expect(calls).toHaveLength(1); });
   expect(calls[0]).toBe(`/api/fs/list?path=${encodeURIComponent("/data/private_arm/run_1")}`);
 
   await user.click(await screen.findByRole("button", { name: copy.pathPicker.up }));
 
-  await waitFor(() => expect(calls).toHaveLength(2));
+  await waitFor(() => { expect(calls).toHaveLength(2); });
   expect(calls[1]).toBe(`/api/fs/list?path=${encodeURIComponent("/data/private_arm")}`);
   expect(await screen.findByText(/run_1/)).toBeInTheDocument();
 });

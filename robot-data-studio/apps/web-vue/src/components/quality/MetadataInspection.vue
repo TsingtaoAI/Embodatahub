@@ -1,3 +1,30 @@
+<template>
+  <section>
+    <strong>{{ copy.filterDetail.metadataSummary(summary.passed, summary.total) }}</strong>
+    <p>{{ detail.findings.length > 0 ? copy.quality.issuesFound(detail.findings.length) : copy.filterDetail.metadataAllPassed }}</p>
+    <table>
+      <thead>
+        <tr>
+          <th>{{ copy.filterDetail.metadataCheck }}</th>
+          <th>{{ copy.filterDetail.metadataScope }}</th>
+          <th>{{ copy.filterDetail.metadataExpected }}</th>
+          <th>{{ copy.filterDetail.metadataActual }}</th>
+          <th>{{ copy.status.passed }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="(row, index) in rows" :key="index">
+          <td>{{ checkLabel(row) }}</td>
+          <td>{{ row.scope === 'dataset' ? copy.filterDetail.metadataScopeDataset : copy.filterDetail.metadataScopeEpisode }}</td>
+          <td>{{ row.expected ?? '—' }}</td>
+          <td>{{ row.value ?? '—' }} <small v-if="row.detail">{{ copy.filterDetail.metadataDetail }}: {{ row.detail }}</small></td>
+          <td>{{ status(row.status) }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { FilterDetail } from '../../api'
@@ -23,33 +50,6 @@ function checkLabel(row: Record<string, unknown>) {
   return props.copy.filterDetail.metadataChecks[code] ?? String(row.label ?? code)
 }
 </script>
-
-<template>
-  <section>
-    <strong>{{ copy.filterDetail.metadataSummary(summary.passed, summary.total) }}</strong>
-    <p>{{ detail.findings.length ? copy.quality.issuesFound(detail.findings.length) : copy.filterDetail.metadataAllPassed }}</p>
-    <table>
-      <thead>
-        <tr>
-          <th>{{ copy.filterDetail.metadataCheck }}</th>
-          <th>{{ copy.filterDetail.metadataScope }}</th>
-          <th>{{ copy.filterDetail.metadataExpected }}</th>
-          <th>{{ copy.filterDetail.metadataActual }}</th>
-          <th>{{ copy.status.passed }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(row, index) in rows" :key="index">
-          <td>{{ checkLabel(row) }}</td>
-          <td>{{ row.scope === 'dataset' ? copy.filterDetail.metadataScopeDataset : copy.filterDetail.metadataScopeEpisode }}</td>
-          <td>{{ row.expected ?? '—' }}</td>
-          <td>{{ row.value ?? '—' }} <small v-if="row.detail">{{ copy.filterDetail.metadataDetail }}: {{ row.detail }}</small></td>
-          <td>{{ status(row.status) }}</td>
-        </tr>
-      </tbody>
-    </table>
-  </section>
-</template>
 
 <style scoped>
 table { width: 100%; border-collapse: collapse; }

@@ -76,7 +76,7 @@ test('lists alignment models and requests a download', async () => {
   app.mount(host)
   const modelsTab = [...host.querySelectorAll('[role="tab"]')].find((tab) =>
     tab.textContent?.trim() === translations.en.alignment.models,
-  )!
+  )! as HTMLElement
   modelsTab.click()
   await waitForUpdates()
   expect(host.textContent).toContain('CLIP')
@@ -103,7 +103,7 @@ test('removes an installed model and refreshes the model list', async () => {
   const app = createApp(AlignmentPage, { copy: translations.en })
   app.use(VueQueryPlugin)
   app.mount(host)
-  const tab = [...host.querySelectorAll('[role="tab"]')].find((item) => item.textContent?.trim() === translations.en.alignment.models)!
+  const tab = [...host.querySelectorAll('[role="tab"]')].find((item) => item.textContent?.trim() === translations.en.alignment.models)! as HTMLElement
   tab.click()
   await waitForUpdates()
   const remove = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Remove')!

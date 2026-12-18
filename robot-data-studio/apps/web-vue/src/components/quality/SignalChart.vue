@@ -1,36 +1,3 @@
-<script setup lang="ts">
-import { computed } from 'vue'
-import type { FilterDetail } from '../../api'
-import type { SignalHighlightBand } from './signalInterval'
-import { formatSignalWindow } from './signalInterval'
-
-const props = defineProps<{
-  detail: FilterDetail
-  highlight?: SignalHighlightBand | null
-}>()
-const series = computed(() => Object.entries(props.detail.series).slice(0, 3))
-const thresholdNames = computed(() => Object.keys(Object.values(props.detail.thresholds)[0] ?? {}))
-const colors = ['#1677ff', '#dc2626', '#16a34a']
-const highlightLabel = computed(() =>
-  props.highlight ? formatSignalWindow(props.highlight) : '',
-)
-const highlightStartX = computed(() => (props.highlight?.startRatio ?? 0) * 720)
-const highlightEndX = computed(() => (props.highlight?.endRatio ?? 0) * 720)
-const highlightWidth = computed(() => Math.max(highlightEndX.value - highlightStartX.value, 2))
-
-function points(values: number[]) {
-  if (!values.length) return ''
-  const minimum = Math.min(...values)
-  const maximum = Math.max(...values)
-  const span = Math.max(maximum - minimum, 1e-9)
-  return values.map((value, index) => {
-    const x = values.length === 1 ? 0 : index / (values.length - 1) * 720
-    const y = 240 - (value - minimum) / span * 220
-    return `${x.toFixed(1)},${y.toFixed(1)}`
-  }).join(' ')
-}
-</script>
-
 <template>
   <div class="filter-chart">
     <div class="chart-labels">
@@ -79,6 +46,39 @@ function points(values: number[]) {
     </svg>
   </div>
 </template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { FilterDetail } from '../../api'
+import type { SignalHighlightBand } from './signalInterval'
+import { formatSignalWindow } from './signalInterval'
+
+const props = defineProps<{
+  detail: FilterDetail
+  highlight?: SignalHighlightBand | null
+}>()
+const series = computed(() => Object.entries(props.detail.series).slice(0, 3))
+const thresholdNames = computed(() => Object.keys(Object.values(props.detail.thresholds)[0] ?? {}))
+const colors = ['#1677ff', '#dc2626', '#16a34a']
+const highlightLabel = computed(() =>
+  props.highlight ? formatSignalWindow(props.highlight) : '',
+)
+const highlightStartX = computed(() => (props.highlight?.startRatio ?? 0) * 720)
+const highlightEndX = computed(() => (props.highlight?.endRatio ?? 0) * 720)
+const highlightWidth = computed(() => Math.max(highlightEndX.value - highlightStartX.value, 2))
+
+function points(values: number[]) {
+  if (values.length === 0) return ''
+  const minimum = Math.min(...values)
+  const maximum = Math.max(...values)
+  const span = Math.max(maximum - minimum, 1e-9)
+  return values.map((value, index) => {
+    const x = values.length === 1 ? 0 : index / (values.length - 1) * 720
+    const y = 240 - (value - minimum) / span * 220
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+}
+</script>
 
 <style scoped>
 .chart-labels { display: flex; flex-wrap: wrap; gap: 12px; }

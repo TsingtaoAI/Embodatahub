@@ -122,7 +122,14 @@ def evaluate_camera_stream_check(
     identity = (
         None
         if profile is None
-        else CheckIdentity(profile.profile_id, profile.version, profile.content_digest())
+        else CheckIdentity(
+            profile.profile_id,
+            profile.version,
+            profile.content_digest(),
+            dictionary_id=profile.dictionary_id,
+            dictionary_version=profile.dictionary_version,
+            dictionary_digest=profile.dictionary_digest,
+        )
     )
     if profile is None or profile.cameras is None:
         return _unconfigured(identity, scope, "no camera rule section is configured")

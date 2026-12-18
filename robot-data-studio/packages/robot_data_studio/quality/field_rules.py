@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .field_dictionary import DICTIONARY_REFERENCE_KEYS, validate_dictionary_reference
+
 SignalSemantic = Literal["pose", "gripper", "gripper_command"]
 Timebase = Literal["state_action_timestamps", "episode_duration"]
 DeclarationName = Literal["unit", "axis", "extrinsic"]
@@ -297,11 +299,28 @@ class FieldRuleProfile(BaseModel):
     signals: list[SignalRule] | None = Field(default=None, min_length=1)
     metadata: list[FieldMetadataRule] | None = Field(default=None, min_length=1)
     instructions: InstructionRuleProfile | None = None
+    dictionary_id: str | None = None
+    dictionary_version: str | None = None
+    dictionary_digest: str | None = None
 
     @field_validator("profile_id", "version")
     @classmethod
     def _identity_text(cls, value: str) -> str:
         return _text(value, "profile identity")
+
+    @field_validator("dictionary_id", "dictionary_version")
+    @classmethod
+    def _dictionary_identity_text(cls, value: str | None) -> str | None:
+        return None if value is None else _text(value, "dictionary reference")
+
+    @model_validator(mode="after")
+    def _dictionary_reference(self) -> FieldRuleProfile:
+        validate_dictionary_reference(
+            self.dictionary_id,
+            self.dictionary_version,
+            self.dictionary_digest,
+        )
+        return self
 
     @model_validator(mode="after")
     def _has_section(self) -> FieldRuleProfile:
@@ -350,13 +369,17 @@ class FieldRuleProfile(BaseModel):
         return self
 
     def content_digest(self) -> str:
-        payload = json.dumps(
-            self.model_dump(mode="json"),
+        payload = self.model_dump(mode="json")
+        if self.dictionary_id is None:
+            for key in DICTIONARY_REFERENCE_KEYS:
+                payload.pop(key, None)
+        encoded = json.dumps(
+            payload,
             sort_keys=True,
             ensure_ascii=False,
             separators=(",", ":"),
         )
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def configured_checks(self) -> tuple[str, ...]:
         """Return the check identifiers whose rule section is present."""

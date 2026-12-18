@@ -53,7 +53,7 @@ test('falls back to quality page and stored language when opened independently',
   app.mount(host)
   await waitForUpdates()
   expect(host.textContent).toContain('Open a robot dataset')
-  const chineseButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.replace(/\s/g, '') === '中文')!
+  const chineseButton = [...host.querySelectorAll('button')].find((button) => button.textContent?.replaceAll(/\s/g, '') === '中文')!
   chineseButton.click()
   await nextTick()
   expect(storage.get('robot-data-studio-language')).toBe('zh')

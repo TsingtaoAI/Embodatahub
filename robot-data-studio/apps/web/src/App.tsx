@@ -64,7 +64,7 @@ const defaultPath = "";
 const datasetPathPlaceholder = "Enter a local dataset path";
 /** 下拉里只显示末段目录名（完整路径太长且 50 个共享同一前缀），完整路径放在 option value 里 */
 const datasetOptionLabel = (path: string): string =>
-  path.split("/").filter(Boolean).pop() ?? path;
+  path.split("/").findLast(Boolean) ?? path;
 const defaultVlmPrompt =
   "You are an automated robot episode evaluator. Return only JSON with success, score, and reason. Judge whether the task was successfully completed from the visual evidence.";
 
@@ -157,7 +157,7 @@ function issueTabsForQuality(
   quality: EpisodeQualityResult | null,
   filterSummary: FilterSummary | null,
 ) {
-  const labels = new Map(filterSummary?.stages.map((stage) => [stage.id, stage.label]) ?? []);
+  const labels = new Map(filterSummary?.stages.map((stage) => [stage.id, stage.label]));
   const seen = new Set<FilterStageId>();
   return (quality?.findings ?? []).flatMap((finding) => {
     const stageId = filterStageForFindingCode(finding.code);
@@ -172,12 +172,12 @@ function clampPanelWidth(width: number) {
 }
 
 function findingFilters(_copy: Translation) {
-  return [] as Array<{ code: string; label: string }>;
+  return [] as { code: string; label: string }[];
 }
 
 type QualityRuleId = FilterStageId | "task_success";
 
-function dataFilters(copy: Translation): Array<{ id: QualityRuleId; stageId?: FilterStageId; label: string; code: string }> {
+function dataFilters(copy: Translation): { id: QualityRuleId; stageId?: FilterStageId; label: string; code: string }[] {
   return [
     { id: "visual_quality", stageId: "visual_quality", label: copy.filters.visualQuality, code: "visual_quality" },
     { id: "sudden_change", stageId: "sudden_change", label: copy.filters.suddenChange, code: "sudden_change" },
@@ -308,21 +308,21 @@ export default function App() {
   const queryClient = useQueryClient();
   const [language, setLanguageState] = useState<Language>(() => {
     // Check URL param first (from parent iframe), then localStorage
-    const params = new URLSearchParams(window.location.search);
-    const langParam = params.get("lang");
-    if (langParam === "zh" || langParam === "en") return langParam;
+    const params = new URLSearchParams(globalThis.location.search);
+    const langParameter = params.get("lang");
+    if (langParameter === "zh" || langParameter === "en") return langParameter;
     return readStoredLanguage();
   });
   const [rdsPage, setRdsPage] = useState<RdsPage>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const pageParam = params.get("page");
-    if (pageParam && (RDS_PAGES as string[]).includes(pageParam)) return pageParam as RdsPage;
+    const params = new URLSearchParams(globalThis.location.search);
+    const pageParameter = params.get("page");
+    if (pageParameter && (RDS_PAGES as string[]).includes(pageParameter)) return pageParameter as RdsPage;
     return "quality";
   });
 
   /** RSLStudio project UUID passed from parent via URL query param */
   const [projectUuid, setProjectUuid] = useState<string | null>(() => {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(globalThis.location.search);
     return params.get("projectUuid") || null;
   });
   const [projectName, setProjectName] = useState<string>("");
@@ -336,8 +336,8 @@ export default function App() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadFileName, setUploadFileName] = useState("");
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const uploadInputRef = useRef<HTMLInputElement>(null);
-  const uploadFolderInputRef = useRef<HTMLInputElement>(null);
+  const uploadInputReference = useRef<HTMLInputElement>(null);
+  const uploadFolderInputReference = useRef<HTMLInputElement>(null);
 
   const finishUpload = () => {
     setTimeout(() => {
@@ -353,7 +353,7 @@ export default function App() {
     setUploadError(null);
     setUploadFileName(file.name);
     try {
-      const result = await uploadDataset(file, (pct) => setUploadProgress(pct));
+      const result = await uploadDataset(file, (pct) => { setUploadProgress(pct); });
       setPath(result.path);
       setUploadProgress(100);
       finishUpload();
@@ -364,7 +364,7 @@ export default function App() {
   };
 
   const handleUploadFolder = async (fileList: FileList) => {
-    const files = Array.from(fileList);
+    const files = [...fileList];
     if (files.length === 0) return;
     const topFolder = files[0].webkitRelativePath?.split("/")[0] || "dataset";
     setUploading(true);
@@ -372,7 +372,7 @@ export default function App() {
     setUploadError(null);
     setUploadFileName(`${topFolder}/ (${files.length} 个文件)`);
     try {
-      const result = await uploadFolder(files, topFolder, (pct) => setUploadProgress(pct));
+      const result = await uploadFolder(files, topFolder, (pct) => { setUploadProgress(pct); });
       setPath(result.path);
       setUploadProgress(100);
       finishUpload();
@@ -386,7 +386,7 @@ export default function App() {
     event.preventDefault();
     setUploadDragOver(true);
   };
-  const onUploadDragLeave = () => setUploadDragOver(false);
+  const onUploadDragLeave = () => { setUploadDragOver(false); };
   const onUploadDrop = async (event: React.DragEvent) => {
     event.preventDefault();
     setUploadDragOver(false);
@@ -398,11 +398,11 @@ export default function App() {
       if (entry?.isDirectory) {
         // 文件夹拖放 → 使用 folder input 获取完整 FileList 含路径
         const dt = new DataTransfer();
-        for (let i = 0; i < event.dataTransfer.files.length; i++) {
-          dt.items.add(event.dataTransfer.files[i]);
+        for (let index = 0; index < event.dataTransfer.files.length; index++) {
+          dt.items.add(event.dataTransfer.files[index]);
         }
-        if (uploadFolderInputRef.current) {
-          uploadFolderInputRef.current.files = dt.files;
+        if (uploadFolderInputReference.current) {
+          uploadFolderInputReference.current.files = dt.files;
           handleUploadFolder(dt.files);
         }
         return;
@@ -464,34 +464,32 @@ export default function App() {
 
   // Listen for dataset path from parent (via URL query param or postMessage)
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const datasetParam = params.get("dataset");
-    if (datasetParam) {
-      setPath(datasetParam);
+    const params = new URLSearchParams(globalThis.location.search);
+    const datasetParameter = params.get("dataset");
+    if (datasetParameter) {
+      setPath(datasetParameter);
     }
-    const projectUuidParam = params.get("projectUuid");
-    if (projectUuidParam && !projectUuid) {
-      setProjectUuid(projectUuidParam);
+    const projectUuidParameter = params.get("projectUuid");
+    if (projectUuidParameter && !projectUuid) {
+      setProjectUuid(projectUuidParameter);
     }
-    const projectNameParam = params.get("projectName");
-    if (projectNameParam) {
-      setProjectName(projectNameParam);
+    const projectNameParameter = params.get("projectName");
+    if (projectNameParameter) {
+      setProjectName(projectNameParameter);
     }
-    const langParam = params.get("lang");
-    if (langParam === "zh" || langParam === "en") {
-      setLanguage(langParam);
+    const langParameter = params.get("lang");
+    if (langParameter === "zh" || langParameter === "en") {
+      setLanguage(langParameter);
     }
 
     const handleMessage = (event: MessageEvent) => {
-      if (event.data?.type === "rds-parent-origin") {
-        // Parent sent its origin — respond with ready signal
-        if (event.source && "postMessage" in event.source) {
+      if (event.data?.type === "rds-parent-origin" && // Parent sent its origin — respond with ready signal
+        event.source && "postMessage" in event.source) {
           (event.source as Window).postMessage(
             { type: "rds-ready" },
             { targetOrigin: event.origin },
           );
         }
-      }
       if (event.data?.type === "rds-set-token") {
         // Auth token received from parent (reserved for future use)
         console.info("[RDS] Auth token received from parent");
@@ -499,12 +497,12 @@ export default function App() {
     };
 
     window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
+    return () => { window.removeEventListener("message", handleMessage); };
   }, []);
   const setLanguage = (nextLanguage: Language) => {
     setLanguageState(nextLanguage);
-    if (typeof window.localStorage?.setItem === "function") {
-      window.localStorage.setItem(languageStorageKey, nextLanguage);
+    if (typeof globalThis.localStorage?.setItem === "function") {
+      globalThis.localStorage.setItem(languageStorageKey, nextLanguage);
     }
   };
 
@@ -542,11 +540,11 @@ export default function App() {
         ...(vlmSettings.enabled ? ["vlm_failed"] : []),
       ]);
       const savedEnabledStages = value.filter_config?.enabled_filter_stages?.filter(isFilterStageId) ?? defaultEnabledFilterStages;
-      setEnabledFilterStages(Array.from(new Set(
+      setEnabledFilterStages([...new Set(
         configuredKinematics
           ? [...savedEnabledStages, "kinematic_consistency"]
           : savedEnabledStages.filter((stageId) => stageId !== "kinematic_consistency"),
-      )));
+      )]);
       setQualityWeights({ ...defaultQualityWeights });
       setKinematicsConfigured(configuredKinematics);
     },
@@ -592,8 +590,8 @@ export default function App() {
       setExportedResult(null);
       setCleaningProgress(0);
     },
-    onError: () => setCleaningProgress(0),
-    onSettled: () => setCleaningRunScope(null),
+    onError: () => { setCleaningProgress(0); },
+    onSettled: () => { setCleaningRunScope(null); },
   });
   const vlmSettingsMutation = useMutation({
     mutationFn: (settings: VlmSettings) => saveVlmSettings(project!.id, settings),
@@ -617,7 +615,7 @@ export default function App() {
     mutationFn: (episodeIndex: number) => createRecording(project!.id, episodeIndex),
     // 后端返回的是根绝对路径 /api/artifacts/...，必须补上子应用挂载前缀（apiUrl）；
     // 直接用会命中主站 NestJS（版本中间件返 426），Rerun 就取不到 .rrd。
-    onSuccess: ({ recording_url }) => setRecordingUrl(apiUrl(recording_url)),
+    onSuccess: ({ recording_url }) => { setRecordingUrl(apiUrl(recording_url)); },
   });
   const recordingWarmMutation = useMutation({
     mutationFn: (episodeIndex: number) => warmRecording(project!.id, episodeIndex),
@@ -650,17 +648,17 @@ export default function App() {
       }
       return exportDataset(project!.id, episodeIndexes, exportFormat, exportOutputDir);
     },
-    onMutate: () => setExportedResult(null),
-    onSuccess: (result) => setExportedResult(result),
+    onMutate: () => { setExportedResult(null); },
+    onSuccess: (result) => { setExportedResult(result); },
   });
   const montageMutation = useMutation({
     mutationFn: () => {
       if (selected === null) throw new Error("Select an episode first");
       return createMontage(project!.id, selected);
     },
-    onMutate: () => setMontageUrl(null),
+    onMutate: () => { setMontageUrl(null); },
     // 后端返回根绝对 /api/artifacts/...，必须补子应用挂载前缀；直接请求根路径会命中 NestJS 返 426。
-    onSuccess: ({ montage_url }) => setMontageUrl(apiUrl(montage_url)),
+    onSuccess: ({ montage_url }) => { setMontageUrl(apiUrl(montage_url)); },
   });
   const archiveQuery = useQuery({
     queryKey: ["archive", project?.id],
@@ -671,7 +669,7 @@ export default function App() {
     // 归档追平后自动停轮询; 也不需要任何 mutation 回调去手动触发重取。
     refetchInterval: (query) => {
       const accounted = new Set(
-        ((query.state.data as ArchiveState | undefined)?.items ?? []).map((item) => item.episode_index),
+        ((query.state.data)?.items ?? []).map((item) => item.episode_index),
       );
       const pending = (cleaningSummary?.results ?? []).filter(
         (result) => result.status === "passed" && !accounted.has(result.episode_index),
@@ -697,7 +695,7 @@ export default function App() {
         force,
       });
     },
-    onMutate: () => setArchiveRun(null),
+    onMutate: () => { setArchiveRun(null); },
     onSuccess: ({ results }) => {
       setArchiveRun(results);
       queryClient.invalidateQueries({ queryKey: ["archive", project?.id] });
@@ -724,7 +722,7 @@ export default function App() {
   };
 
   const qualityByEpisode = useMemo(
-    () => new Map(cleaningSummary?.results.map((result) => [result.episode_index, result]) ?? []),
+    () => new Map(cleaningSummary?.results.map((result) => [result.episode_index, result])),
     [cleaningSummary],
   );
   const selectedEpisode = useMemo(
@@ -794,7 +792,7 @@ export default function App() {
     }
   }, [vlmSettingsDirty, vlmSettingsQuery.data]);
   useEffect(() => {
-    if (!episodes.length) return;
+    if (episodes.length === 0) return;
     const indexes = episodes.map((episode) => episode.episode_index);
     if (reportEpisodeIndex === null || !indexes.includes(reportEpisodeIndex)) {
       setReportEpisodeIndex(Math.min(...indexes));
@@ -927,7 +925,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "quality"}
             className={rdsPage === "quality" ? "active" : ""}
-            onClick={() => setRdsPage("quality")}
+            onClick={() => { setRdsPage("quality"); }}
           >
             {copy.topbar.qualityInspection}
           </button>
@@ -936,7 +934,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "vlm"}
             className={rdsPage === "vlm" ? "active" : ""}
-            onClick={() => setRdsPage("vlm")}
+            onClick={() => { setRdsPage("vlm"); }}
           >
             {copy.topbar.vlmSettings}
           </button>
@@ -945,7 +943,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "alignment"}
             className={rdsPage === "alignment" ? "active" : ""}
-            onClick={() => setRdsPage("alignment")}
+            onClick={() => { setRdsPage("alignment"); }}
           >
             {copy.topbar.alignment}
           </button>
@@ -954,7 +952,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "import"}
             className={rdsPage === "import" ? "active" : ""}
-            onClick={() => setRdsPage("import")}
+            onClick={() => { setRdsPage("import"); }}
           >
             {copy.topbar.importDataset}
           </button>
@@ -963,7 +961,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "scan"}
             className={rdsPage === "scan" ? "active" : ""}
-            onClick={() => setRdsPage("scan")}
+            onClick={() => { setRdsPage("scan"); }}
           >
             {copy.topbar.scan}
           </button>
@@ -972,7 +970,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "fieldmap"}
             className={rdsPage === "fieldmap" ? "active" : ""}
-            onClick={() => setRdsPage("fieldmap")}
+            onClick={() => { setRdsPage("fieldmap"); }}
           >
             {copy.topbar.fieldMap}
           </button>
@@ -981,7 +979,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "benefit"}
             className={rdsPage === "benefit" ? "active" : ""}
-            onClick={() => setRdsPage("benefit")}
+            onClick={() => { setRdsPage("benefit"); }}
           >
             {copy.topbar.benefit}
           </button>
@@ -990,7 +988,7 @@ export default function App() {
             role="tab"
             aria-selected={rdsPage === "training"}
             className={rdsPage === "training" ? "active" : ""}
-            onClick={() => setRdsPage("training")}
+            onClick={() => { setRdsPage("training"); }}
           >
             {copy.topbar.training}
           </button>
@@ -1000,14 +998,14 @@ export default function App() {
             <button
               type="button"
               className={language === "en" ? "active" : ""}
-              onClick={() => setLanguage("en")}
+              onClick={() => { setLanguage("en"); }}
             >
               {copy.language.english}
             </button>
             <button
               type="button"
               className={language === "zh" ? "active" : ""}
-              onClick={() => setLanguage("zh")}
+              onClick={() => { setLanguage("zh"); }}
             >
               {copy.language.chinese}
             </button>
@@ -1074,14 +1072,14 @@ export default function App() {
             onDrop={onUploadDrop}
           >
             <input
-              ref={uploadInputRef}
+              ref={uploadInputReference}
               type="file"
               accept=".zip,.tar.gz,.tgz,.hdf5,.h5,.zarr.zip"
               hidden
               onChange={onUploadInput}
             />
             <input
-              ref={uploadFolderInputRef}
+              ref={uploadFolderInputReference}
               type="file"
               // @ts-expect-error webkitdirectory 不是标准 DOM 属性
               webkitdirectory=""
@@ -1115,14 +1113,14 @@ export default function App() {
                   <button
                     type="button"
                     className="upload-zone-btn"
-                    onClick={(e) => { e.stopPropagation(); uploadInputRef.current?.click(); }}
+                    onClick={(e) => { e.stopPropagation(); uploadInputReference.current?.click(); }}
                   >
                     📄 选择文件
                   </button>
                   <button
                     type="button"
                     className="upload-zone-btn"
-                    onClick={(e) => { e.stopPropagation(); uploadFolderInputRef.current?.click(); }}
+                    onClick={(e) => { e.stopPropagation(); uploadFolderInputReference.current?.click(); }}
                   >
                     📂 选择文件夹
                   </button>
@@ -1162,7 +1160,7 @@ export default function App() {
               <select
                 aria-label={copy.import.importFormat}
                 value={importFormat}
-                onChange={(event) => setImportFormat(event.target.value)}
+                onChange={(event) => { setImportFormat(event.target.value); }}
               >
                 <option value="auto">{copy.import.autoDetect}</option>
                 {importFormats.map((format) => (
@@ -1173,7 +1171,7 @@ export default function App() {
               </select>
             </label>
             <button
-              onClick={() => importMutation.mutate()}
+              onClick={() => { importMutation.mutate(); }}
               disabled={importMutation.isPending || cleaningMutation.isPending || !path.trim()}
             >
               {importMutation.isPending ? copy.import.scanning : copy.import.importDataset}
@@ -1237,7 +1235,7 @@ export default function App() {
                   onWeightChange={updateRuleWeight}
                   onToggleChecked={toggleCheckedEpisode}
                   onToggleGroupChecked={toggleCheckedEpisodes}
-                  onSelect={(episodeIndex) => selectEpisode(episodeIndex)}
+                  onSelect={(episodeIndex) => { selectEpisode(episodeIndex); }}
                 />
               </div>
             </aside>
@@ -1252,7 +1250,7 @@ export default function App() {
                   <button
                     className="secondary has-progress"
                     disabled={cleaningMutation.isPending}
-                    onClick={() => cleaningMutation.mutate(undefined)}
+                    onClick={() => { cleaningMutation.mutate(); }}
                   >
                     {cleaningMutation.isPending && cleaningRunScope === "dataset"
                       ? copy.viewer.cleaningDataset
@@ -1295,11 +1293,11 @@ export default function App() {
                 onFormatChange={setExportFormat}
                 onOutputDirChange={setExportOutputDir}
                 onScopeChange={setExportScope}
-                onExport={() => exportMutation.mutate(undefined)}
+                onExport={() => { exportMutation.mutate(); }}
                 montagePending={montageMutation.isPending}
                 montageDisabled={montageMutation.isPending || selected === null}
                 montageUrl={montageUrl}
-                onMontage={() => montageMutation.mutate()}
+                onMontage={() => { montageMutation.mutate(); }}
               />
               <ArchivePanel
                 copy={copy}
@@ -1317,7 +1315,7 @@ export default function App() {
                   archiveMissionMutation.mutate(missionUuid);
                 }}
                 onArchive={() =>
-                  archiveMutation.mutate({ episodeIndexes: [...checkedEpisodeIndexes] })
+                  { archiveMutation.mutate({ episodeIndexes: [...checkedEpisodeIndexes] }); }
                 }
               />
               <OperationError error={operationError} />
@@ -1344,22 +1342,22 @@ export default function App() {
                       selectEpisode(episodeIndex);
                     }}
                     onDownload={() =>
-                      downloadCleaningReport(
+                      { downloadCleaningReport(
                         project,
                         episodes,
                         cleaningSummary,
                         filterSummary,
                         reportSignalsQuery.data ?? null,
                         reportSignalsQuery.error,
-                      )
+                      ); }
                     }
                     onExportClean={() =>
-                      exportMutation.mutate(
+                      { exportMutation.mutate(
                         cleaningSummary.results
                           .filter((result) => result.status === "passed")
                           .map((result) => result.episode_index)
                           .sort((left, right) => left - right),
-                      )
+                      ); }
                     }
                   />
                 ) : activeFilterStage ? (
@@ -1373,7 +1371,7 @@ export default function App() {
                             aria-selected={tab.stageId === activeFilterStage}
                             className={tab.stageId === activeFilterStage ? "active" : ""}
                             key={tab.stageId}
-                            onClick={() => setActiveFilterStage(tab.stageId)}
+                            onClick={() => { setActiveFilterStage(tab.stageId); }}
                           >
                             {tab.label}
                           </button>
@@ -1386,8 +1384,8 @@ export default function App() {
                       detail={selectedFilterDetail}
                       pending={filterDetailQuery.isLoading}
                       error={filterDetailQuery.error}
-                      onUrdfUpload={(file) => urdfUploadMutation.mutate(file)}
-                      onConfigSave={(config) => filterConfigMutation.mutate(config)}
+                      onUrdfUpload={(file) => { urdfUploadMutation.mutate(file); }}
+                      onConfigSave={(config) => { filterConfigMutation.mutate(config); }}
                       configSaving={filterConfigMutation.isPending}
                     />
                   </div>
@@ -1549,7 +1547,7 @@ function ExportPanel({
         <select
           aria-label={copy.exportPanel.format}
           value={selectedFormat}
-          onChange={(event) => onFormatChange(event.target.value)}
+          onChange={(event) => { onFormatChange(event.target.value); }}
         >
           {formats.map((format) => (
             <option key={format.id} value={format.id}>
@@ -1564,7 +1562,7 @@ function ExportPanel({
           aria-label={copy.exportPanel.outputFolder}
           value={outputDir}
           placeholder={copy.exportPanel.outputPlaceholder}
-          onChange={(event) => onOutputDirChange(event.target.value)}
+          onChange={(event) => { onOutputDirChange(event.target.value); }}
         />
       </label>
       <label>
@@ -1572,7 +1570,7 @@ function ExportPanel({
         <select
           aria-label={copy.exportPanel.scope}
           value={scope}
-          onChange={(event) => onScopeChange(event.target.value as ExportScope)}
+          onChange={(event) => { onScopeChange(event.target.value as ExportScope); }}
         >
           <option value="selected">{copy.exportPanel.selectedEpisode}</option>
           <option value="all">{copy.exportPanel.allEpisodes}</option>
@@ -1660,7 +1658,7 @@ function ArchivePanel({
           aria-label={copy.archive.mission}
           value={missionUuid ?? ""}
           disabled={missionsPending || missions.length === 0}
-          onChange={(event) => onMissionChange(event.target.value)}
+          onChange={(event) => { onMissionChange(event.target.value); }}
         >
           <option value="">
             {missionsPending ? copy.archive.loadingMissions : copy.archive.chooseMission}
@@ -1776,9 +1774,9 @@ function inferActionRepresentation(schema: FeatureSchema | null, fallback: strin
   return fallback;
 }
 
-function average(values: Array<number | null | undefined>) {
+function average(values: (number | null | undefined)[]) {
   const finite = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-  return finite.length ? finite.reduce((total, value) => total + value, 0) / finite.length : null;
+  return finite.length > 0 ? finite.reduce((total, value) => total + value, 0) / finite.length : null;
 }
 
 function formatDuration(totalSeconds: number) {
@@ -1908,21 +1906,21 @@ function CleaningReportDashboard({
     if (right.score === null) return -1;
     return left.score - right.score || left.episode_index - right.episode_index;
   });
-  const statuses: Array<{ status: CleaningStatus; count: number }> = [
+  const statuses: { status: CleaningStatus; count: number }[] = [
     { status: "passed", count: summary.passed_count },
     { status: "excluded", count: summary.excluded_count },
     { status: "review", count: summary.review_count },
   ];
   const tasks = [...new Set(episodes.flatMap((episode) => episode.tasks).filter(Boolean))];
   const durations = episodes.map((episode) => episode.duration_seconds).sort((left, right) => left - right);
-  const medianDuration = durations.length
+  const medianDuration = durations.length > 0
     ? durations[Math.floor((durations.length - 1) / 2)]
     : 0;
   const cameraFeatures = project.dataset.video_keys
     .map((key) => ({ key, schema: featureSchema(project, key) }))
     .filter(({ schema }) => schema !== null);
   const firstCameraShape = schemaShape(cameraFeatures[0]?.schema ?? null);
-  const cameraSummary = cameraFeatures.length
+  const cameraSummary = cameraFeatures.length > 0
     ? `${cameraFeatures.length} RGB${firstCameraShape ? ` · ${firstCameraShape.replaceAll(/[\[\],]/g, " ").trim().replaceAll(/\s+/g, " × ")}` : ""}`
     : "0";
   const translation = firstSchemaString(action, ["translation", "translation_order", "position_order"]);
@@ -1941,7 +1939,7 @@ function CleaningReportDashboard({
     summary.review_count > 0 ? copy.report.reviewEpisodes(summary.review_count) : null,
     summary.excluded_count > 0 ? copy.report.excludeEpisodes(summary.excluded_count) : null,
     !coordinateFrame || !quaternionOrder ? copy.report.declareSemantics : null,
-  ].filter((value): value is string => Boolean(value));
+  ].filter(Boolean);
 
   const contractRows = [
     [copy.report.actionRepresentation, inferActionRepresentation(action, notDeclared)],
@@ -2021,7 +2019,7 @@ function CleaningReportDashboard({
                   aria-label={`${episodeLabel(result.episode_index)} score ${Math.round(score * 100)} status ${statusLabel(result.status, copy)}`}
                   className={`score-bar ${result.status}`}
                   key={result.episode_index}
-                  onClick={() => onSelect(result.episode_index)}
+                  onClick={() => { onSelect(result.episode_index); }}
                   style={{ "--bar-height": `${Math.max(5, Math.round(score * 100))}%` } as CSSProperties}
                   type="button"
                 >
@@ -2046,7 +2044,7 @@ function CleaningReportDashboard({
                       key={result.episode_index}
                       type="button"
                       aria-label={`${compactEpisodeLabel(result.episode_index)} ${statusLabel(status, copy)}`}
-                      onClick={() => onSelect(result.episode_index)}
+                      onClick={() => { onSelect(result.episode_index); }}
                     >
                       {compactEpisodeLabel(result.episode_index)}
                     </button>
@@ -2093,13 +2091,13 @@ function CleaningReportDashboard({
             <div><dt>{copy.report.cameras}</dt><dd>{cameraSummary}</dd></div>
             <div title={project.dataset.video_keys.join(", ")}>
               <dt>{copy.report.streams}</dt>
-              <dd>{project.dataset.video_keys.length ? project.dataset.video_keys.join(", ") : notDeclared}</dd>
+              <dd>{project.dataset.video_keys.length > 0 ? project.dataset.video_keys.join(", ") : notDeclared}</dd>
             </div>
             <div>
               <dt>{copy.report.episodeLength}</dt>
               <dd>
-                {durations.length
-                  ? `${medianDuration.toFixed(1)}s median · ${durations[0].toFixed(1)}–${durations[durations.length - 1].toFixed(1)}s range`
+                {durations.length > 0
+                  ? `${medianDuration.toFixed(1)}s median · ${durations[0].toFixed(1)}–${durations.at(-1).toFixed(1)}s range`
                   : notDeclared}
               </dd>
             </div>
@@ -2114,7 +2112,7 @@ function CleaningReportDashboard({
           <ReportMetricGroup title={copy.report.motionControl} metrics={motionMetrics} />
           <div className="report-recommendations">
             <h4>{copy.report.recommendedActions}</h4>
-            {(recommendations.length ? recommendations : [copy.report.noActions]).map((recommendation, index) => (
+            {(recommendations.length > 0 ? recommendations : [copy.report.noActions]).map((recommendation, index) => (
               <p key={recommendation}>
                 <span className={index === 1 ? "danger" : index === 0 ? "warning" : ""} aria-hidden="true">•</span>
                 {recommendation}
@@ -2161,9 +2159,9 @@ function ReportSignalCharts({
       <span>{copy.report.reportEpisode}</span>
       <select
         aria-label={copy.report.reportEpisode}
-        disabled={!episodes.length}
+        disabled={episodes.length === 0}
         value={selectedEpisodeIndex ?? ""}
-        onChange={(event) => onEpisodeChange(Number(event.target.value))}
+        onChange={(event) => { onEpisodeChange(Number(event.target.value)); }}
       >
         {[...episodes]
           .sort((left, right) => left.episode_index - right.episode_index)
@@ -2194,7 +2192,7 @@ function ReportSignalCharts({
           ) : error && !signals ? (
             <div className="report-chart-empty error">{copy.report.signalsError}</div>
           ) : signals ? (
-            signals.gripper_series.length ? (
+            signals.gripper_series.length > 0 ? (
               <GripperCurveChart copy={copy} series={signals.gripper_series} />
             ) : (
               <div className="report-chart-empty">
@@ -2398,7 +2396,7 @@ function ChartGrid({
 
 function chartExtent(values: number[], padded: boolean): [number, number] {
   const finite = values.filter(Number.isFinite);
-  if (!finite.length) return [0, 1];
+  if (finite.length === 0) return [0, 1];
   const lower = Math.min(...finite);
   const upper = Math.max(...finite);
   if (lower === upper) {
@@ -2455,12 +2453,12 @@ function ReportMetricGroup({
   metrics,
 }: {
   title: string;
-  metrics: Array<{ metric: string; label: string; score: number }>;
+  metrics: { metric: string; label: string; score: number }[];
 }) {
   return (
     <div className="report-metric-group">
       <h4>{title}</h4>
-      {metrics.length ? metrics.map(({ metric, label, score }) => (
+      {metrics.length > 0 ? metrics.map(({ metric, label, score }) => (
         <p key={metric}><span>{label}</span><strong>{score}</strong></p>
       )) : <p><span>Not evaluated</span><strong>—</strong></p>}
     </div>
@@ -2552,14 +2550,14 @@ function EpisodeNavigation({
             archiveStatus={null}
             active={episode.episode_index === selected}
             checked={checkedEpisodeIndexes.has(episode.episode_index)}
-            onToggleChecked={() => onToggleChecked(episode.episode_index)}
-            onSelect={() => onSelect(episode.episode_index)}
+            onToggleChecked={() => { onToggleChecked(episode.episode_index); }}
+            onSelect={() => { onSelect(episode.episode_index); }}
           />
         ))}
       </>
     );
   }
-  const groups: Array<{ status: CleaningStatus; label: string; episodes: Episode[] }> = [
+  const groups: { status: CleaningStatus; label: string; episodes: Episode[] }[] = [
     { status: "review", label: copy.status.review, episodes: [] },
     { status: "excluded", label: copy.status.excluded, episodes: [] },
     { status: "passed", label: copy.status.passed, episodes: [] },
@@ -2600,11 +2598,11 @@ function EpisodeNavigation({
           checkedEpisodeIndexes={checkedEpisodeIndexes}
           collapsed={collapsedStatusFolders.includes(group.status)}
           onToggleCollapsed={() =>
-            setCollapsedStatusFolders((current) =>
+            { setCollapsedStatusFolders((current) =>
               current.includes(group.status)
                 ? current.filter((status) => status !== group.status)
                 : [...current, group.status],
-            )
+            ); }
           }
           onToggleChecked={onToggleChecked}
           onToggleGroupChecked={onToggleGroupChecked}
@@ -2663,7 +2661,7 @@ function StatusEpisodeFolder({
             checked={allChecked}
             indeterminate={partiallyChecked}
             disabled={episodeIndexes.length === 0}
-            onChange={() => onToggleGroupChecked(episodeIndexes)}
+            onChange={() => { onToggleGroupChecked(episodeIndexes); }}
           />
           <small>{group.episodes.length}</small>
         </div>
@@ -2679,8 +2677,8 @@ function StatusEpisodeFolder({
               archiveStatus={archiveByEpisode.get(episode.episode_index) ?? null}
               active={episode.episode_index === selected}
               checked={checkedEpisodeIndexes.has(episode.episode_index)}
-              onToggleChecked={() => onToggleChecked(episode.episode_index)}
-              onSelect={() => onSelect(episode.episode_index)}
+              onToggleChecked={() => { onToggleChecked(episode.episode_index); }}
+              onSelect={() => { onSelect(episode.episode_index); }}
             />
           ))}
     </section>
@@ -2700,16 +2698,16 @@ function FolderSelectionCheckbox({
   disabled: boolean;
   onChange: () => void;
 }) {
-  const checkboxRef = useRef<HTMLInputElement>(null);
+  const checkboxReference = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (checkboxRef.current) {
-      checkboxRef.current.indeterminate = indeterminate;
+    if (checkboxReference.current) {
+      checkboxReference.current.indeterminate = indeterminate;
     }
   }, [indeterminate]);
   return (
     <label className="folder-check">
       <input
-        ref={checkboxRef}
+        ref={checkboxReference}
         type="checkbox"
         aria-label={`${checked ? "Clear all" : "Select all"} visible ${label} episodes for export`}
         checked={checked}
@@ -2791,7 +2789,7 @@ function SidebarFilters({
         <input
           aria-label={copy.filters.search}
           value={searchQuery}
-          onChange={(event) => onSearchChange(event.target.value)}
+          onChange={(event) => { onSearchChange(event.target.value); }}
           placeholder="#000184"
         />
       </label>
@@ -2802,7 +2800,7 @@ function SidebarFilters({
             <input
               type="checkbox"
               checked={activeFindingFilters.includes(filter.code)}
-              onChange={() => onToggleFindingFilter(filter.code)}
+              onChange={() => { onToggleFindingFilter(filter.code); }}
             />
             {filter.label}
           </label>
@@ -2842,7 +2840,7 @@ function SidebarFilters({
                     aria-label={filter.label}
                     checked={checked}
                     disabled={!configured}
-                    onChange={() => onToggleFindingFilter(filter.code)}
+                    onChange={() => { onToggleFindingFilter(filter.code); }}
                   />
                   <button
                     type="button"
@@ -2860,7 +2858,7 @@ function SidebarFilters({
                   className={`filter-expand-toggle ${expanded ? "expanded" : ""}`}
                   aria-label={`${expanded ? "Collapse" : "Expand"} ${filter.label} weight`}
                   aria-expanded={expanded}
-                  onClick={() => setExpandedWeightStage((current) => (current === filter.id ? null : filter.id))}
+                  onClick={() => { setExpandedWeightStage((current) => (current === filter.id ? null : filter.id)); }}
                 >
                   <span aria-hidden="true">▸</span>
                 </button>
@@ -2876,7 +2874,7 @@ function SidebarFilters({
                     step="0.25"
                     value={weight}
                     disabled={!weightEnabled}
-                    onChange={(event) => onWeightChange(filter.id, Number(event.target.value))}
+                    onChange={(event) => { onWeightChange(filter.id, Number(event.target.value)); }}
                   />
                   <strong>{weight.toFixed(2)}x</strong>
                 </div>
@@ -3078,7 +3076,7 @@ function VisualQualityPanel({
                   title={`${visualIssueLabel(copy, incident.issue)} · ${formatSeconds(incident.start_timestamp)}`}
                   aria-label={`${visualIssueLabel(copy, incident.issue)} ${formatSeconds(incident.start_timestamp)}`}
                   onClick={() => document
-                    .getElementById(`visual-incident-${safeDomId(incident.id)}`)
+                    .querySelector(`#visual-incident-${safeDomId(incident.id)}`)
                     ?.scrollIntoView({ behavior: "smooth", block: "nearest" })}
                 />
               );
@@ -3091,14 +3089,14 @@ function VisualQualityPanel({
         <div className="visual-evidence-toolbar">
           <label>
             <span>{copy.filterDetail.visualCamera}</span>
-            <select value={camera} onChange={(event) => setCamera(event.target.value)}>
+            <select value={camera} onChange={(event) => { setCamera(event.target.value); }}>
               <option value="all">{copy.filterDetail.visualAllCameras}</option>
               {cameras.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
           <label>
             <span>{copy.filterDetail.visualIssueType}</span>
-            <select value={issue} onChange={(event) => setIssue(event.target.value)}>
+            <select value={issue} onChange={(event) => { setIssue(event.target.value); }}>
               <option value="all">{copy.filterDetail.visualAllIssues}</option>
               {issues.map((name) => (
                 <option key={name} value={name}>{visualIssueLabel(copy, name)}</option>
@@ -3130,7 +3128,7 @@ function VisualQualityPanel({
               episodeIndex={detail.episode_index}
               incident={incident}
               failedImages={failedImages}
-              onImageError={(url) => setFailedImages((current) => new Set(current).add(url))}
+              onImageError={(url) => { setFailedImages((current) => new Set(current).add(url)); }}
               onPreview={setPreview}
             />
           ))}
@@ -3142,7 +3140,7 @@ function VisualQualityPanel({
           type="button"
           aria-label={copy.filterDetail.visualMetrics}
           aria-expanded={metricsOpen}
-          onClick={() => setMetricsOpen((open) => !open)}
+          onClick={() => { setMetricsOpen((open) => !open); }}
         >
           <span>{copy.filterDetail.visualMetrics}</span>
           <span>{metricsOpen ? "−" : "+"}</span>
@@ -3152,7 +3150,7 @@ function VisualQualityPanel({
 
       {preview && (
         <div className="visual-lightbox" role="dialog" aria-modal="true" aria-label={preview.alt}>
-          <button type="button" onClick={() => setPreview(null)}>{copy.filterDetail.visualClosePreview}</button>
+          <button type="button" onClick={() => { setPreview(null); }}>{copy.filterDetail.visualClosePreview}</button>
           <img src={preview.url} alt={preview.alt} />
           <strong>{copy.filterDetail.visualFrame} {preview.frame}</strong>
         </div>
@@ -3212,16 +3210,16 @@ function VisualIncidentCard({
               type="button"
               className="visual-evidence-image"
               key={`${frame.frame}-${frame.timestamp}`}
-              onClick={() => onPreview({
+              onClick={() => { onPreview({
                 url: visualEvidenceUrl(projectId, episodeIndex, incident.camera, frame.frame, 1600),
                 alt,
                 frame: frame.frame,
-              })}
+              }); }}
             >
               {failedImages.has(url) ? (
                 <span>{copy.filterDetail.visualImageUnavailable}</span>
               ) : (
-                <img src={url} alt={alt} onError={() => onImageError(url)} />
+                <img src={url} alt={alt} onError={() => { onImageError(url); }} />
               )}
               <small>{copy.filterDetail.visualFrame} {frame.frame}</small>
             </button>
@@ -3239,10 +3237,10 @@ function VisualIncidentCard({
 function VisualMetricsCharts({ detail }: { detail: FilterDetail }) {
   const evidence = detail.visual_quality!;
   const thresholds = detail.thresholds.visual_quality ?? {};
-  const definitions: Array<{
+  const definitions: {
     key: "sharpness" | "brightness" | "contrast";
     thresholds: number[];
-  }> = [
+  }[] = [
     { key: "sharpness", thresholds: [thresholds.blur_laplacian].filter(Number.isFinite) },
     { key: "brightness", thresholds: [thresholds.dark_mean, thresholds.bright_mean].filter(Number.isFinite) },
     { key: "contrast", thresholds: [thresholds.low_contrast_std].filter(Number.isFinite) },
@@ -3295,7 +3293,7 @@ function VisualMetricChart({
     .filter((sample) => sample[metric] !== null)
     .map((sample) => {
       const x = 8 + sample.timestamp / Math.max(duration, 0.001) * 704;
-      return `${x.toFixed(1)},${y(sample[metric] as number).toFixed(1)}`;
+      return `${x.toFixed(1)},${y(sample[metric]!).toFixed(1)}`;
     })
     .join(" ");
   return (
@@ -3338,7 +3336,7 @@ function formatSeconds(value: number) {
 }
 
 function safeDomId(value: string) {
-  return value.replace(/[^a-zA-Z0-9_-]+/g, "-");
+  return value.replaceAll(/[^a-zA-Z0-9_-]+/g, "-");
 }
 
 function KinematicConfigStrip({
@@ -3354,7 +3352,7 @@ function KinematicConfigStrip({
   onConfigSave: (config: Partial<FilterConfig>) => void;
   saving: boolean;
 }) {
-  const parameters = detail.parameters as Record<string, unknown>;
+  const parameters = detail.parameters;
   const [endEffectorLink, setEndEffectorLink] = useState("");
   const [jointNames, setJointNames] = useState("");
   const [jointStateIndices, setJointStateIndices] = useState("");
@@ -3404,7 +3402,7 @@ function KinematicConfigStrip({
         <input
           aria-label={copy.kinematics.endEffectorLink}
           value={endEffectorLink}
-          onChange={(event) => setEndEffectorLink(event.target.value)}
+          onChange={(event) => { setEndEffectorLink(event.target.value); }}
         />
       </label>
       <label>
@@ -3412,7 +3410,7 @@ function KinematicConfigStrip({
         <input
           aria-label={copy.kinematics.jointNames}
           value={jointNames}
-          onChange={(event) => setJointNames(event.target.value)}
+          onChange={(event) => { setJointNames(event.target.value); }}
         />
       </label>
       <label>
@@ -3420,7 +3418,7 @@ function KinematicConfigStrip({
         <input
           aria-label={copy.kinematics.jointStateIndices}
           value={jointStateIndices}
-          onChange={(event) => setJointStateIndices(event.target.value)}
+          onChange={(event) => { setJointStateIndices(event.target.value); }}
         />
       </label>
       <label>
@@ -3428,7 +3426,7 @@ function KinematicConfigStrip({
         <input
           aria-label={copy.kinematics.eefPositionIndices}
           value={eefPositionIndices}
-          onChange={(event) => setEefPositionIndices(event.target.value)}
+          onChange={(event) => { setEefPositionIndices(event.target.value); }}
         />
       </label>
       <label>
@@ -3438,7 +3436,7 @@ function KinematicConfigStrip({
           type="number"
           step="0.01"
           value={positionTolerance}
-          onChange={(event) => setPositionTolerance(event.target.value)}
+          onChange={(event) => { setPositionTolerance(event.target.value); }}
         />
       </label>
       <label className="inline-toggle">
@@ -3446,7 +3444,7 @@ function KinematicConfigStrip({
           aria-label={copy.kinematics.tcpOffset}
           type="checkbox"
           checked={resolveTcpOffset}
-          onChange={(event) => setResolveTcpOffset(event.target.checked)}
+          onChange={(event) => { setResolveTcpOffset(event.target.checked); }}
         />
         <span>{copy.kinematics.tcpOffset}</span>
       </label>
@@ -3514,7 +3512,7 @@ function OrientationPanel({ detail }: { detail: FilterDetail }) {
   );
 }
 
-type MetadataInspectionRow = {
+interface MetadataInspectionRow {
   kind?: string;
   check?: string;
   scope?: string;
@@ -3523,7 +3521,7 @@ type MetadataInspectionRow = {
   expected?: string;
   value?: string;
   detail?: string | null;
-};
+}
 
 function metadataInspectionRows(detail: FilterDetail): MetadataInspectionRow[] {
   return detail.table_rows.filter((row) => row.kind === "inspection") as MetadataInspectionRow[];
@@ -3684,12 +3682,7 @@ function QualityReport({
       <div className="panel-heading">
         <span>{copy.quality.report}</span>
       </div>
-      {!quality ? (
-        <div className="quality-empty">
-          <strong>{copy.quality.notScored}</strong>
-          <p>{copy.quality.runPipeline}</p>
-        </div>
-      ) : (
+      {quality ? (
         <div className="quality-body">
           {requiresRerun && (
             <div className="finding">
@@ -3737,7 +3730,7 @@ function QualityReport({
                     type="button"
                     className="finding finding-button"
                     key={`${finding.code}-${finding.message}`}
-                    onClick={() => onOpenFilter(stageId)}
+                    onClick={() => { onOpenFilter(stageId); }}
                   >
                     {finding.message}
                   </button>
@@ -3773,6 +3766,11 @@ function QualityReport({
                 : copy.archive.archiveEpisode}
             </button>
           </div>
+        </div>
+      ) : (
+        <div className="quality-empty">
+          <strong>{copy.quality.notScored}</strong>
+          <p>{copy.quality.runPipeline}</p>
         </div>
       )}
     </aside>
@@ -3907,15 +3905,15 @@ function ReviewActions({
   return (
     <div className="review-actions">
       {stage === "pending" ? (
-        <button disabled={disabled} onClick={() => onReview("verify")}>
+        <button disabled={disabled} onClick={() => { onReview("verify"); }}>
           {copy.review.verify}
         </button>
       ) : (
-        <button disabled={disabled} onClick={() => onReview("approve")}>
+        <button disabled={disabled} onClick={() => { onReview("approve"); }}>
           {copy.review.approve}
         </button>
       )}
-      <button className="secondary danger" disabled={disabled} onClick={() => onReview("reject")}>
+      <button className="secondary danger" disabled={disabled} onClick={() => { onReview("reject"); }}>
         {copy.review.reject}
       </button>
     </div>
@@ -3925,7 +3923,7 @@ function ReviewActions({
 /** 谁在什么时候核验/批准/驳回了这一集。留痕的全部意义就在这儿。 */
 function ReviewTrail({ copy, review }: { copy: Translation; review: EpisodeReview | null }) {
   // 驳回也占一个槽位, 所以标签要按 action 判 —— 否则「核验栏里写着已核验」会骗人。
-  const entries: Array<{ label: string; decision: StageDecision }> = [];
+  const entries: { label: string; decision: StageDecision }[] = [];
   if (review?.verification) {
     entries.push({
       label:
@@ -3986,7 +3984,7 @@ function VlmSettingsPanel({
   settings: VlmSettings;
   onChange: (settings: VlmSettings) => void;
 }) {
-  const update = (changes: Partial<VlmSettings>) => onChange({ ...settings, ...changes });
+  const update = (changes: Partial<VlmSettings>) => { onChange({ ...settings, ...changes }); };
   return (
     <div className="vlm-popover">
       <label className="checkbox-row">
@@ -3994,7 +3992,7 @@ function VlmSettingsPanel({
           type="checkbox"
           aria-label={copy.vlm.enable}
           checked={settings.enabled}
-          onChange={(event) => update({ enabled: event.target.checked })}
+          onChange={(event) => { update({ enabled: event.target.checked }); }}
         />
         {copy.vlm.enable}
       </label>
@@ -4003,7 +4001,7 @@ function VlmSettingsPanel({
         <select
           aria-label="VLM Provider"
           value={settings.provider}
-          onChange={(event) => update({ provider: event.target.value })}
+          onChange={(event) => { update({ provider: event.target.value }); }}
         >
           <option>OpenAI</option>
           <option>Gemini</option>
@@ -4015,7 +4013,7 @@ function VlmSettingsPanel({
         <input
           aria-label={copy.vlm.modelAria}
           value={settings.model}
-          onChange={(event) => update({ model: event.target.value })}
+          onChange={(event) => { update({ model: event.target.value }); }}
         />
       </label>
       <label>
@@ -4024,7 +4022,7 @@ function VlmSettingsPanel({
           aria-label="VLM API Base URL"
           placeholder="https://api.openai.com/v1"
           value={settings.api_base_url ?? ""}
-          onChange={(event) => update({ api_base_url: event.target.value || null })}
+          onChange={(event) => { update({ api_base_url: event.target.value || null }); }}
         />
       </label>
       <label>
@@ -4034,7 +4032,7 @@ function VlmSettingsPanel({
           type="password"
           placeholder={settings.api_key_configured ? copy.vlm.apiKeyConfiguredPlaceholder : copy.vlm.apiKeyPlaceholder}
           value={settings.api_key ?? ""}
-          onChange={(event) => update({ api_key: event.target.value || null })}
+          onChange={(event) => { update({ api_key: event.target.value || null }); }}
         />
         {settings.api_key_configured && !settings.api_key ? (
           <small>{copy.vlm.apiKeyConfigured}</small>
@@ -4048,7 +4046,7 @@ function VlmSettingsPanel({
           min={1}
           max={12}
           value={settings.sample_frames}
-          onChange={(event) => update({ sample_frames: Number(event.target.value) })}
+          onChange={(event) => { update({ sample_frames: Number(event.target.value) }); }}
         />
       </label>
       <label>
@@ -4056,7 +4054,7 @@ function VlmSettingsPanel({
         <textarea
           aria-label="VLM Prompt"
           value={settings.prompt}
-          onChange={(event) => update({ prompt: event.target.value })}
+          onChange={(event) => { update({ prompt: event.target.value }); }}
         />
       </label>
     </div>

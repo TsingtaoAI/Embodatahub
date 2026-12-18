@@ -90,6 +90,83 @@ def test_missing_required_field_is_reported() -> None:
     assert any("timeline.outcome is required" in error for error in result.errors)
 
 
+def _field_dictionary(**overrides: Any) -> dict[str, Any]:
+    value: dict[str, Any] = {
+        "dictionary_id": "rds-canonical-fields",
+        "dictionary_version": "1.0.0",
+        "dictionary_digest": "a" * 64,
+        "status": "resolved",
+        "limitation": "",
+        "declarations": [
+            {
+                "path": "observation.state",
+                "unit": "rad",
+                "axis": "z",
+                "sampling_rate_hz": 10.0,
+                "action_target": False,
+            },
+            {
+                "path": "action",
+                "unit": "rad",
+                "axis": "z",
+                "sampling_rate_hz": 10.0,
+                "action_target": True,
+            },
+        ],
+    }
+    value.update(overrides)
+    return value
+
+
+def test_optional_field_dictionary_basis_is_accepted() -> None:
+    document = _timeline()
+    document["field_dictionary"] = _field_dictionary()
+    result = validate_document(document)
+    assert result.valid, result.errors
+
+
+def test_field_dictionary_basis_requires_complete_reference_and_explanations() -> None:
+    document = _timeline()
+    document["field_dictionary"] = _field_dictionary(dictionary_digest=None)
+    result = validate_document(document)
+    assert not result.valid
+    assert any("must be provided together" in error for error in result.errors)
+
+    document["field_dictionary"] = _field_dictionary(
+        status="unavailable",
+        limitation="field dictionary reference could not be resolved",
+        declarations=[],
+    )
+    result = validate_document(document)
+    assert result.valid, result.errors
+
+    document["field_dictionary"] = _field_dictionary(
+        status="unavailable",
+        limitation="",
+        declarations=[],
+    )
+    result = validate_document(document)
+    assert not result.valid
+    assert any("must explain a non-resolved dictionary" in error for error in result.errors)
+
+
+def test_field_dictionary_basis_rejects_invalid_declarations() -> None:
+    document = _timeline()
+    declaration = {
+        "path": "observation.state",
+        "unit": "",
+        "axis": "z",
+        "sampling_rate_hz": 0.0,
+        "action_target": "yes",
+    }
+    document["field_dictionary"] = _field_dictionary(declarations=[declaration])
+    result = validate_document(document)
+    assert not result.valid
+    assert any("unit must not be empty" in error for error in result.errors)
+    assert any("sampling_rate_hz must be greater than zero" in error for error in result.errors)
+    assert any("action_target must be a boolean" in error for error in result.errors)
+
+
 def test_inverted_interval_is_rejected() -> None:
     document = _timeline()
     document["stages"][0]["end_seconds"] = -1

@@ -16,7 +16,6 @@ import type {
   EpisodeVideoUrl,
   CleaningStatus,
   ReviewAction,
-  EpisodeQualityResult,
   EpisodeDecisionResult,
   CleaningRun,
   BenefitReport,
@@ -41,12 +40,12 @@ export function listDatasetPaths() {
   return request<string[]>("/api/dataset-paths");
 }
 
-export type DatasetUploadResult = {
+export interface DatasetUploadResult {
   path: string;
   filename: string;
   extracted: boolean;
   format_hint: string | null;
-};
+}
 
 export async function uploadDataset(
   file: File,
@@ -74,18 +73,18 @@ export async function uploadDataset(
         }
       }
     });
-    xhr.addEventListener("error", () => reject(new Error("网络错误，上传失败")));
+    xhr.addEventListener("error", () => { reject(new Error("网络错误，上传失败")); });
     xhr.send(formData);
   });
 }
 
-export type FolderUploadResult = {
+export interface FolderUploadResult {
   path: string;
   filename: string;
   folder: boolean;
   files_saved: number;
   errors: string[] | null;
-};
+}
 
 export async function uploadFolder(
   files: File[],
@@ -94,16 +93,13 @@ export async function uploadFolder(
 ): Promise<FolderUploadResult> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
-    let totalSize = 0;
     for (const file of files) {
-      totalSize += file.size;
       // webkitRelativePath 形如 "topFolder/subdir/file.txt"
       const relPath = file.webkitRelativePath || `${folderName}/${file.name}`;
       formData.append("files", file, relPath);
     }
     const xhr = new XMLHttpRequest();
     xhr.open("POST", apiUrl("/api/datasets/upload-folder"));
-    let uploaded = 0;
     xhr.upload.addEventListener("progress", (event) => {
       if (event.lengthComputable && onProgress) {
         onProgress(Math.round((event.loaded / event.total) * 100));
@@ -121,16 +117,16 @@ export async function uploadFolder(
         }
       }
     });
-    xhr.addEventListener("error", () => reject(new Error("网络错误，上传失败")));
+    xhr.addEventListener("error", () => { reject(new Error("网络错误，上传失败")); });
     xhr.send(formData);
   });
 }
 
-export type DatasetImportMetadata = {
+export interface DatasetImportMetadata {
   scene?: string;
   task_version?: string;
   generator_version?: string;
-};
+}
 
 export function importDataset(
   path: string,
@@ -146,8 +142,8 @@ export function importDataset(
   if (metadata?.generator_version?.trim()) {
     body.generator_version = metadata.generator_version.trim();
   }
-  const queryParams = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
-  return request<Project>(`/api/projects${queryParams}`, {
+  const queryParameters = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
+  return request<Project>(`/api/projects${queryParameters}`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -202,14 +198,14 @@ export function exportDataset(projectId: string, episodeIndexes: number[], forma
   });
 }
 
-export type MissionOption = { uuid: string; name: string };
+export interface MissionOption { uuid: string; name: string }
 
 /** 归档的结局。skipped = 结果没变过, 不必重传。 */
 export type ArchiveItemStatus = "archived" | "failed" | "skipped";
 
 export type ArchiveBundleStatus = "complete" | "incomplete" | "legacy_unverified";
 
-export type ArchiveItem = {
+export interface ArchiveItem {
   episode_index: number;
   status: ArchiveItemStatus;
   filename: string;
@@ -222,10 +218,10 @@ export type ArchiveItem = {
   missing_members?: string[];
   label_version?: string | null;
   label_package_ref?: string | null;
-};
+}
 
 /** 落盘的那一份。字段比 ArchiveItem 多, 因为它是「上次传的到底是哪个文件」的凭据。 */
-export type ArchiveEntry = {
+export interface ArchiveEntry {
   episode_index: number;
   status: "archived" | "failed";
   filename: string;
@@ -242,9 +238,9 @@ export type ArchiveEntry = {
   missing_members: string[];
   label_version: string | null;
   label_package_ref: string | null;
-};
+}
 
-export type ArchiveState = {
+export interface ArchiveState {
   mission_uuid: string | null;
   dataset_name: string;
   items: ArchiveEntry[];
@@ -257,7 +253,7 @@ export type ArchiveState = {
     legacy_unverified: number;
     artifact_completeness: number | null;
   };
-};
+}
 
 export function listProjectMissions(projectId: string, projectUuid?: string | null) {
   const query = projectUuid ? `?project_uuid=${encodeURIComponent(projectUuid)}` : "";
@@ -308,7 +304,7 @@ export function runCleaning(
     body: JSON.stringify({
       pass_threshold: 0.8,
       review_threshold: 0.6,
-      ...(ruleConfig ?? {}),
+      ...ruleConfig,
       ...(vlm ? { vlm: writableVlmSettings(vlm) } : {}),
       ...(episodeIndexes ? { episode_indexes: episodeIndexes } : {}),
     }),
@@ -381,16 +377,16 @@ export function runFilters(projectId: string) {
   return request<FilterRun>(`/api/projects/${projectId}/filters/runs`, { method: "POST" });
 }
 
-export type PipelineProgress = {
+export interface PipelineProgress {
   phase: "cleaning" | "filters";
   completed: number;
   total: number;
-};
+}
 
-export type PipelineRunResult = {
+export interface PipelineRunResult {
   cleaning: CleaningRun;
   filters: FilterRun;
-};
+}
 
 export async function runPipelineStream(
   projectId: string,
@@ -406,7 +402,7 @@ export async function runPipelineStream(
     body: JSON.stringify({
       pass_threshold: 0.8,
       review_threshold: 0.6,
-      ...(ruleConfig ?? {}),
+      ...ruleConfig,
       ...(vlm ? { vlm: writableVlmSettings(vlm) } : {}),
       ...(episodeIndexes ? { episode_indexes: episodeIndexes } : {}),
     }),
@@ -436,26 +432,40 @@ export async function runPipelineStream(
       buffer = buffer.slice(frameEnd + 2);
       const event = parseSseFrame(frame);
       if (event) {
-        if (event.name === "progress") {
+        switch (event.name) {
+        case "progress": {
           onProgress({
             phase: event.data.phase as "cleaning" | "filters",
             completed: Number(event.data.completed),
             total: Number(event.data.total),
           });
-        } else if (event.name === "done") {
+
+        break;
+        }
+        case "done": {
           result = {
             cleaning: event.data.cleaning as CleaningRun,
             filters: event.data.filters as FilterRun,
           };
-        } else if (event.name === "budget_paused") {
+
+        break;
+        }
+        case "budget_paused": {
           paused = {
             message: String(event.data.message ?? "Pipeline paused"),
             estimated_cost: Number(event.data.estimated_cost),
             budget: Number(event.data.budget),
           };
           if (onBudgetPaused) onBudgetPaused(paused);
-        } else if (event.name === "error") {
+
+        break;
+        }
+        case "error": {
           errorMessage = String(event.data.message ?? "Pipeline failed");
+
+        break;
+        }
+        // No default
         }
       }
       frameEnd = buffer.indexOf("\n\n");

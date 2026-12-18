@@ -75,7 +75,7 @@ export default {
     get BACKEND_URL(): string {
         // 始终使用同源相对路径，由 Vite devServer proxy 转发 API 请求到后端
         // 避免 HTTPS 页面直接请求 HTTP 后端导致 Mixed Content 被拦截
-        if (typeof window !== 'undefined') {
+        if (globalThis.window !== undefined) {
             return '';
         }
         const configuredUrl = import.meta.env.BACKEND_URL;
@@ -120,8 +120,8 @@ export default {
         }
 
         // 使用与主页面相同的主机名，支持本地和远程访问
-        if (typeof window !== 'undefined') {
-            const hostname = window.location.hostname;
+        if (globalThis.window !== undefined) {
+            const hostname = globalThis.location.hostname;
             const host = (hostname === 'localhost' || hostname === '127.0.0.1')
                 ? 'localhost'
                 : hostname;
@@ -136,11 +136,11 @@ export default {
      * @example http://localhost:15174/rds-app/
      */
     get RDS_FRONTEND_URL(): string {
-        if (typeof window !== 'undefined') {
+        if (globalThis.window !== undefined) {
             // 生产:子应用由主站 nginx 挂在同源 /rds/ 下;dev:Vue RDS 独立跑在 :15174/rds-app/
-            if (!import.meta.env.DEV) return `${window.location.origin}/rds-app/`;
-            const protocol = window.location.protocol;
-            const hostname = window.location.hostname;
+            if (!import.meta.env.DEV) return `${globalThis.location.origin}/rds-app/`;
+            const protocol = globalThis.location.protocol;
+            const hostname = globalThis.location.hostname;
             // 本地访问用 localhost，远程访问用相同 hostname
             const host = (hostname === 'localhost' || hostname === '127.0.0.1')
                 ? 'localhost'
@@ -154,10 +154,10 @@ export default {
 
     /** @returns URL of the legacy React Robot Data Studio frontend */
     get RDS_REACT_FRONTEND_URL(): string {
-        if (typeof window !== 'undefined') {
-            if (!import.meta.env.DEV) return `${window.location.origin}/rds-react/`;
-            const protocol = window.location.protocol;
-            const hostname = window.location.hostname;
+        if (globalThis.window !== undefined) {
+            if (!import.meta.env.DEV) return `${globalThis.location.origin}/rds-react/`;
+            const protocol = globalThis.location.protocol;
+            const hostname = globalThis.location.hostname;
             const host = (hostname === 'localhost' || hostname === '127.0.0.1')
                 ? 'localhost'
                 : hostname;
@@ -173,11 +173,11 @@ export default {
      * @example https://localhost:5174
      */
     get SPARK_STUDIO_URL(): string {
-        if (typeof window !== 'undefined') {
+        if (globalThis.window !== undefined) {
             // 生产:子应用由主站 nginx 挂在同源 /spark/ 下;dev:Spark 独立跑在 :5174
-            if (!import.meta.env.DEV) return `${window.location.origin}/spark/`;
-            const protocol = window.location.protocol;
-            const hostname = window.location.hostname;
+            if (!import.meta.env.DEV) return `${globalThis.location.origin}/spark/`;
+            const protocol = globalThis.location.protocol;
+            const hostname = globalThis.location.hostname;
             // 本地访问用 localhost，远程访问用相同 hostname
             const host = (hostname === 'localhost' || hostname === '127.0.0.1')
                 ? 'localhost'
@@ -195,11 +195,11 @@ export default {
      * @example https://localhost:8020
      */
     get CLASSROOM_URL(): string {
-        if (typeof window !== 'undefined') {
+        if (globalThis.window !== undefined) {
             // 生产: 同源 /classroom/; dev: 课堂服务直连 :8020 (自带登录页)
-            if (!import.meta.env.DEV) return `${window.location.origin}/classroom/`;
-            const protocol = window.location.protocol;
-            const hostname = window.location.hostname;
+            if (!import.meta.env.DEV) return `${globalThis.location.origin}/classroom/`;
+            const protocol = globalThis.location.protocol;
+            const hostname = globalThis.location.hostname;
             const host = (hostname === 'localhost' || hostname === '127.0.0.1')
                 ? 'localhost'
                 : hostname;

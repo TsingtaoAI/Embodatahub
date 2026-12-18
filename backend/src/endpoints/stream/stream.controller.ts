@@ -2,7 +2,7 @@ import {
     Body, Controller, Get, HttpCode, Param, Post, Sse,
 } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
-import { exec } from 'child_process';
+import { exec } from 'node:child_process';
 import { IsNumber, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Observable, from } from 'rxjs';
 import { map } from 'rxjs/operators';

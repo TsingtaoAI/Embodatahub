@@ -197,8 +197,8 @@ export default defineConfig((/* ctx */) => {
                             process.env.API_PROXY_TARGET ??
                             'http://localhost:3000',
                         changeOrigin: false,
-                        bypass(req: IncomingMessage) {
-                            const accept = req.headers.accept || '';
+                        bypass(request: IncomingMessage) {
+                            const accept = request.headers.accept || '';
                             if (accept.includes('text/html')) {
                                 return '/index.html';
                             }

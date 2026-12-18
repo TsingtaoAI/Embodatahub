@@ -1,3 +1,15 @@
+<template>
+  <label class="dataset-field">
+    <span>{{ label }}</span>
+    <select :aria-label="label" :value="modelValue ?? ''" @change="updateValue">
+      <option value="">—</option>
+      <option v-for="option in options" :key="option" :value="option">
+        {{ option }}
+      </option>
+    </select>
+  </label>
+</template>
+
 <script setup lang="ts">
 defineProps<{
   label: string
@@ -11,18 +23,6 @@ function updateValue(event: Event) {
   emit('update:modelValue', (event.target as HTMLSelectElement).value)
 }
 </script>
-
-<template>
-  <label class="dataset-field">
-    <span>{{ label }}</span>
-    <select :aria-label="label" :value="modelValue ?? ''" @change="updateValue">
-      <option value="">—</option>
-      <option v-for="option in options" :key="option" :value="option">
-        {{ option }}
-      </option>
-    </select>
-  </label>
-</template>
 
 <style scoped>
 .dataset-field {

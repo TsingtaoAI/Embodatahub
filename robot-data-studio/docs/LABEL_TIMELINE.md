@@ -138,7 +138,14 @@ A JSON export package is an object with `manifest`, `timeline` and `sidecar_note
 members. The manifest carries `export_schema_version: "label-timeline-export/v1"`,
 `timeline_schema_version: "label-timeline/v1"`, `format`, `episode_id`, `label_version`,
 `reference`, `producer_identity`, `producer_versions`, `canonical_inputs`,
-`linked_event_ids`, `execution_score`, `evidence_paths` and `annotation_count`.
+`linked_event_ids`, `execution_score`, `evidence_paths`, `annotation_count` and
+`field_dictionary`. `field_dictionary` is `null` when the producer had no dictionary
+context; otherwise it records `dictionary_id`, `dictionary_version`, `dictionary_digest`,
+`status` (`resolved`, `missing_declaration` or `unavailable`), `limitation` and the
+declarations consumed by the producer. Missing or unresolvable declarations make the
+dependent stage/subgoal relations `indeterminate` rather than inventing hard-coded
+values. The LeRobot CSV sidecar carries the same object in its `field_dictionary_json`
+manifest column.
 `annotation_count` counts annotation records excluding the manifest record: stages,
 subgoals, mistakes, recoveries, instruction verifications and the outcome record.
 Serializers omit wall-clock timestamps, so repeated exports of the same package are

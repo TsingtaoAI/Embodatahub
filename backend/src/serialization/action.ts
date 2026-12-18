@@ -61,9 +61,9 @@ export const actionEntityToDto = (action: ActionEntity): ActionDto => {
         auditLogs: (action.auditLogs as unknown as AuditLogDto[]) ?? [],
         createdAt: action.createdAt,
         creator: userEntityToDto(action.creator),
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+
         image: {
-            ...((action.image as DockerImageDto) ?? {}),
+            ...(action.image as DockerImageDto),
             // jsonb column can hold repoDigests: null even though the DTO type says string[]
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
             repoDigests: (action.image as DockerImageDto)?.repoDigests ?? [],

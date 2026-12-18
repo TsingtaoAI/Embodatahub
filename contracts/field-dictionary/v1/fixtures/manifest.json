@@ -1,0 +1,48 @@
+{
+  "fixtures": {
+    "field_dictionary_valid_complete.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "accept"
+    },
+    "field_dictionary_invalid_missing_semantics.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_missing_unit.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_missing_axis.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_missing_sampling_rate.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_missing_range.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_missing_action_target.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_conflicting_unit.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_conflicting_axis.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_inverted_range.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    },
+    "field_dictionary_invalid_nonpositive_sampling_rate.json": {
+      "schema": "field-dictionary.schema.json",
+      "expected": "reject"
+    }
+  }
+}

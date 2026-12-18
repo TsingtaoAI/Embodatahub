@@ -1,3 +1,53 @@
+<template>
+  <section class="visual-quality">
+    <div class="summary">
+      <strong>{{ summary }}</strong>
+      <div class="summary-metrics">
+        <span>{{ copy.filterDetail.visualIssueIntervals(evidence.incidents.length) }}</span>
+        <span>{{ copy.filterDetail.visualAffectedCameras(evidence.affected_camera_count, evidence.camera_count) }}</span>
+        <span>{{ copy.filterDetail.visualSampledFrames(evidence.sampled_frame_count) }}</span>
+        <span>{{ copy.filterDetail.visualFlaggedRate(issueRate) }}</span>
+      </div>
+    </div>
+    <section v-if="evidence.incidents.length > 0" :aria-label="copy.filterDetail.visualTimeline">
+      <h4>{{ copy.filterDetail.visualTimeline }}</h4>
+      <div class="timeline">
+        <button v-for="(incident, incidentIndex) in evidence.incidents" :key="incident.id" type="button" class="marker" :style="markerStyle(incident.start_timestamp, incident.end_timestamp)" :aria-label="`${issueLabel(incident.issue)} ${incident.start_timestamp.toFixed(2)}s`" @click="() => openIncident(incident, incidentIndex)" />
+      </div>
+    </section>
+    <div v-if="evidence.incidents.length > 0" class="filters">
+      <label>{{ copy.filterDetail.visualCamera }}
+        <select v-model="camera"><option value="all">{{ copy.filterDetail.visualAllCameras }}</option><option v-for="name in cameras" :key="name">{{ name }}</option></select>
+      </label>
+      <label>{{ copy.filterDetail.visualIssueType }}
+        <select v-model="issue"><option value="all">{{ copy.filterDetail.visualAllIssues }}</option><option v-for="name in issues" :key="name" :value="name">{{ issueLabel(name) }}</option></select>
+      </label>
+    </div>
+    <p v-for="(row, index) in systemIssues" :key="index">
+      {{ copy.filterDetail.visualSystemIssue }}: {{ row.camera }} · {{ issueLabel(String(row.issue)) }}
+    </p>
+    <p v-if="evidence.incidents.length === 0 && systemIssues.length === 0">{{ copy.filterDetail.visualClean }}</p>
+    <article v-for="(incident, incidentIndex) in visibleIncidents" :id="incidentId(incident.id)" :key="incident.id" class="incident">
+      <strong>{{ incident.camera }} · {{ issueLabel(incident.issue) }}</strong>
+      <p>{{ copy.filterDetail.visualFrame }} {{ incident.start_frame }}–{{ incident.end_frame }} · {{ incident.start_timestamp.toFixed(2) }}–{{ incident.end_timestamp.toFixed(2) }}s · {{ incident.sample_count }} {{ copy.filterDetail.visualSamples }}</p>
+      <button v-for="frame in incident.representative_frames" :key="frame.frame" type="button" @click="() => showPreview(incident, frame, incidentIndex)">
+        <span v-if="failedImages.has(frameUrl(incident.camera, frame.frame, 640))">{{ copy.filterDetail.visualImageUnavailable }}</span>
+        <img v-else :src="frameUrl(incident.camera, frame.frame, 640)" :alt="`${incident.camera} frame ${frame.frame}`" @error="() => markFailed(frameUrl(incident.camera, frame.frame, 640))" />
+        <small>{{ copy.filterDetail.visualFrame }} {{ frame.frame }}</small>
+      </button>
+      <p>{{ copy.filterDetail.visualObserved }}: {{ incident.worst_value }} · {{ copy.filterDetail.visualThreshold }}: {{ incident.threshold }}</p>
+    </article>
+    <section v-if="Object.keys(evidence.metrics).length > 0">
+      <button type="button" :aria-expanded="metricsOpen" @click="metricsOpen = !metricsOpen">{{ copy.filterDetail.visualMetrics }}</button>
+      <VisualMetrics v-if="metricsOpen" :metrics="evidence.metrics" :thresholds="detail.thresholds.visual_quality ?? {}" :duration="evidence.episode_duration_seconds" />
+    </section>
+    <Modal :open="Boolean(preview)" :title="preview?.alt" :footer="null" @cancel="preview = null">
+      <img v-if="preview" :src="preview.url" :alt="preview.alt" class="preview-image" />
+      <p v-if="preview">{{ copy.filterDetail.visualFrame }} {{ preview.frame }}</p>
+    </Modal>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Modal } from 'antdv-next'
@@ -49,11 +99,11 @@ function markFailed(url: string) {
   failedImages.value = new Set(failedImages.value).add(url)
 }
 function incidentId(id: string) {
-  return `visual-incident-${id.replace(/[^a-zA-Z0-9_-]/g, '-')}`
+  return `visual-incident-${id.replaceAll(/[^a-zA-Z0-9_-]/g, '-')}`
 }
 function openIncident(incident: VisualQualityIncident, index: number) {
   emit('select', selectionFromVisualIncident(props.detail, incident, null, index))
-  document.getElementById(incidentId(incident.id))?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  document.querySelector(`#${incidentId(incident.id)}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 }
 function markerStyle(start: number, end: number) {
   const duration = Math.max(evidence.value.episode_duration_seconds, 0.001)
@@ -70,56 +120,6 @@ function showPreview(incident: VisualQualityIncident, frame: { frame: number; ti
   emit('select', selectionFromVisualIncident(props.detail, incident, frame, index))
 }
 </script>
-
-<template>
-  <section class="visual-quality">
-    <div class="summary">
-      <strong>{{ summary }}</strong>
-      <div class="summary-metrics">
-        <span>{{ copy.filterDetail.visualIssueIntervals(evidence.incidents.length) }}</span>
-        <span>{{ copy.filterDetail.visualAffectedCameras(evidence.affected_camera_count, evidence.camera_count) }}</span>
-        <span>{{ copy.filterDetail.visualSampledFrames(evidence.sampled_frame_count) }}</span>
-        <span>{{ copy.filterDetail.visualFlaggedRate(issueRate) }}</span>
-      </div>
-    </div>
-    <section v-if="evidence.incidents.length" :aria-label="copy.filterDetail.visualTimeline">
-      <h4>{{ copy.filterDetail.visualTimeline }}</h4>
-      <div class="timeline">
-        <button v-for="(incident, incidentIndex) in evidence.incidents" :key="incident.id" type="button" class="marker" :style="markerStyle(incident.start_timestamp, incident.end_timestamp)" :aria-label="`${issueLabel(incident.issue)} ${incident.start_timestamp.toFixed(2)}s`" @click="openIncident(incident, incidentIndex)" />
-      </div>
-    </section>
-    <div v-if="evidence.incidents.length" class="filters">
-      <label>{{ copy.filterDetail.visualCamera }}
-        <select v-model="camera"><option value="all">{{ copy.filterDetail.visualAllCameras }}</option><option v-for="name in cameras" :key="name">{{ name }}</option></select>
-      </label>
-      <label>{{ copy.filterDetail.visualIssueType }}
-        <select v-model="issue"><option value="all">{{ copy.filterDetail.visualAllIssues }}</option><option v-for="name in issues" :key="name" :value="name">{{ issueLabel(name) }}</option></select>
-      </label>
-    </div>
-    <p v-for="(row, index) in systemIssues" :key="index">
-      {{ copy.filterDetail.visualSystemIssue }}: {{ row.camera }} · {{ issueLabel(String(row.issue)) }}
-    </p>
-    <p v-if="!evidence.incidents.length && !systemIssues.length">{{ copy.filterDetail.visualClean }}</p>
-    <article v-for="(incident, incidentIndex) in visibleIncidents" :id="incidentId(incident.id)" :key="incident.id" class="incident">
-      <strong>{{ incident.camera }} · {{ issueLabel(incident.issue) }}</strong>
-      <p>{{ copy.filterDetail.visualFrame }} {{ incident.start_frame }}–{{ incident.end_frame }} · {{ incident.start_timestamp.toFixed(2) }}–{{ incident.end_timestamp.toFixed(2) }}s · {{ incident.sample_count }} {{ copy.filterDetail.visualSamples }}</p>
-      <button v-for="frame in incident.representative_frames" :key="frame.frame" type="button" @click="showPreview(incident, frame, incidentIndex)">
-        <span v-if="failedImages.has(frameUrl(incident.camera, frame.frame, 640))">{{ copy.filterDetail.visualImageUnavailable }}</span>
-        <img v-else :src="frameUrl(incident.camera, frame.frame, 640)" :alt="`${incident.camera} frame ${frame.frame}`" @error="markFailed(frameUrl(incident.camera, frame.frame, 640))" />
-        <small>{{ copy.filterDetail.visualFrame }} {{ frame.frame }}</small>
-      </button>
-      <p>{{ copy.filterDetail.visualObserved }}: {{ incident.worst_value }} · {{ copy.filterDetail.visualThreshold }}: {{ incident.threshold }}</p>
-    </article>
-    <section v-if="Object.keys(evidence.metrics).length">
-      <button type="button" :aria-expanded="metricsOpen" @click="metricsOpen = !metricsOpen">{{ copy.filterDetail.visualMetrics }}</button>
-      <VisualMetrics v-if="metricsOpen" :metrics="evidence.metrics" :thresholds="detail.thresholds.visual_quality ?? {}" :duration="evidence.episode_duration_seconds" />
-    </section>
-    <Modal :open="Boolean(preview)" :title="preview?.alt" :footer="null" @cancel="preview = null">
-      <img v-if="preview" :src="preview.url" :alt="preview.alt" class="preview-image" />
-      <p v-if="preview">{{ copy.filterDetail.visualFrame }} {{ preview.frame }}</p>
-    </Modal>
-  </section>
-</template>
 
 <style scoped>
 .summary, .incident { padding: 12px; border: 1px solid #e2e8f0; margin-bottom: 12px; }

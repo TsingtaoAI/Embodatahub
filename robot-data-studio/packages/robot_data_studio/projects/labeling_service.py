@@ -289,6 +289,84 @@ class LabelingBoundaryService:
     def _producer_declaration(self, producer: models.ProducerDeclaration) -> dict[str, Any]:
         return producer.as_dict()
 
+    def _field_dictionary_basis(self, project_id: str) -> models.FieldDictionaryBasis:
+        """Resolve the project's dictionary reference into an annotation basis."""
+        config_getter = getattr(self._projects, "filter_config", None)
+        if not callable(config_getter):
+            return models.FieldDictionaryBasis(
+                None,
+                None,
+                None,
+                "unavailable",
+                "project service cannot supply field rules for annotation production",
+            )
+        config = config_getter(project_id)
+        profile = getattr(config, "field_rules", None)
+        dictionary_id = getattr(profile, "dictionary_id", None)
+        if dictionary_id is None:
+            return models.FieldDictionaryBasis(
+                None,
+                None,
+                None,
+                "unavailable",
+                "no field dictionary reference is configured for annotation production",
+            )
+        dictionary_version = getattr(profile, "dictionary_version", None)
+        dictionary_digest = getattr(profile, "dictionary_digest", None)
+        resolver = getattr(self._projects, "resolve_field_dictionary", None)
+        if not callable(resolver):
+            return models.FieldDictionaryBasis(
+                dictionary_id,
+                dictionary_version,
+                dictionary_digest,
+                "unavailable",
+                "project service cannot resolve field dictionary references",
+            )
+        resolution = resolver(
+            project_id,
+            dictionary_id,
+            dictionary_version,
+            dictionary_digest,
+        )
+        if resolution.dictionary is None:
+            return models.FieldDictionaryBasis(
+                dictionary_id,
+                dictionary_version,
+                dictionary_digest,
+                "unavailable",
+                resolution.error or "field dictionary reference could not be resolved",
+            )
+        dictionary = resolution.dictionary
+        declarations = tuple(
+            models.FieldDeclarationRef(
+                path=declaration.path,
+                unit=declaration.unit,
+                axis=declaration.axis,
+                sampling_rate_hz=declaration.sampling_rate_hz,
+                action_target=declaration.action_target,
+            )
+            for declaration in dictionary.fields
+        )
+        resolved_basis = models.FieldDictionaryBasis(
+            dictionary.dictionary_id,
+            dictionary.version,
+            dictionary.content_digest(),
+            "resolved",
+            "",
+            declarations,
+        )
+        limitation = generator.field_dictionary_limitation(resolved_basis)
+        if limitation is not None:
+            return models.FieldDictionaryBasis(
+                resolved_basis.dictionary_id,
+                resolved_basis.dictionary_version,
+                resolved_basis.dictionary_digest,
+                "missing_declaration",
+                limitation,
+                declarations,
+            )
+        return resolved_basis
+
     def _deterministic_producer(self) -> models.ProducerDeclaration:
         return models.ProducerDeclaration(
             name="deterministic-stage",
@@ -465,7 +543,8 @@ class LabelingBoundaryService:
             )
             for index, task in enumerate(episode.tasks)
         )
-        anchors = generator.derive_stage_anchors(frames)
+        field_basis = self._field_dictionary_basis(project_id)
+        anchors = generator.derive_stage_anchors(frames, field_basis=field_basis)
         semantic_result = semantic or self._semantic_result(
             project_id, episode_index, anchors, frames, declarations
         )
@@ -483,7 +562,12 @@ class LabelingBoundaryService:
             stages = generator.apply_stage_names(
                 stages, anchors, semantic_result.stage_names, producer
             )
-        subgoals = generator.derive_subgoals(anchors, frames, producer)
+        subgoals = generator.derive_subgoals(
+            anchors,
+            frames,
+            producer,
+            field_basis=field_basis,
+        )
         outcome = generator.derive_outcome(subgoals, producer)
         mistakes = generator.annotate_mistakes(
             semantic_result.mistakes if semantic_result.available else (), producer
@@ -521,6 +605,7 @@ class LabelingBoundaryService:
             execution_score=execution,
             linked_event_ids=self._episode_event_ids(project_id, episode_index),
             instruction_verifications=verifications,
+            field_dictionary=field_basis,
         ).as_dict()
         self._attach_evidence_paths(timeline, reader, episode, frames)
 
@@ -630,7 +715,15 @@ class LabelingBoundaryService:
 
     def _iter_annotation_items(self, timeline: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
         items: list[Mapping[str, Any]] = []
-        for key in ("stages", "subgoals", "mistakes", "instruction_verifications"):
+        for key in (
+            "stages",
+            "subgoals",
+            "mistakes",
+            "instruction_verifications",
+            "object_states",
+            "target_frames",
+            "multimodal_evidence",
+        ):
             for item in timeline.get(key) or []:
                 if not isinstance(item, Mapping):
                     continue
@@ -639,6 +732,10 @@ class LabelingBoundaryService:
                     recovery = item.get("recovery")
                     if isinstance(recovery, Mapping):
                         items.append(recovery)
+                if key == "object_states":
+                    for transition in item.get("transitions") or []:
+                        if isinstance(transition, Mapping):
+                            items.append(transition)
         outcome = timeline.get("outcome")
         if isinstance(outcome, Mapping):
             items.append(outcome)
@@ -948,7 +1045,10 @@ class LabelingBoundaryService:
                 )
                 for frame in reader.read_episode_frames(episode_index)
             )
-            anchors = generator.derive_stage_anchors(frames)
+            anchors = generator.derive_stage_anchors(
+                frames,
+                field_basis=self._field_dictionary_basis(project_id),
+            )
             declarations = tuple(
                 instructions.InstructionDeclaration(reference=f"task-{index}", text=task)
                 for index, task in enumerate(episode.tasks)

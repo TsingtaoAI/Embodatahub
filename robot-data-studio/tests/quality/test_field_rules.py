@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from robot_data_studio.projects.service import ProjectService
+from robot_data_studio.quality.field_dictionary import validate_field_dictionary
 from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.filter_models import (
     FilterConfig,
@@ -153,6 +154,60 @@ def test_profile_requires_at_least_one_section() -> None:
         FieldRuleProfile(profile_id="empty", version="1")
 
 
+def test_legacy_profile_digest_stays_stable_without_dictionary_fields() -> None:
+    legacy = FieldRuleProfile.model_validate(
+        {
+            "profile_id": "legacy-profile",
+            "version": "1",
+            "signals": [
+                {
+                    "path": "observation.state",
+                    "semantics": "pose",
+                    "step_threshold": 0.5,
+                }
+            ],
+        }
+    )
+    assert legacy.content_digest() == (
+        "075999541ed2fcde2d88c5ef5cdda6efac8dfd69a4c71582c74ba89b8e889440"
+    )
+    assert legacy.dictionary_id is None
+    assert legacy.dictionary_version is None
+    assert legacy.dictionary_digest is None
+
+
+def test_dictionary_reference_is_linked_to_profile_and_changes_digest() -> None:
+    legacy = valid_profile()
+    bound = valid_profile(
+        dictionary_id="rds-canonical-fields",
+        dictionary_version="1.0.0",
+        dictionary_digest="b" * 64,
+    )
+    assert bound.dictionary_id == "rds-canonical-fields"
+    assert bound.dictionary_version == "1.0.0"
+    assert bound.dictionary_digest == "b" * 64
+    assert bound.content_digest() != legacy.content_digest()
+
+    for overrides in (
+        {"dictionary_id": "rds-canonical-fields"},
+        {"dictionary_version": "1.0.0"},
+        {"dictionary_digest": "b" * 64},
+        {
+            "dictionary_id": "rds-canonical-fields",
+            "dictionary_version": "1.0.0",
+        },
+    ):
+        with pytest.raises(ValueError, match="provided together"):
+            valid_profile(**overrides)
+
+    with pytest.raises(ValueError, match="SHA-256"):
+        valid_profile(
+            dictionary_id="rds-canonical-fields",
+            dictionary_version="1.0.0",
+            dictionary_digest="not-a-digest",
+        )
+
+
 def test_empty_indices_are_rejected() -> None:
     with pytest.raises(ValueError, match="must not be empty"):
         valid_profile(
@@ -174,6 +229,27 @@ def test_documented_profile_examples_validate() -> None:
     assert blocks, "the deterministic checks document must contain a JSON example"
     for block in blocks:
         FieldRuleProfile.model_validate(json.loads(block))
+
+
+def test_documented_profile_example_matches_dictionary_fixture() -> None:
+    document = Path(__file__).resolve().parents[2] / "docs" / "DETERMINISTIC_CHECKS.md"
+    blocks = re.findall(r"```json\n(.*?)```", document.read_text(), re.DOTALL)
+    profiles = [FieldRuleProfile.model_validate(json.loads(block)) for block in blocks]
+    fixture = (
+        Path(__file__).resolve().parents[3]
+        / "contracts"
+        / "field-dictionary"
+        / "v1"
+        / "fixtures"
+        / "field_dictionary_valid_complete.json"
+    )
+    dictionary = validate_field_dictionary(json.loads(fixture.read_text(encoding="utf-8")))
+    referenced = [profile for profile in profiles if profile.dictionary_id is not None]
+    assert referenced, "the documented profile must reference the field dictionary fixture"
+    for profile in referenced:
+        assert profile.dictionary_id == dictionary.dictionary_id
+        assert profile.dictionary_version == dictionary.version
+        assert profile.dictionary_digest == dictionary.content_digest()
 
 
 def test_update_filter_config_applies_the_profile(tmp_path: Path) -> None:
@@ -239,3 +315,57 @@ def test_completed_run_keeps_its_profile_after_config_edit(
         field_rules=valid_profile(version="2")
     )
     assert service.field_rules_snapshot("project-1", run.run_id) == snapshot
+
+
+def test_bound_profile_snapshot_records_dictionary_version_and_digest(
+    tmp_path: Path,
+) -> None:
+    service = ProjectService(tmp_path / "artifacts")
+    bound = valid_profile(
+        dictionary_id="rds-canonical-fields",
+        dictionary_version="1.0.0",
+        dictionary_digest="b" * 64,
+    )
+    run_dir = tmp_path / "artifacts" / "projects" / "project-1" / "filters" / "runs" / "run-1"
+    run_dir.mkdir(parents=True)
+    service._save_field_rules_snapshot("project-1", "run-1", bound)
+    service.project = lambda project_id: object()  # type: ignore[method-assign]
+
+    snapshot = service.field_rules_snapshot("project-1", "run-1")
+    assert snapshot is not None
+    assert snapshot["profile_id"] == "dictionary-v1"
+    assert snapshot["version"] == "1"
+    assert snapshot["digest"] == bound.content_digest()
+    assert snapshot["dictionary_id"] == "rds-canonical-fields"
+    assert snapshot["dictionary_version"] == "1.0.0"
+    assert snapshot["dictionary_digest"] == "b" * 64
+    profile = snapshot["profile"]
+    assert isinstance(profile, dict)
+    assert profile["dictionary_id"] == "rds-canonical-fields"
+    assert FieldRuleProfile.model_validate(profile).content_digest() == snapshot["digest"]
+
+
+def test_legacy_profile_snapshot_without_dictionary_fields_is_readable(
+    tmp_path: Path,
+) -> None:
+    service = ProjectService(tmp_path / "artifacts")
+    service.project = lambda project_id: object()  # type: ignore[method-assign]
+    run_dir = tmp_path / "artifacts" / "projects" / "project-1" / "filters" / "runs" / "legacy-run"
+    run_dir.mkdir(parents=True)
+    legacy = {
+        "profile_id": "legacy-profile",
+        "version": "1",
+        "digest": "a" * 64,
+        "profile": {"profile_id": "legacy-profile", "version": "1"},
+    }
+    snapshot_path = run_dir / "field_rules.json"
+    snapshot_path.write_text(json.dumps(legacy), encoding="utf-8")
+
+    snapshot = service.field_rules_snapshot("project-1", "legacy-run")
+    assert snapshot == {
+        **legacy,
+        "dictionary_id": None,
+        "dictionary_version": None,
+        "dictionary_digest": None,
+    }
+    assert json.loads(snapshot_path.read_text(encoding="utf-8")) == legacy

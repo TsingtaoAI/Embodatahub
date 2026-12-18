@@ -80,7 +80,7 @@ const deleteMissionAction = async (): Promise<void> => {
                         } else if (status === 409) {
                             errorMessage = t('mission.nonEmpty');
                         } else {
-                            // eslint-disable-next-line @typescript-eslint/restrict-template-expressions
+
                             errorMessage = t('mission.serverErrorCode', { code: status });
                         }
                     } else if (error.request) {

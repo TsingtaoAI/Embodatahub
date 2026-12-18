@@ -1,42 +1,3 @@
-<script setup lang="ts">
-import { computed } from 'vue'
-import { Alert, Button, Input, InputNumber, Select, Table } from 'antdv-next'
-import type { TrainingState } from '../api'
-import TrainingLog from '../components/training/TrainingLog.vue'
-import { useTraining } from '../composables/useTraining'
-import type { Translation } from '../i18n'
-
-const props = defineProps<{ copy: Translation; projectId: string | null }>()
-const training = useTraining(computed(() => props.projectId))
-const activeStates: TrainingState[] = ['pending', 'launching', 'running']
-const selectedConfig = computed(
-  () => training.configId.value || training.configs.data.value?.[0]?.config_id || '',
-)
-const actionError = computed(
-  () => training.create.error.value ?? training.stop.error.value ?? training.remove.error.value,
-)
-const configOptions = computed(() =>
-  (training.configs.data.value ?? []).map((config) => ({
-    value: config.config_id,
-    label: config.config_id,
-  })),
-)
-const gpuColumns = computed(() => [
-  { title: props.copy.training.colGpus, key: 'gpu' },
-  { title: props.copy.training.gpuFree, key: 'memory' },
-  { title: props.copy.training.colState, key: 'state' },
-  { title: props.copy.training.colActions, key: 'processes' },
-])
-const jobColumns = computed(() => [
-  { title: props.copy.training.colRun, key: 'run' },
-  { title: props.copy.training.colState, key: 'state' },
-  { title: props.copy.training.colGpus, key: 'gpus' },
-  { title: props.copy.training.colStep, key: 'step' },
-  { title: props.copy.training.colCreated, key: 'created' },
-  { title: props.copy.training.colActions, key: 'actions' },
-])
-</script>
-
 <template>
   <section class="training-page">
     <header>
@@ -70,7 +31,7 @@ const jobColumns = computed(() => [
             <p v-if="record.reason">{{ record.reason }}</p>
           </template>
           <template v-else-if="column.key === 'processes'">
-            {{ record.processes.length ? record.processes.join(', ') : copy.training.gpuProcessNone }}
+            {{ record.processes.length > 0 ? record.processes.join(', ') : copy.training.gpuProcessNone }}
           </template>
         </template>
       </Table>
@@ -129,21 +90,21 @@ const jobColumns = computed(() => [
           <template v-else-if="column.key === 'actions'">
             <Button
               type="link"
-              @click="training.logJobId.value = training.logJobId.value === record.id ? null : record.id"
+              @click="() => training.logJobId.value = training.logJobId.value === record.id ? null : record.id"
               >{{ training.logJobId.value === record.id ? copy.training.logsHide : copy.training.logsShow }}</Button
             >
             <Button
               type="link"
               :disabled="!activeStates.includes(record.state)"
               :loading="training.stop.isPending.value && training.stop.variables.value === record.id"
-              @click="training.stop.mutate(record.id)"
+              @click="() => training.stop.mutate(record.id)"
               >{{ copy.training.stop }}</Button
             >
             <Button
               type="link"
               :disabled="activeStates.includes(record.state)"
               :loading="training.remove.isPending.value && training.remove.variables.value === record.id"
-              @click="training.remove.mutate(record.id)"
+              @click="() => training.remove.mutate(record.id)"
               >{{ copy.training.remove }}</Button
             >
           </template>
@@ -153,6 +114,45 @@ const jobColumns = computed(() => [
     </section>
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Alert, Button, Input, InputNumber, Select, Table } from 'antdv-next'
+import type { TrainingState } from '../api'
+import TrainingLog from '../components/training/TrainingLog.vue'
+import { useTraining } from '../composables/useTraining'
+import type { Translation } from '../i18n'
+
+const props = defineProps<{ copy: Translation; projectId: string | null }>()
+const training = useTraining(computed(() => props.projectId))
+const activeStates: TrainingState[] = ['pending', 'launching', 'running']
+const selectedConfig = computed(
+  () => training.configId.value || training.configs.data.value?.[0]?.config_id || '',
+)
+const actionError = computed(
+  () => training.create.error.value ?? training.stop.error.value ?? training.remove.error.value,
+)
+const configOptions = computed(() =>
+  (training.configs.data.value ?? []).map((config) => ({
+    value: config.config_id,
+    label: config.config_id,
+  })),
+)
+const gpuColumns = computed(() => [
+  { title: props.copy.training.colGpus, key: 'gpu' },
+  { title: props.copy.training.gpuFree, key: 'memory' },
+  { title: props.copy.training.colState, key: 'state' },
+  { title: props.copy.training.colActions, key: 'processes' },
+])
+const jobColumns = computed(() => [
+  { title: props.copy.training.colRun, key: 'run' },
+  { title: props.copy.training.colState, key: 'state' },
+  { title: props.copy.training.colGpus, key: 'gpus' },
+  { title: props.copy.training.colStep, key: 'step' },
+  { title: props.copy.training.colCreated, key: 'created' },
+  { title: props.copy.training.colActions, key: 'actions' },
+])
+</script>
 
 <style scoped>
 .training-page {

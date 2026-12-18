@@ -1,3 +1,16 @@
+<template>
+  <section class="kinematics">
+    <label>{{ copy.kinematics.importUrdf }} <input type="file" accept=".urdf" @change="upload" /></label>
+    <label>{{ copy.kinematics.endEffectorLink }} <Input v-model:value="endEffectorLink" /></label>
+    <label>{{ copy.kinematics.jointNames }} <Input v-model:value="jointNames" /></label>
+    <label>{{ copy.kinematics.jointStateIndices }} <Input v-model:value="jointStateIndices" /></label>
+    <label>{{ copy.kinematics.eefPositionIndices }} <Input v-model:value="eefPositionIndices" /></label>
+    <label>{{ copy.kinematics.tolerance }} <input v-model.number="tolerance" type="number" step="0.01" /></label>
+    <label><input v-model="resolveTcpOffset" type="checkbox" /> {{ copy.kinematics.tcpOffset }}</label>
+    <Button :loading="saving" @click="save">{{ copy.kinematics.saveConfig }}</Button>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { Button, Input } from 'antdv-next'
@@ -46,19 +59,6 @@ function upload(event: Event) {
   if (file) emit('upload', file)
 }
 </script>
-
-<template>
-  <section class="kinematics">
-    <label>{{ copy.kinematics.importUrdf }} <input type="file" accept=".urdf" @change="upload" /></label>
-    <label>{{ copy.kinematics.endEffectorLink }} <Input v-model:value="endEffectorLink" /></label>
-    <label>{{ copy.kinematics.jointNames }} <Input v-model:value="jointNames" /></label>
-    <label>{{ copy.kinematics.jointStateIndices }} <Input v-model:value="jointStateIndices" /></label>
-    <label>{{ copy.kinematics.eefPositionIndices }} <Input v-model:value="eefPositionIndices" /></label>
-    <label>{{ copy.kinematics.tolerance }} <input v-model.number="tolerance" type="number" step="0.01" /></label>
-    <label><input v-model="resolveTcpOffset" type="checkbox" /> {{ copy.kinematics.tcpOffset }}</label>
-    <Button :loading="saving" @click="save">{{ copy.kinematics.saveConfig }}</Button>
-  </section>
-</template>
 
 <style scoped>
 .kinematics { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }

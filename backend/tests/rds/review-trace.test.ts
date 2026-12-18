@@ -197,7 +197,7 @@ describe('RDS review trace DTO and migration', () => {
                 ...dataset,
                 cleaningResults: savedCleaningResults,
             })),
-            delete: jest.fn(async () => undefined),
+            delete: jest.fn(async () => {}),
             save: jest.fn(async (entity: unknown, value: any) => {
                 if (entity === RdsCleaningResultEntity) {
                     savedCleaningResults.splice(0, savedCleaningResults.length, ...value);

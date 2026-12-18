@@ -26,6 +26,10 @@ from robot_data_studio.quality.cross_modal_alignment import (
     CrossModalConfig,
 )
 from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
+from robot_data_studio.quality.field_dictionary import (
+    FieldDictionaryStore,
+    resolve_dictionary_reference,
+)
 from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.filter_models import (
     EpisodeFilterStageStatus,
@@ -132,11 +136,13 @@ class DatasetFilterService:
         *,
         event_context: EventContext | None = None,
         check_store_root: Path | None = None,
+        field_dictionary_store: FieldDictionaryStore | None = None,
     ) -> None:
         self.reader = reader
         self.config = config
         self._event_context = event_context
         self._check_store_root = check_store_root
+        self._field_dictionary_store = field_dictionary_store
         self._last_check_events: tuple[dict[str, Any], ...] = ()
         self._sampled_video_cache: dict[VisualSampleCacheKey, list[np.ndarray]] = {}
         self._episode_frame_cache: dict[int, list] = {}
@@ -279,12 +285,24 @@ class DatasetFilterService:
                         )
                 if on_progress is not None:
                     on_progress(total_episodes + index, total_units)
+            resolution = (
+                resolve_dictionary_reference(
+                    self._field_dictionary_store,
+                    check_profile.dictionary_id,
+                    check_profile.dictionary_version,
+                    check_profile.dictionary_digest,
+                )
+                if check_profile is not None
+                else None
+            )
             composition = run_deterministic_checks(
                 check_profile,
                 check_data,
                 store=check_store,
                 context=check_context,
                 episode_errors=check_errors,
+                field_dictionary=None if resolution is None else resolution.dictionary,
+                dictionary_error=None if resolution is None else resolution.error,
             )
             checks = list(composition.checks)
             self._last_check_events = composition.events

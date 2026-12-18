@@ -88,7 +88,7 @@
                                     :label="t('openDatasets.download')"
                                     :loading="busyRepo === item.repo_id"
                                     :disable="starting || hasActive(item.repo_id)"
-                                    @click="startJob(item.repo_id)"
+                                    @click="() => startJob(item.repo_id)"
                                 />
                                 <span
                                     v-if="activeFor(item.repo_id)"
@@ -142,7 +142,7 @@
             </div>
 
             <q-banner
-                v-if="!jobs.length"
+                v-if="jobs.length === 0"
                 class="bg-grey-2 q-mt-sm"
                 rounded
             >
@@ -195,7 +195,7 @@
                             size="sm"
                             :label="t('openDatasets.importQc')"
                             :loading="importing === job.id"
-                            @click="importJob(job)"
+                            @click="() => importJob(job)"
                         />
                         <q-btn
                             v-else-if="job.project_id"
@@ -203,7 +203,7 @@
                             color="primary"
                             size="sm"
                             :label="t('openDatasets.openProject')"
-                            @click="openProject(job)"
+                            @click="() => openProject(job)"
                         />
                     </div>
                 </q-card-section>
@@ -336,8 +336,8 @@ async function loadCatalog(): Promise<void> {
     try {
         const response = await axiosInstance.get<CatalogItem[]>(`${RDS_API}/catalog`);
         catalog.value = response.data;
-    } catch (cause) {
-        error.value = errorDetail(cause);
+    } catch (error_) {
+        error.value = errorDetail(error_);
     }
 }
 
@@ -345,17 +345,16 @@ async function refreshJobs(): Promise<void> {
     try {
         const response = await axiosInstance.get<DownloadJob[]>(`${RDS_API}/jobs`);
         jobs.value = response.data;
-    } catch (cause) {
-        error.value = errorDetail(cause);
+    } catch (error_) {
+        error.value = errorDetail(error_);
     }
 }
 
 function schedulePoll(): void {
     if (pollTimer) clearTimeout(pollTimer);
     if (!jobs.value.some(isActive)) return;
-    pollTimer = setTimeout(async () => {
-        await refreshJobs();
-        schedulePoll();
+    pollTimer = setTimeout(() => {
+        void refreshJobs().then(schedulePoll);
     }, POLL_INTERVAL_MS);
 }
 
@@ -378,8 +377,8 @@ async function startJob(repo: string): Promise<void> {
         repoId.value = '';
         await refreshJobs();
         schedulePoll();
-    } catch (cause) {
-        error.value = errorDetail(cause);
+    } catch (error_) {
+        error.value = errorDetail(error_);
     } finally {
         starting.value = false;
         busyRepo.value = null;
@@ -399,8 +398,8 @@ async function importJob(job: DownloadJob): Promise<void> {
         );
         job.project_id = response.data.id;
         openProject(job);
-    } catch (cause) {
-        error.value = errorDetail(cause);
+    } catch (error_) {
+        error.value = errorDetail(error_);
     } finally {
         importing.value = null;
     }

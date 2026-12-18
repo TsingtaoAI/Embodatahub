@@ -35,7 +35,6 @@ function mountPanel(
 
 function entry(overrides: Partial<ArchiveEntry> & Pick<ArchiveEntry, 'episode_index'>): ArchiveEntry {
   return {
-    episode_index: overrides.episode_index,
     status: 'archived',
     filename: 'data_ep000000.hdf5',
     mission_uuid: 'mission-1',
@@ -44,8 +43,6 @@ function entry(overrides: Partial<ArchiveEntry> & Pick<ArchiveEntry, 'episode_in
     source_updated_at: '2026-01-01T00:00:00Z',
     archived_at: '2026-01-01T00:00:00Z',
     error: null,
-    provenanceSha256: 'a'.repeat(64),
-    qualityVersion: 'quality-rules-v3',
     bundle_ref: 'projects/p/archive-evidence/bundle-1.json',
     bundle_sha256: 'b'.repeat(64),
     bundle_status: 'complete',

@@ -46,9 +46,9 @@ export function readSetting(key: string): {
     if (fromDb !== undefined) {
         return { value: fromDb, source: 'db' };
     }
-    const fromEnv = (process.env[spec?.env ?? ''] ?? '').trim();
-    if (fromEnv) {
-        return { value: fromEnv, source: 'env' };
+    const fromEnvironment = (process.env[spec?.env ?? ''] ?? '').trim();
+    if (fromEnvironment) {
+        return { value: fromEnvironment, source: 'env' };
     }
     return { value: spec?.default ?? '', source: 'default' };
 }
@@ -199,21 +199,17 @@ export class SettingsService {
 
         const secret = spec.type === 'secret';
         const stored = secret ? encrypt(raw) : raw;
-        if (existing) {
-            await this.repository.update(
+        await (existing ? this.repository.update(
                 { uuid: existing.uuid },
                 { value: stored, secret, updatedBy: actorUuid },
-            );
-        } else {
-            await this.repository.save(
+            ) : this.repository.save(
                 this.repository.create({
                     key: spec.key,
                     value: stored,
                     secret,
                     updatedBy: actorUuid,
                 }),
-            );
-        }
+            ));
         cache.set(spec.key, raw);
         // 只记 key 不记值 —— 日志会被看到, 密钥不该进去
         this.logger.log(`设置 ${spec.key} 已由 ${actorUuid} 更新`);

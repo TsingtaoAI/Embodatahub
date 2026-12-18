@@ -8,11 +8,11 @@ import {
     type SidecarNotesResponse,
 } from '../api';
 
-type ScopedSidecarNotes = {
+interface ScopedSidecarNotes {
     projectId: string;
     episodeIndex: number | null;
     response: SidecarNotesResponse;
-};
+}
 
 class ScopedSidecarNotesError extends Error {
     readonly projectId: string;
@@ -117,8 +117,7 @@ export function useSidecarNotes(
     const datasetData = computed<SidecarNotesResponse | null>(() => {
         const entry = datasetQuery.data.value;
         if (
-            !entry ||
-            entry.projectId !== projectId.value ||
+            entry?.projectId !== projectId.value ||
             entry.episodeIndex !== null
         ) {
             return null;
@@ -129,8 +128,7 @@ export function useSidecarNotes(
     const episodeData = computed<SidecarNotesResponse | null>(() => {
         const entry = episodeQuery.data.value;
         if (
-            !entry ||
-            entry.projectId !== projectId.value ||
+            entry?.projectId !== projectId.value ||
             entry.episodeIndex !== episodeIndex.value
         ) {
             return null;

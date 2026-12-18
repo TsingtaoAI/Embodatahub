@@ -1,19 +1,3 @@
-<script setup lang="ts">
-import { ref } from 'vue'
-import { Button, Input } from 'antdv-next'
-import type { Translation } from '../i18n'
-import DirectoryPickerDialog from './DirectoryPickerDialog.vue'
-
-defineProps<{ modelValue: string; label: string; copy: Translation }>()
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
-const isDialogOpen = ref(false)
-
-function selectPath(path: string) {
-  emit('update:modelValue', path)
-  isDialogOpen.value = false
-}
-</script>
-
 <template>
   <div class="path-picker">
     <label>
@@ -36,6 +20,22 @@ function selectPath(path: string) {
     />
   </div>
 </template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import { Button, Input } from 'antdv-next'
+import type { Translation } from '../i18n'
+import DirectoryPickerDialog from './DirectoryPickerDialog.vue'
+
+defineProps<{ modelValue: string; label: string; copy: Translation }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const isDialogOpen = ref(false)
+
+function selectPath(path: string) {
+  emit('update:modelValue', path)
+  isDialogOpen.value = false
+}
+</script>
 
 <style scoped>
 .path-picker {

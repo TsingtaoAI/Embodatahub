@@ -82,7 +82,7 @@ describe('settings/crypto', () => {
             const payload = encrypt('tamper-tag');
             const parts = payload.split(':');
             const tag = parts[2];
-            parts[2] = (tag[0] === 'A' ? 'B' : 'A') + tag.slice(1);
+            parts[2] = (tag.startsWith('A') ? 'B' : 'A') + tag.slice(1);
             expect(() => decrypt(parts.join(':'))).toThrow();
         });
 

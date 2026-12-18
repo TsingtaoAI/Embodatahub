@@ -121,7 +121,7 @@ test('downloads the signed URL returned by the cost-table metadata endpoint', as
 
   expect(api.getCostTable).toHaveBeenCalledWith('project', 'json')
   expect(anchorClick).toHaveBeenCalledTimes(1)
-  const anchor = anchorClick.mock.instances[0] as HTMLAnchorElement
+  const anchor = anchorClick.mock.instances[0] as unknown as HTMLAnchorElement
   expect(anchor.getAttribute('href')).toBe(signedUrl)
   expect(anchor.getAttribute('download')).toBe('cost-table-project.json')
   app.unmount()

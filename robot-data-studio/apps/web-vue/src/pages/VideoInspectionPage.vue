@@ -1,3 +1,213 @@
+<template>
+  <section class="video-inspection-page">
+    <div class="batch-history-panel">
+      <div class="batch-history-heading">
+        <div>
+          <h3>{{ copy.video.batchHistoryTitle }}</h3>
+          <p>{{ copy.video.batchHistoryDescription }}</p>
+        </div>
+        <div class="history-actions">
+          <Input
+            v-model:value="batchSearch"
+            class="search-input"
+            :placeholder="copy.video.searchBatch"
+            allow-clear
+          />
+          <Button type="primary" :disabled="busy" @click="uploadDialogOpen = true">
+            {{ copy.video.uploadVideo }}
+          </Button>
+          <Button :loading="batchHistory.isFetching.value" @click="batchHistory.refetch()">
+            {{ copy.video.refresh }}
+          </Button>
+        </div>
+      </div>
+      <Table
+        v-if="filteredBatches.length > 0"
+        class="batch-history-table"
+        size="small"
+        :columns="batchColumns"
+        :data-source="filteredBatches"
+        :row-key="(record) => record.batch.id"
+        :pagination="{ pageSize: 5, size: 'small' }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'uploadedAt'">
+            {{ formatDate(record.batch.created_at) }}
+          </template>
+          <template v-else-if="column.key === 'inspectionProgress'">
+            {{ batchSummary(record) }}
+          </template>
+          <template v-else-if="column.key === 'itemCount'">
+            {{ record.item_count }} {{ copy.video.videoCount }}
+            <span v-if="record.file_issue_count" class="muted-value">
+              · {{ record.file_issue_count }} {{ copy.video.fileIssues }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'openBatch'">
+            <Button type="link" size="small" @click="() => openBatch(record.batch.id)">
+              {{ copy.video.viewResults }}
+            </Button>
+          </template>
+        </template>
+      </Table>
+      <div v-else class="batch-history-empty">
+        {{ batchSearch ? copy.video.noMatchingBatches : copy.video.noUploadHistory }}
+      </div>
+    </div>
+
+    <Drawer
+      :open="Boolean(selectedBatchId)"
+      :title="copy.video.resultsTitle"
+      size="large"
+      :z-index="3100"
+      :destroy-on-hidden="false"
+      @close="closeBatch"
+    >
+      <div class="results-panel">
+        <div class="results-heading">
+          <div>
+            <p>
+              {{ selectedBatchId ? activeBatch.data.value?.batch.display_name : copy.video.resultsDescription }}
+              <span v-if="selectedBatchId && activeBatch.data.value">
+                · {{ activeBatch.data.value.batch.uploaded_by }} · {{ formatDate(activeBatch.data.value.batch.created_at) }}
+              </span>
+            </p>
+          </div>
+          <div class="results-actions">
+            <Input v-model:value="search" class="search-input" :placeholder="copy.video.searchVideo" allow-clear />
+          </div>
+        </div>
+
+        <Alert class="workflow-hint" type="info" :show-icon="false" :title="copy.video.workflowHint" />
+        <Alert
+          v-if="activeBatch.error.value"
+          type="error"
+          :title="activeBatch.error.value instanceof Error ? activeBatch.error.value.message : String(activeBatch.error.value)"
+        />
+
+        <div class="archive-section">
+          <div class="archive-intro">
+            <strong>{{ copy.video.archiveTargetTitle }}</strong>
+            <span>{{ copy.video.archiveTargetDescription }}</span>
+          </div>
+          <div class="archive-controls">
+            <Button
+              type="primary"
+              :disabled="!selectedRowsHaveTargets"
+              :loading="archiveMutation.isPending.value"
+              @click="archiveMutation.mutate()"
+            >
+              {{ copy.video.archive }} ({{ selectedCount }})
+            </Button>
+          </div>
+        </div>
+        <Alert v-if="archiveMutation.error.value" type="error" :title="archiveMutation.error.value.message" />
+        <Alert v-if="batchErrors.length > 0" type="warning" :title="batchErrors.join('；')" />
+        <Alert
+          v-for="issue in activeBatch.data.value?.batch.file_issues ?? []"
+          :key="`${issue.relative_path}:${issue.created_at}`"
+          type="warning"
+          :title="`${issue.relative_path}: ${issue.message}`"
+        />
+        <Alert v-for="row in rows.filter((item) => item.error)" :key="row.key" type="error" :title="`${row.relativePath}: ${row.error}`" />
+
+        <Progress v-if="busy && folderFiles.length > 0" :percent="folderProgress" />
+        <Table
+          v-if="tableRows.length > 0"
+          class="results-table"
+          :columns="columns"
+          :data-source="filteredRows"
+          :row-selection="rowSelection"
+          :row-key="'key'"
+          :scroll="{ x: 1306 }"
+          :pagination="{ pageSize: 20 }"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'relativePath'">
+              <span class="video-path" :title="record.relativePath">{{ record.relativePath }}</span>
+            </template>
+            <template v-else-if="column.key === 'duration'">
+              {{ formatVideoDuration(record.item?.duration_seconds) }}
+            </template>
+            <template v-else-if="column.key === 'fileSize'">
+              {{ record.item ? formatFileSize(record.item.size_bytes) : '—' }}
+            </template>
+            <template v-if="column.key === 'phase'">
+              <Tag :color="record.item?.latest_run?.outcome === 'passed' ? 'green' : record.item?.latest_run?.outcome === 'review' ? 'orange' : record.phase === 'failed' ? 'red' : 'default'">
+                {{ qualityLabel(record) }}
+              </Tag>
+            </template>
+            <template v-else-if="column.key === 'findings'">
+              <span v-if="record.findings.length === 0" class="muted-value">—</span>
+              <div v-else class="finding-list">
+                <Popover
+                  v-for="finding in record.findings"
+                  :key="finding.code"
+                  trigger="click"
+                  placement="left"
+                >
+                  <template #content>
+                    <div class="finding-popover">
+                      <strong>{{ finding.label }} · {{ finding.count }}</strong>
+                      <ol class="finding-details">
+                        <li
+                          v-for="(detail, index) in finding.details.slice(0, 8)"
+                          :key="`${detail.frame}:${detail.start_seconds}:${index}`"
+                        >
+                          <div class="finding-location">
+                            <span v-if="detail.start_seconds != null">
+                              {{ copy.video.findingTime }} {{ formatFindingTime(detail.start_seconds, detail.end_seconds) }}
+                            </span>
+                            <span v-if="detail.frame != null">
+                              {{ copy.video.findingFrame }} {{ detail.frame }}
+                            </span>
+                          </div>
+                          <div>{{ copy.video.findingValue }}：{{ findingMetric(detail.message, detail.code, 'value') }}</div>
+                          <div>{{ copy.video.findingThreshold }}：{{ findingMetric(detail.message, detail.code, 'threshold') }}</div>
+                        </li>
+                      </ol>
+                      <p v-if="finding.count > 8" class="finding-more">
+                        {{ copy.video.moreFindingDetails(finding.count - 8) }}
+                      </p>
+                    </div>
+                  </template>
+                  <Tag :color="finding.code === 'bad_frame' || finding.code === 'freeze' ? 'red' : 'orange'">
+                    {{ finding.label }}<span v-if="finding.count > 1"> ×{{ finding.count }}</span>
+                  </Tag>
+                </Popover>
+              </div>
+            </template>
+            <template v-else-if="column.key === 'archiveProject'">
+              <span class="destination-label" :title="record.item?.archive_project_uuid ?? undefined">
+                {{ projectLabel(record.item?.archive_project_uuid) }}
+              </span>
+            </template>
+            <template v-else-if="column.key === 'archiveMission'">
+              <span class="destination-label" :title="record.item?.archive_mission_uuid ?? undefined">
+                {{ missionLabel(record.item?.archive_project_uuid, record.item?.archive_mission_uuid) }}
+              </span>
+            </template>
+            <template v-else-if="column.key === 'progress'">
+              <Progress :percent="record.progress" :show-info="true" />
+            </template>
+            <template v-else-if="column.key === 'actions'">
+              <Button v-if="record.phase === 'failed'" size="small" :disabled="busy" @click="() => retryRow(record.key)">
+                {{ copy.video.retry }}
+              </Button>
+            </template>
+          </template>
+        </Table>
+        <div v-else class="empty-state">
+          <strong>{{ activeBatch.isFetching.value ? copy.video.loadingBatch : copy.video.batchHasNoVideos }}</strong>
+          <span>{{ activeBatch.isFetching.value ? copy.video.loadingBatchDescription : copy.video.batchEmptyDescription }}</span>
+        </div>
+        </div>
+    </Drawer>
+    <VideoUploadDialog v-model:open="uploadDialogOpen" :busy="busy" :copy="copy" @submit="startUpload" />
+    <p v-if="props.projectUuid" class="host-context">{{ props.copy.video.project }}: {{ props.projectName || props.projectUuid }}</p>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useMutation, useQuery } from '@tanstack/vue-query'
@@ -26,7 +236,7 @@ type SelectedVideoFile = {
   originFileObj?: File & { uid: string; lastModifiedDate: Date }
 } & Partial<File>
 
-type LocalRow = {
+interface LocalRow {
   key: string
   relativePath: string
   progress: number
@@ -57,7 +267,7 @@ const batchHistory = useQuery({
   queryKey: ['video-upload-batches'],
   queryFn: listVideoBatches,
   refetchInterval: (query) => {
-    const batches = query.state.data?.batches as VideoBatchSummary[] | undefined
+    const batches = query.state.data?.batches
     if (!batches) return 5000
     const hasPendingWork = batches.some(({ inspection_counts: counts }) => counts.queued + counts.running > 0)
     return hasPendingWork ? 2500 : false
@@ -76,7 +286,7 @@ const activeBatch = useQuery({
   queryFn: () => getVideoBatch(selectedBatchId.value!),
   enabled: computed(() => Boolean(selectedBatchId.value)),
   refetchInterval: (query) => {
-    const detail = query.state.data as Awaited<ReturnType<typeof getVideoBatch>> | undefined
+    const detail = query.state.data
     const hasPendingItems = detail?.items.some((item) => {
       const status = item.latest_run?.status
       return !status || status === 'queued' || status === 'running'
@@ -108,7 +318,7 @@ watch(
     })
     const assignedProjects = [...new Set(detail.items
       .map((item) => item.archive_project_uuid)
-      .filter((uuid): uuid is string => Boolean(uuid)))]
+      .filter((projectUuid): projectUuid is string => projectUuid !== null))]
     void Promise.all(assignedProjects.map(loadMissions))
   },
 )
@@ -219,7 +429,7 @@ function summarizeFindings(findings: NonNullable<VideoItem['latest_run']>['findi
 
 function findingMetric(message: string, code: string, metric: 'value' | 'threshold') {
   const detail = message.startsWith(`${code}: `) ? message.slice(code.length + 2) : message
-  const match = detail.match(/value=(.*?),\s*threshold=(.*)$/)
+  const match = /value=(.*?),\s*threshold=(.*)$/.exec(detail)
   if (!match) return metric === 'value' ? detail : '—'
   return metric === 'value' ? match[1] : match[2]
 }
@@ -265,7 +475,7 @@ const filteredRows = computed(() => {
 
 const rowSelection = computed(() => ({
   selectedRowKeys: selectedIds.value,
-  onChange: (keys: Array<string | number>) => { selectedIds.value = keys.map(String) },
+  onChange: (keys: (string | number)[]) => { selectedIds.value = keys.map(String) },
   getCheckboxProps: (record: LocalRow) => ({
     disabled: !record.item?.can_archive
       || !record.item.archive_project_uuid
@@ -298,7 +508,7 @@ function missionLabel(projectUuid?: string | null, missionUuid?: string | null) 
 function startUpload(
   type: 'single' | 'folder',
   files: SelectedVideoFile[],
-  assignments: Array<{ uid: string; project_uuid: string; mission_uuid: string }>,
+  assignments: { uid: string; project_uuid: string; mission_uuid: string }[],
 ) {
   const targetsByUid = new Map(assignments.map((assignment) => [assignment.uid, assignment]))
   if (type === 'single') {
@@ -334,8 +544,8 @@ async function uploadOne(
   update({ phase: 'uploading', progress: 0, error: undefined, file, batchId })
   try {
     const response = batchId
-      ? await uploadVideoBatchItem(batchId, file, relativePath, target, (progress) => update({ progress }))
-      : await uploadVideo(file, target, (progress) => update({ progress }))
+      ? await uploadVideoBatchItem(batchId, file, relativePath, target, (progress) => { update({ progress }); })
+      : await uploadVideo(file, target, (progress) => { update({ progress }); })
     const uploaded = 'item' in response ? response.item : response
     update({ item: uploaded, phase: 'inspecting', progress: 100 })
     if ('batch' in response) void batchHistory.refetch()
@@ -405,7 +615,7 @@ async function submitFolder(
     const file = rawFile(entry)
     return file ? [{ entry, file }] : []
   })
-  if (!files.length) return
+  if (files.length === 0) return
   const firstPath = (files[0].file as File & { webkitRelativePath?: string }).webkitRelativePath ?? files[0].file.name
   const folderName = firstPath.split('/')[0] || 'video-batch'
   const work = files.map(({ entry, file }) => {
@@ -472,216 +682,6 @@ function closeBatch() {
   selectedIds.value = []
 }
 </script>
-
-<template>
-  <section class="video-inspection-page">
-    <div class="batch-history-panel">
-      <div class="batch-history-heading">
-        <div>
-          <h3>{{ copy.video.batchHistoryTitle }}</h3>
-          <p>{{ copy.video.batchHistoryDescription }}</p>
-        </div>
-        <div class="history-actions">
-          <Input
-            v-model:value="batchSearch"
-            class="search-input"
-            :placeholder="copy.video.searchBatch"
-            allow-clear
-          />
-          <Button type="primary" :disabled="busy" @click="uploadDialogOpen = true">
-            {{ copy.video.uploadVideo }}
-          </Button>
-          <Button :loading="batchHistory.isFetching.value" @click="batchHistory.refetch()">
-            {{ copy.video.refresh }}
-          </Button>
-        </div>
-      </div>
-      <Table
-        v-if="filteredBatches.length"
-        class="batch-history-table"
-        size="small"
-        :columns="batchColumns"
-        :data-source="filteredBatches"
-        :row-key="(record) => record.batch.id"
-        :pagination="{ pageSize: 5, size: 'small' }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'uploadedAt'">
-            {{ formatDate(record.batch.created_at) }}
-          </template>
-          <template v-else-if="column.key === 'inspectionProgress'">
-            {{ batchSummary(record) }}
-          </template>
-          <template v-else-if="column.key === 'itemCount'">
-            {{ record.item_count }} {{ copy.video.videoCount }}
-            <span v-if="record.file_issue_count" class="muted-value">
-              · {{ record.file_issue_count }} {{ copy.video.fileIssues }}
-            </span>
-          </template>
-          <template v-else-if="column.key === 'openBatch'">
-            <Button type="link" size="small" @click="openBatch(record.batch.id)">
-              {{ copy.video.viewResults }}
-            </Button>
-          </template>
-        </template>
-      </Table>
-      <div v-else class="batch-history-empty">
-        {{ batchSearch ? copy.video.noMatchingBatches : copy.video.noUploadHistory }}
-      </div>
-    </div>
-
-    <Drawer
-      :open="Boolean(selectedBatchId)"
-      :title="copy.video.resultsTitle"
-      size="large"
-      :z-index="3100"
-      :destroy-on-hidden="false"
-      @close="closeBatch"
-    >
-      <div class="results-panel">
-        <div class="results-heading">
-          <div>
-            <p>
-              {{ selectedBatchId ? activeBatch.data.value?.batch.display_name : copy.video.resultsDescription }}
-              <span v-if="selectedBatchId && activeBatch.data.value">
-                · {{ activeBatch.data.value.batch.uploaded_by }} · {{ formatDate(activeBatch.data.value.batch.created_at) }}
-              </span>
-            </p>
-          </div>
-          <div class="results-actions">
-            <Input v-model:value="search" class="search-input" :placeholder="copy.video.searchVideo" allow-clear />
-          </div>
-        </div>
-
-        <Alert class="workflow-hint" type="info" :show-icon="false" :title="copy.video.workflowHint" />
-        <Alert
-          v-if="activeBatch.error.value"
-          type="error"
-          :title="activeBatch.error.value instanceof Error ? activeBatch.error.value.message : String(activeBatch.error.value)"
-        />
-
-        <div class="archive-section">
-          <div class="archive-intro">
-            <strong>{{ copy.video.archiveTargetTitle }}</strong>
-            <span>{{ copy.video.archiveTargetDescription }}</span>
-          </div>
-          <div class="archive-controls">
-            <Button
-              type="primary"
-              :disabled="!selectedRowsHaveTargets"
-              :loading="archiveMutation.isPending.value"
-              @click="archiveMutation.mutate()"
-            >
-              {{ copy.video.archive }} ({{ selectedCount }})
-            </Button>
-          </div>
-        </div>
-        <Alert v-if="archiveMutation.error.value" type="error" :title="archiveMutation.error.value.message" />
-        <Alert v-if="batchErrors.length" type="warning" :title="batchErrors.join('；')" />
-        <Alert
-          v-for="issue in activeBatch.data.value?.batch.file_issues ?? []"
-          :key="`${issue.relative_path}:${issue.created_at}`"
-          type="warning"
-          :title="`${issue.relative_path}: ${issue.message}`"
-        />
-        <Alert v-for="row in rows.filter((item) => item.error)" :key="row.key" type="error" :title="`${row.relativePath}: ${row.error}`" />
-
-        <Progress v-if="busy && folderFiles.length" :percent="folderProgress" />
-        <Table
-          v-if="tableRows.length"
-          class="results-table"
-          :columns="columns"
-          :data-source="filteredRows"
-          :row-selection="rowSelection"
-          :row-key="'key'"
-          :scroll="{ x: 1306 }"
-          :pagination="{ pageSize: 20 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'relativePath'">
-              <span class="video-path" :title="record.relativePath">{{ record.relativePath }}</span>
-            </template>
-            <template v-else-if="column.key === 'duration'">
-              {{ formatVideoDuration(record.item?.duration_seconds) }}
-            </template>
-            <template v-else-if="column.key === 'fileSize'">
-              {{ record.item ? formatFileSize(record.item.size_bytes) : '—' }}
-            </template>
-            <template v-if="column.key === 'phase'">
-              <Tag :color="record.item?.latest_run?.outcome === 'passed' ? 'green' : record.item?.latest_run?.outcome === 'review' ? 'orange' : record.phase === 'failed' ? 'red' : 'default'">
-                {{ qualityLabel(record) }}
-              </Tag>
-            </template>
-            <template v-else-if="column.key === 'findings'">
-              <span v-if="!record.findings.length" class="muted-value">—</span>
-              <div v-else class="finding-list">
-                <Popover
-                  v-for="finding in record.findings"
-                  :key="finding.code"
-                  trigger="click"
-                  placement="left"
-                >
-                  <template #content>
-                    <div class="finding-popover">
-                      <strong>{{ finding.label }} · {{ finding.count }}</strong>
-                      <ol class="finding-details">
-                        <li
-                          v-for="(detail, index) in finding.details.slice(0, 8)"
-                          :key="`${detail.frame}:${detail.start_seconds}:${index}`"
-                        >
-                          <div class="finding-location">
-                            <span v-if="detail.start_seconds != null">
-                              {{ copy.video.findingTime }} {{ formatFindingTime(detail.start_seconds, detail.end_seconds) }}
-                            </span>
-                            <span v-if="detail.frame != null">
-                              {{ copy.video.findingFrame }} {{ detail.frame }}
-                            </span>
-                          </div>
-                          <div>{{ copy.video.findingValue }}：{{ findingMetric(detail.message, detail.code, 'value') }}</div>
-                          <div>{{ copy.video.findingThreshold }}：{{ findingMetric(detail.message, detail.code, 'threshold') }}</div>
-                        </li>
-                      </ol>
-                      <p v-if="finding.count > 8" class="finding-more">
-                        {{ copy.video.moreFindingDetails(finding.count - 8) }}
-                      </p>
-                    </div>
-                  </template>
-                  <Tag :color="finding.code === 'bad_frame' || finding.code === 'freeze' ? 'red' : 'orange'">
-                    {{ finding.label }}<span v-if="finding.count > 1"> ×{{ finding.count }}</span>
-                  </Tag>
-                </Popover>
-              </div>
-            </template>
-            <template v-else-if="column.key === 'archiveProject'">
-              <span class="destination-label" :title="record.item?.archive_project_uuid ?? undefined">
-                {{ projectLabel(record.item?.archive_project_uuid) }}
-              </span>
-            </template>
-            <template v-else-if="column.key === 'archiveMission'">
-              <span class="destination-label" :title="record.item?.archive_mission_uuid ?? undefined">
-                {{ missionLabel(record.item?.archive_project_uuid, record.item?.archive_mission_uuid) }}
-              </span>
-            </template>
-            <template v-else-if="column.key === 'progress'">
-              <Progress :percent="record.progress" :show-info="true" />
-            </template>
-            <template v-else-if="column.key === 'actions'">
-              <Button v-if="record.phase === 'failed'" size="small" :disabled="busy" @click="retryRow(record.key)">
-                {{ copy.video.retry }}
-              </Button>
-            </template>
-          </template>
-        </Table>
-        <div v-else class="empty-state">
-          <strong>{{ activeBatch.isFetching.value ? copy.video.loadingBatch : copy.video.batchHasNoVideos }}</strong>
-          <span>{{ activeBatch.isFetching.value ? copy.video.loadingBatchDescription : copy.video.batchEmptyDescription }}</span>
-        </div>
-        </div>
-    </Drawer>
-    <VideoUploadDialog v-model:open="uploadDialogOpen" :busy="busy" :copy="copy" @submit="startUpload" />
-    <p v-if="props.projectUuid" class="host-context">{{ props.copy.video.project }}: {{ props.projectName || props.projectUuid }}</p>
-  </section>
-</template>
 
 <style scoped>
 .video-inspection-page {

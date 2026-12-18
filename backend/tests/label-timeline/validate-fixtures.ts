@@ -23,6 +23,11 @@ interface NamedManifestEntry extends ManifestEntry {
     name: string;
 }
 
+interface DenseFieldRead {
+    status: 'not_recorded' | 'recorded';
+    items: Record<string, unknown>[];
+}
+
 interface ValidatorModule {
     validateLabelTimeline(
         raw: unknown,
@@ -32,6 +37,11 @@ interface ValidatorModule {
             frameCount?: number;
         },
     ): { valid: boolean; errors: string[] };
+    readDenseLabelTimelineFields(raw: unknown): {
+        object_states: DenseFieldRead;
+        target_frames: DenseFieldRead;
+        multimodal_evidence: DenseFieldRead;
+    };
 }
 
 const VALIDATOR_PATH =
@@ -89,6 +99,39 @@ test('TypeScript agrees with the shared manifest on every LabelTimeline fixture'
             `${entry.name}: expected ${entry.expected}, got ${actual} (${result.errors.join('; ')})`,
         );
     }
+});
+
+test('legacy v1 fixtures read dense fields as not_recorded', async () => {
+    const { readDenseLabelTimelineFields } = await validator;
+    const legacy = readDenseLabelTimelineFields(
+        loadFixture('timeline_valid_full.json'),
+    );
+    for (const field of [
+        'object_states',
+        'target_frames',
+        'multimodal_evidence',
+    ] as const) {
+        assert.deepEqual(legacy[field], { status: 'not_recorded', items: [] });
+    }
+    const dense = readDenseLabelTimelineFields({
+        object_states: [
+            {
+                object_id: 'cup-1',
+                category: 'grasp_target',
+                transitions: [],
+            },
+        ],
+    });
+    assert.equal(dense.object_states.status, 'recorded');
+    assert.ok(dense.object_states.items.length > 0);
+    assert.deepEqual(dense.target_frames, {
+        status: 'not_recorded',
+        items: [],
+    });
+    assert.deepEqual(dense.multimodal_evidence, {
+        status: 'not_recorded',
+        items: [],
+    });
 });
 
 test('cross-field rejections are enforced without external lookups', async () => {

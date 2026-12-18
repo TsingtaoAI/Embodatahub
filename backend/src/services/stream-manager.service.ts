@@ -34,7 +34,7 @@ export class StreamManagerService {
 
     constructor() {
         // 定期检查断开的会话
-        setInterval(() => this._checkDisconnected(), 10_000);
+        setInterval(() => { this._checkDisconnected(); }, 10_000);
     }
 
     /** 注册一个新的采集会话 */
@@ -85,7 +85,7 @@ export class StreamManagerService {
 
     /** 获取所有活跃会话 */
     list(): StreamSession[] {
-        return Array.from(this.sessions.values())
+        return [...this.sessions.values()]
             .filter(s => s.status !== 'stopped');
     }
 

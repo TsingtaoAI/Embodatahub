@@ -11,6 +11,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from robot_data_studio.quality.field_dictionary import validate_dictionary_reference
+
 CheckStatus = Literal["passed", "finding", "unconfigured", "unavailable", "indeterminate"]
 CheckId = Literal[
     "camera_stream",
@@ -69,6 +71,38 @@ class CheckIdentity:
     profile_id: str
     version: str
     digest: str
+    dictionary_id: str | None = None
+    dictionary_version: str | None = None
+    dictionary_digest: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_dictionary_reference(
+            self.dictionary_id,
+            self.dictionary_version,
+            self.dictionary_digest,
+        )
+
+
+def profile_snapshot_payload(identity: CheckIdentity) -> dict[str, object]:
+    """Return the profile reference stored in declaration snapshots.
+
+    Legacy profiles without a dictionary reference keep their exact payload so
+    previously content-addressed snapshots remain unchanged.
+    """
+    payload: dict[str, object] = {
+        "profile_id": identity.profile_id,
+        "version": identity.version,
+        "digest": identity.digest,
+    }
+    if identity.dictionary_id is not None:
+        payload.update(
+            {
+                "dictionary_id": identity.dictionary_id,
+                "dictionary_version": identity.dictionary_version,
+                "dictionary_digest": identity.dictionary_digest,
+            }
+        )
+    return payload
 
 
 @dataclass(frozen=True)

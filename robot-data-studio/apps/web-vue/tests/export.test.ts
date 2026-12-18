@@ -87,7 +87,7 @@ test('exports checked episodes with the selected format and output folder', asyn
   state.scope.value = 'checked'
   state.format.value = 'act_hdf5'
   state.outputDir.value = '/output'
-  state.exportMutation.mutate()
+  state.exportMutation.mutate(undefined)
   await new Promise((resolve) => setTimeout(resolve, 30))
   expect(api.exportDataset).toHaveBeenCalledWith('project', [1, 2], 'act_hdf5', '/output')
   expect(state.exportMutation.data.value?.report_path).toBe('/report')
@@ -106,7 +106,7 @@ test('exposes export errors to the caller', async () => {
   })
   app.use(VueQueryPlugin)
   app.mount(document.createElement('div'))
-  state.exportMutation.mutate()
+  state.exportMutation.mutate(undefined)
   await new Promise((resolve) => setTimeout(resolve, 30))
   expect(state.exportMutation.error.value?.message).toBe('Export denied')
   app.unmount()

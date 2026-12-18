@@ -39,8 +39,8 @@ async function fetchModels(): Promise<Record<string, ModelStatus>> {
 async function downloadModel(modelId: string): Promise<void> {
   const resp = await fetchWithAuth(apiUrl(`/api/alignment/models/${modelId}/download`), { method: "POST" });
   if (!resp.ok) {
-    const err = await resp.json();
-    throw new Error((err as { detail?: string }).detail ?? "Download failed");
+    const error = await resp.json();
+    throw new Error((error as { detail?: string }).detail ?? "Download failed");
   }
 }
 
@@ -67,12 +67,12 @@ async function runTemporalAlignment(request: unknown): Promise<unknown> {
 
 // ── Component ────────────────────────────────────────────────────────────
 
-interface Props {
+interface Properties {
   copy: Translation;
   projectId: string | null;
 }
 
-export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
+export default function AlignmentPage({ copy, projectId: _projectId }: Properties) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<"temporal" | "cross-modal" | "models">("temporal");
 
@@ -89,9 +89,9 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
 
   // Demo timestamps
   const [demoStreams, setDemoStreams] = useState(() => {
-    const t = Array.from({ length: 100 }, (_, i) => i / 200); // 200Hz joint
-    const v = Array.from({ length: 30 }, (_, i) => i / 30); // 30Hz camera
-    const tac = Array.from({ length: 60 }, (_, i) => i / 500 + 0.002); // 500Hz tactile
+    const t = Array.from({ length: 100 }, (_, index) => index / 200); // 200Hz joint
+    const v = Array.from({ length: 30 }, (_, index) => index / 30); // 30Hz camera
+    const tac = Array.from({ length: 60 }, (_, index) => index / 500 + 0.002); // 500Hz tactile
     return JSON.stringify([
       { name: "robot_joints", timestamps: t, modality: "joint" },
       { name: "camera_rgb", timestamps: v, modality: "vision" },
@@ -106,7 +106,7 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
     enabled: activeTab === "models",
   });
 
-  const configQuery = useQuery({
+  useQuery({
     queryKey: ["alignment-config"],
     queryFn: fetchConfig,
   });
@@ -142,8 +142,8 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
       };
       const result = await runTemporalAlignment(request);
       setAlignmentResult(result as Record<string, unknown>);
-    } catch (err) {
-      setAlignmentError(err instanceof Error ? err.message : "对齐失败");
+    } catch (error) {
+      setAlignmentError(error instanceof Error ? error.message : "对齐失败");
     }
   };
 
@@ -164,7 +164,7 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
             type="button"
             role="tab"
             aria-selected={activeTab === tab}
-            onClick={() => setActiveTab(tab)}
+            onClick={() => { setActiveTab(tab); }}
             style={{
               padding: "0.6rem 1.2rem",
               border: "none",
@@ -189,11 +189,11 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem", marginBottom: "1rem" }}>
               <label style={labelStyle}>
                 <span>{alignmentLabel.targetFps}</span>
-                <input type="number" value={targetFps} min={1} max={200} onChange={(e) => setTargetFps(Number(e.target.value))} style={inputStyle} />
+                <input type="number" value={targetFps} min={1} max={200} onChange={(e) => { setTargetFps(Number(e.target.value)); }} style={inputStyle} />
               </label>
               <label style={labelStyle}>
                 <span>{alignmentLabel.interpolation}</span>
-                <select value={interpolation} onChange={(e) => setInterpolation(e.target.value)} style={inputStyle}>
+                <select value={interpolation} onChange={(e) => { setInterpolation(e.target.value); }} style={inputStyle}>
                   <option value="nearest">Nearest</option>
                   <option value="linear">Linear</option>
                   <option value="cubic">Cubic</option>
@@ -201,11 +201,11 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
               </label>
               <label style={labelStyle}>
                 <span>{alignmentLabel.maxGapFill}</span>
-                <input type="number" value={maxGapFill} min={0} max={5000} onChange={(e) => setMaxGapFill(Number(e.target.value))} style={inputStyle} />
+                <input type="number" value={maxGapFill} min={0} max={5000} onChange={(e) => { setMaxGapFill(Number(e.target.value)); }} style={inputStyle} />
               </label>
               <label style={labelStyle}>
                 <span>{alignmentLabel.jitterThreshold}</span>
-                <input type="number" value={jitterThreshold} min={0} max={100} step={0.5} onChange={(e) => setJitterThreshold(Number(e.target.value))} style={inputStyle} />
+                <input type="number" value={jitterThreshold} min={0} max={100} step={0.5} onChange={(e) => { setJitterThreshold(Number(e.target.value)); }} style={inputStyle} />
               </label>
             </div>
 
@@ -213,7 +213,7 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
               <span>Demo Streams (JSON)</span>
               <textarea
                 value={demoStreams}
-                onChange={(e) => setDemoStreams(e.target.value)}
+                onChange={(e) => { setDemoStreams(e.target.value); }}
                 rows={10}
                 style={{ ...inputStyle, fontFamily: "monospace", fontSize: "0.8rem" }}
               />
@@ -291,8 +291,8 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
                 {Array.isArray((alignmentResult as any).issues) && ((alignmentResult as any).issues as any[]).length > 0 && (
                   <div style={{ marginTop: "0.5rem" }}>
                     <strong style={{ color: "#DC2626" }}>{alignmentLabel.issues}:</strong>
-                    {((alignmentResult as any).issues as any[]).map((issue: any, i: number) => (
-                      <div key={i} style={{ fontSize: "0.8rem", color: "#DC2626" }}>• [{issue.severity}] {issue.sensor}: {issue.detail}</div>
+                    {((alignmentResult as any).issues as any[]).map((issue: any, index: number) => (
+                      <div key={index} style={{ fontSize: "0.8rem", color: "#DC2626" }}>• [{issue.severity}] {issue.sensor}: {issue.detail}</div>
                     ))}
                   </div>
                 )}
@@ -311,25 +311,25 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
           <div>
             <div style={{ display: "grid", gap: "1rem" }}>
               <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: "0.5rem" }}>
-                <input type="checkbox" checked={enableVisionTactile} onChange={(e) => setEnableVisionTactile(e.target.checked)} />
+                <input type="checkbox" checked={enableVisionTactile} onChange={(e) => { setEnableVisionTactile(e.target.checked); }} />
                 {alignmentLabel.enableVisionTactile}
               </label>
               <label style={{ ...labelStyle, flexDirection: "row", alignItems: "center", gap: "0.5rem" }}>
-                <input type="checkbox" checked={enableActionVision} onChange={(e) => setEnableActionVision(e.target.checked)} />
+                <input type="checkbox" checked={enableActionVision} onChange={(e) => { setEnableActionVision(e.target.checked); }} />
                 {alignmentLabel.enableActionVision}
               </label>
               <label style={labelStyle}>
                 <span>{alignmentLabel.similarityThreshold}</span>
-                <input type="range" min={0} max={1} step={0.05} value={similarityThreshold} onChange={(e) => setSimilarityThreshold(Number(e.target.value))} />
+                <input type="range" min={0} max={1} step={0.05} value={similarityThreshold} onChange={(e) => { setSimilarityThreshold(Number(e.target.value)); }} />
                 <span style={{ fontSize: "0.85rem", color: "#64748B" }}>{similarityThreshold.toFixed(2)}</span>
               </label>
               <label style={labelStyle}>
                 <span>{alignmentLabel.dtwRadius}</span>
-                <input type="number" value={dtwRadius} min={1} max={100} onChange={(e) => setDtwRadius(Number(e.target.value))} style={inputStyle} />
+                <input type="number" value={dtwRadius} min={1} max={100} onChange={(e) => { setDtwRadius(Number(e.target.value)); }} style={inputStyle} />
               </label>
               <label style={labelStyle}>
                 <span>{alignmentLabel.device}</span>
-                <select value={device} onChange={(e) => setDevice(e.target.value)} style={inputStyle}>
+                <select value={device} onChange={(e) => { setDevice(e.target.value); }} style={inputStyle}>
                   <option value="cpu">CPU</option>
                   <option value="cuda">CUDA (GPU)</option>
                 </select>
@@ -401,18 +401,18 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Props) {
                     {model.cached ? (
                       <button
                         type="button"
-                        onClick={() => removeMutation.mutate(id)}
+                        onClick={() => { removeMutation.mutate(id); }}
                         disabled={removeMutation.isPending}
-                        style={{ ...actionBtn, background: "#EF4444" }}
+                        style={{ ...actionButton, background: "#EF4444" }}
                       >
                         {removeMutation.isPending ? "..." : "Remove"}
                       </button>
                     ) : (
                       <button
                         type="button"
-                        onClick={() => downloadMutation.mutate(id)}
+                        onClick={() => { downloadMutation.mutate(id); }}
                         disabled={downloadMutation.isPending}
-                        style={{ ...actionBtn, background: "#2563EB" }}
+                        style={{ ...actionButton, background: "#2563EB" }}
                       >
                         {downloadMutation.isPending ? alignmentLabel.downloading : "Download"}
                       </button>
@@ -451,7 +451,7 @@ const statRow: React.CSSProperties = {
   borderBottom: "1px solid #F1F5F9",
 };
 
-const actionBtn: React.CSSProperties = {
+const actionButton: React.CSSProperties = {
   padding: "0.4rem 1rem",
   color: "white",
   border: "none",

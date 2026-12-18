@@ -56,7 +56,7 @@
           </q-card-section>
           <q-card-actions align="right">
             <q-btn flat :label="$t('stream.copyCommand')" color="primary" icon="sym_o_content_copy" @click="copyCmd" />
-            <q-btn flat :label="$t('common.cancel')" color="negative" v-close-popup />
+            <q-btn v-close-popup flat :label="$t('common.cancel')" color="negative" />
             <q-btn
               unelevated
               color="green"
@@ -202,12 +202,12 @@
             <q-card-actions align="right">
               <q-btn
                 flat dense color="grey" icon="sym_o_open_in_new"
-                :label="$t('file.viewFile')" @click="openFiles(stream)"
+                :label="$t('file.viewFile')" @click="() => openFiles(stream)"
               />
               <q-btn
                 v-if="stream.status !== 'stopped'"
                 flat dense color="red" icon="sym_o_stop"
-                :label="$t('stream.stop')" @click="stopStream(stream.id)"
+                :label="$t('stream.stop')" @click="() => stopStream(stream.id)"
               />
             </q-card-actions>
           </q-card>
@@ -250,7 +250,7 @@ const generatedCmd = computed(() => {
 });
 
 function copyCmd() {
-  navigator.clipboard.writeText(generatedCmd.value.replace(/ \\\n    /g, ' '));
+  navigator.clipboard.writeText(generatedCmd.value.replaceAll(' \\\n    ', ' '));
   $q.notify({ message: t('stream.commandCopied'), color: 'green', icon: 'check', timeout: 2000 });
 }
 
@@ -264,10 +264,10 @@ async function startCapture() {
     });
     $q.notify({ message: t('stream.captureStarted'), color: 'green', icon: 'play_arrow' });
     showDialog.value = false;
-    setTimeout(fetchStreams, 3000);
-  } catch (e: any) {
+    setTimeout(() => { void fetchStreams(); }, 3000);
+  } catch (error: any) {
     $q.notify({
-      message: e.response?.data?.message || t('stream.startFailed'),
+      message: error.response?.data?.message || t('stream.startFailed'),
       color: 'red',
       icon: 'error',
     });
@@ -301,7 +301,7 @@ interface StreamSession {
 
 const streams = ref<StreamSession[]>([]);
 const activeCount = ref(0);
-let eventSource: EventSource | null = null;
+const eventSource: EventSource | null = null;
 
 const segmentDesc = computed(() => {
   // 显示所有采集流的平均分段配置
@@ -319,7 +319,7 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   fetchStreams();
   // 定期轮询作为 SSE 的兜底
-  pollTimer = setInterval(fetchStreams, 5000);
+  pollTimer = setInterval(() => { void fetchStreams(); }, 5000);
 });
 
 onUnmounted(() => {
@@ -341,8 +341,8 @@ async function stopStream(id: string) {
   try {
     await axios.post(`/api/streams/${id}/stop`);
     fetchStreams();
-  } catch (e) {
-    console.error(t('stream.stopFailed'), e);
+  } catch (error) {
+    console.error(t('stream.stopFailed'), error);
   }
 }
 
@@ -380,8 +380,8 @@ function formatDuration(ms: number): string {
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
+  const index = Math.floor(Math.log(bytes) / Math.log(1024));
+  return `${(bytes / Math.pow(1024, index)).toFixed(1)} ${units[index]}`;
 }
 </script>
 

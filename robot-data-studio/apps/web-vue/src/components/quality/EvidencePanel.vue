@@ -1,3 +1,120 @@
+<template>
+  <Card
+    v-if="selection"
+    :key="panelKey"
+    class="evidence-panel"
+    size="small"
+    :title="copy.evidence.title"
+  >
+    <Space direction="vertical" size="middle" class="evidence-stack">
+      <p class="evidence-description">{{ copy.evidence.description }}</p>
+      <Descriptions bordered size="small" :column="1" :items="detailItems" />
+
+      <Space
+        v-if="selection.unavailableReasons.length > 0"
+        direction="vertical"
+        size="small"
+        class="unavailable-reasons"
+      >
+        <strong>{{ copy.evidence.unavailableReasonsTitle }}</strong>
+        <Space wrap>
+          <Tag v-for="reason in selection.unavailableReasons" :key="reason">
+            {{ reasonLabel(reason) }}
+          </Tag>
+        </Space>
+      </Space>
+
+      <Alert
+        v-if="selection.unavailableReasons.includes('location')"
+        type="info"
+        :title="copy.evidence.locationUnavailable"
+      />
+
+      <Space direction="vertical" size="small" class="evidence-items">
+        <strong>{{ copy.evidence.evidenceItems }}</strong>
+        <Alert
+          v-if="evidenceRows.length === 0"
+          type="info"
+          :title="copy.evidence.unavailableReasons.evidence"
+        />
+        <Table
+          v-else
+          :columns="evidenceColumns"
+          :data-source="evidenceRows"
+          :pagination="false"
+          row-key="key"
+          size="small"
+        >
+          <template #bodyCell="{ column, record }">
+            <template v-if="column.key === 'kind'">{{ record.kind }}</template>
+            <template v-else-if="column.key === 'detail'">{{ record.detail }}</template>
+            <template v-else-if="column.key === 'signal'">{{ record.signal }}</template>
+            <template v-else-if="column.key === 'artifact'">{{ record.artifact }}</template>
+          </template>
+        </Table>
+      </Space>
+
+      <Space direction="vertical" size="small" class="evidence-previews">
+        <strong>{{ copy.evidence.preview }}</strong>
+        <strong>{{ copy.evidence.framePreview }}</strong>
+        <template v-if="frameUrl">
+          <Alert
+            v-if="imageFailed.has(frameUrl)"
+            type="warning"
+            :title="copy.evidence.previewUnavailable"
+            :description="frameAlt"
+          />
+          <Image
+            v-else
+            :src="frameUrl"
+            :alt="frameAlt"
+            :width="240"
+            @error="markFailed(frameUrl)"
+          />
+        </template>
+        <Alert v-else type="info" :title="copy.evidence.framePreviewUnavailable" />
+
+        <strong>{{ copy.evidence.artifactPreview }}</strong>
+        <Space v-if="artifactPreviews.length > 0" wrap>
+          <template v-for="preview in artifactPreviews" :key="preview.reference">
+            <Alert
+              v-if="imageFailed.has(preview.url)"
+              type="warning"
+              :title="copy.evidence.previewUnavailable"
+              :description="preview.reference"
+            />
+            <Space v-else direction="vertical" size="small">
+              <Image
+                :src="preview.url"
+                :alt="preview.reference"
+                :width="180"
+                @error="() => markFailed(preview.url)"
+              />
+              <code>{{ preview.reference }}</code>
+            </Space>
+          </template>
+        </Space>
+        <Alert v-else type="info" :title="copy.evidence.artifactPreviewUnavailable" />
+      </Space>
+
+      <Space v-if="selection.recovery" direction="vertical" size="small" class="recovery-section">
+        <strong>{{ copy.evidence.recovery }}</strong>
+        <Descriptions bordered size="small" :column="1" :items="recoveryItems" />
+      </Space>
+
+      <Space direction="vertical" size="small" class="signal-interval">
+        <strong>{{ copy.evidence.signalInterval.title }}</strong>
+        <Descriptions bordered size="small" :column="1" :items="signalItems" />
+      </Space>
+
+      <Space v-if="selection.original" direction="vertical" size="small" class="legacy-payload">
+        <strong>{{ copy.evidence.legacyPayload }}</strong>
+        <pre class="original-json">{{ JSON.stringify(selection.original, null, 2) }}</pre>
+      </Space>
+    </Space>
+  </Card>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
@@ -75,7 +192,7 @@ function formatInterval(interval: EvidenceInterval): string {
   if (interval.startFrame !== null && interval.endFrame !== null) {
     parts.push(`${interval.startFrame}–${interval.endFrame} f`)
   }
-  return parts.length ? parts.join(' · ') : props.copy.evidence.unavailable
+  return parts.length > 0 ? parts.join(' · ') : props.copy.evidence.unavailable
 }
 
 const intervalText = computed(() =>
@@ -148,7 +265,7 @@ const allEvidenceItems = computed<SelectionEvidenceItem[]>(() => {
   return [...props.selection.evidenceItems, ...(props.selection.recovery?.evidenceItems ?? [])]
 })
 
-type EvidenceItemRow = {
+interface EvidenceItemRow {
   key: string
   kind: string
   detail: string
@@ -158,7 +275,7 @@ type EvidenceItemRow = {
 
 function evidenceItemDetail(item: SelectionEvidenceItem): string {
   if (item.kind === 'frame') {
-    const timestamp = item.timestampSeconds !== null ? ` · ${item.timestampSeconds}s` : ''
+    const timestamp = item.timestampSeconds === null ? '' : ` · ${item.timestampSeconds}s`
     return `${item.camera} · ${props.copy.evidence.frame} ${item.frame}${timestamp}`
   }
   if (item.kind === 'artifact') {
@@ -175,7 +292,7 @@ function evidenceItemDetail(item: SelectionEvidenceItem): string {
   if (item.kind === 'measurement') {
     const unit = item.unit ? ` ${item.unit}` : ''
     const threshold =
-      item.threshold !== null ? ` · threshold ${item.threshold}` : ''
+      item.threshold === null ? '' : ` · threshold ${item.threshold}`
     const camera = item.camera ? ` · ${item.camera}` : ''
     return `${item.name} = ${item.value}${unit}${threshold}${camera}`
   }
@@ -192,7 +309,7 @@ function evidenceItemDetail(item: SelectionEvidenceItem): string {
       ? props.copy.labelTimeline.resolved
       : props.copy.labelTimeline.unresolved,
   )
-  if (item.unresolvedReferences.length) {
+  if (item.unresolvedReferences.length > 0) {
     parts.push(item.unresolvedReferences.join('; '))
   }
   return parts.join(' · ')
@@ -295,7 +412,7 @@ const detailItems = computed<DescriptionsItemType[]>(() => {
     {
       key: 'linked-events',
       label: copy.evidence.linkedEvents,
-      content: selection.linkedEventIds.length
+      content: selection.linkedEventIds.length > 0
         ? selection.linkedEventIds.join(', ')
         : copy.evidence.unavailable,
     },
@@ -304,7 +421,7 @@ const detailItems = computed<DescriptionsItemType[]>(() => {
     items.push({
       key: 'missing-fields',
       label: copy.evidence.missingFields,
-      content: selection.missingFields.length
+      content: selection.missingFields.length > 0
         ? selection.missingFields.join(', ')
         : copy.evidence.unavailable,
     })
@@ -331,7 +448,7 @@ const signalItems = computed<DescriptionsItemType[]>(() => {
       content: `${copy.evidence.signalInterval.sampleRange}: ${signalSampleText(signal.values)} · ${copy.evidence.signalInterval.pointCount}: ${signal.pointCount} · min/max: ${signal.min}–${signal.max}`,
     })
   }
-  if (slice.missingSignalNames.length) {
+  if (slice.missingSignalNames.length > 0) {
     items.push({
       key: 'missing-signals',
       label: copy.evidence.signalInterval.signal,
@@ -362,130 +479,13 @@ const recoveryItems = computed<DescriptionsItemType[]>(() => {
     {
       key: 'artifact',
       label: props.copy.evidence.evidenceArtifact,
-      content: recovery.artifactRefs.length
+      content: recovery.artifactRefs.length > 0
         ? recovery.artifactRefs.join(', ')
         : props.copy.evidence.unavailable,
     },
   ]
 })
 </script>
-
-<template>
-  <Card
-    v-if="selection"
-    :key="panelKey"
-    class="evidence-panel"
-    size="small"
-    :title="copy.evidence.title"
-  >
-    <Space direction="vertical" size="middle" class="evidence-stack">
-      <p class="evidence-description">{{ copy.evidence.description }}</p>
-      <Descriptions bordered size="small" :column="1" :items="detailItems" />
-
-      <Space
-        v-if="selection.unavailableReasons.length"
-        direction="vertical"
-        size="small"
-        class="unavailable-reasons"
-      >
-        <strong>{{ copy.evidence.unavailableReasonsTitle }}</strong>
-        <Space wrap>
-          <Tag v-for="reason in selection.unavailableReasons" :key="reason">
-            {{ reasonLabel(reason) }}
-          </Tag>
-        </Space>
-      </Space>
-
-      <Alert
-        v-if="selection.unavailableReasons.includes('location')"
-        type="info"
-        :title="copy.evidence.locationUnavailable"
-      />
-
-      <Space direction="vertical" size="small" class="evidence-items">
-        <strong>{{ copy.evidence.evidenceItems }}</strong>
-        <Alert
-          v-if="!evidenceRows.length"
-          type="info"
-          :title="copy.evidence.unavailableReasons.evidence"
-        />
-        <Table
-          v-else
-          :columns="evidenceColumns"
-          :data-source="evidenceRows"
-          :pagination="false"
-          row-key="key"
-          size="small"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'kind'">{{ record.kind }}</template>
-            <template v-else-if="column.key === 'detail'">{{ record.detail }}</template>
-            <template v-else-if="column.key === 'signal'">{{ record.signal }}</template>
-            <template v-else-if="column.key === 'artifact'">{{ record.artifact }}</template>
-          </template>
-        </Table>
-      </Space>
-
-      <Space direction="vertical" size="small" class="evidence-previews">
-        <strong>{{ copy.evidence.preview }}</strong>
-        <strong>{{ copy.evidence.framePreview }}</strong>
-        <template v-if="frameUrl">
-          <Alert
-            v-if="imageFailed.has(frameUrl)"
-            type="warning"
-            :title="copy.evidence.previewUnavailable"
-            :description="frameAlt"
-          />
-          <Image
-            v-else
-            :src="frameUrl"
-            :alt="frameAlt"
-            :width="240"
-            @error="markFailed(frameUrl)"
-          />
-        </template>
-        <Alert v-else type="info" :title="copy.evidence.framePreviewUnavailable" />
-
-        <strong>{{ copy.evidence.artifactPreview }}</strong>
-        <Space v-if="artifactPreviews.length" wrap>
-          <template v-for="preview in artifactPreviews" :key="preview.reference">
-            <Alert
-              v-if="imageFailed.has(preview.url)"
-              type="warning"
-              :title="copy.evidence.previewUnavailable"
-              :description="preview.reference"
-            />
-            <Space v-else direction="vertical" size="small">
-              <Image
-                :src="preview.url"
-                :alt="preview.reference"
-                :width="180"
-                @error="markFailed(preview.url)"
-              />
-              <code>{{ preview.reference }}</code>
-            </Space>
-          </template>
-        </Space>
-        <Alert v-else type="info" :title="copy.evidence.artifactPreviewUnavailable" />
-      </Space>
-
-      <Space v-if="selection.recovery" direction="vertical" size="small" class="recovery-section">
-        <strong>{{ copy.evidence.recovery }}</strong>
-        <Descriptions bordered size="small" :column="1" :items="recoveryItems" />
-      </Space>
-
-      <Space direction="vertical" size="small" class="signal-interval">
-        <strong>{{ copy.evidence.signalInterval.title }}</strong>
-        <Descriptions bordered size="small" :column="1" :items="signalItems" />
-      </Space>
-
-      <Space v-if="selection.original" direction="vertical" size="small" class="legacy-payload">
-        <strong>{{ copy.evidence.legacyPayload }}</strong>
-        <pre class="original-json">{{ JSON.stringify(selection.original, null, 2) }}</pre>
-      </Space>
-    </Space>
-  </Card>
-</template>
 
 <style scoped>
 .evidence-panel {

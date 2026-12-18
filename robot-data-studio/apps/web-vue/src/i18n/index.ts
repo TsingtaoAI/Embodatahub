@@ -1888,8 +1888,8 @@ export const translations = {
 export type Translation = (typeof translations)[Language];
 
 export function readStoredLanguage(): Language {
-  if (typeof window === "undefined") return "zh";
-  if (typeof window.localStorage?.getItem !== "function") return "zh";
-  const value = window.localStorage.getItem(languageStorageKey);
+  if (globalThis.window === undefined) return "zh";
+  if (typeof globalThis.localStorage?.getItem !== "function") return "zh";
+  const value = globalThis.localStorage.getItem(languageStorageKey);
   return value === "zh" || value === "en" ? value : "zh";
 }

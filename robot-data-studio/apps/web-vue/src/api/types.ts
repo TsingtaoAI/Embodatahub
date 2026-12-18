@@ -1,4 +1,4 @@
-export type DatasetMetadata = {
+export interface DatasetMetadata {
   path: string;
   format: string;
   version: string;
@@ -9,24 +9,24 @@ export type DatasetMetadata = {
   video_keys: string[];
   scalar_keys: string[];
   features: Record<string, unknown>;
-};
+}
 
-export type Project = {
+export interface Project {
   id: string;
   dataset: DatasetMetadata;
   filter_config?: FilterConfig | null;
-};
+}
 
-export type FormatInfo = {
+export interface FormatInfo {
   id: string;
   label: string;
   profile: string;
   can_import: boolean;
   can_export: boolean;
   requires_extra?: boolean;
-};
+}
 
-export type Episode = {
+export interface Episode {
   episode_index: number;
   length: number;
   duration_seconds: number;
@@ -36,16 +36,16 @@ export type Episode = {
   video_files: Record<string, string>;
   video_start_seconds: Record<string, number>;
   video_end_seconds: Record<string, number>;
-};
+}
 
-export type EpisodeVideoUrl = {
+export interface EpisodeVideoUrl {
   url: string;
   camera: string;
   expires_at: number;
   boundary: string;
-};
+}
 
-export type EpisodeSubtask = {
+export interface EpisodeSubtask {
   start_frame: number;
   end_frame: number;
   start_seconds: number;
@@ -54,28 +54,28 @@ export type EpisodeSubtask = {
   skill: string | null;
   track: string | null;
   is_mistake: boolean;
-};
+}
 
 export type CleaningStatus = "passed" | "review" | "excluded" | "unscored";
 
-export type QualityFinding = {
+export interface QualityFinding {
   code: string;
   severity: "info" | "warn" | "error" | "critical";
   message: string;
-};
+}
 
 export type ReviewStage = "pending" | "verified" | "approved" | "rejected";
 export type ReviewAction = "verify" | "approve" | "reject";
 
-export type Actor = {
+export interface Actor {
   uuid: string | null;
   name: string | null;
   email: string | null;
   role: string | null;
   anonymous: boolean;
-};
+}
 
-export type ReviewProducerSnapshot = {
+export interface ReviewProducerSnapshot {
   source: "audit_event" | "label_timeline";
   kind: string | null;
   name: string | null;
@@ -83,16 +83,16 @@ export type ReviewProducerSnapshot = {
   model_name: string | null;
   model_version: string | null;
   prompt_version: string | null;
-};
+}
 
-export type ReviewVlmSnapshot = {
+export interface ReviewVlmSnapshot {
   provider: string | null;
   model: string | null;
   model_version: string | null;
   prompt_version: string | null;
-};
+}
 
-export type ReviewBasisEvent = {
+export interface ReviewBasisEvent {
   event_id: string;
   code: string;
   severity: QualityFinding["severity"];
@@ -100,9 +100,9 @@ export type ReviewBasisEvent = {
   start_seconds: number | null;
   end_seconds: number | null;
   producer: ReviewProducerSnapshot;
-};
+}
 
-export type StageDecision = {
+export interface StageDecision {
   action: ReviewAction;
   actor: Actor;
   at: string;
@@ -113,24 +113,24 @@ export type StageDecision = {
   vlm_snapshot?: ReviewVlmSnapshot | null;
   effective_status?: CleaningStatus | null;
   gate_denial_reasons?: string[];
-};
+}
 
-export type ReviewSyncResult = {
+export interface ReviewSyncResult {
   status: "synced" | "skipped" | "failed";
   reason?: string | null;
   error?: string | null;
-};
+}
 
 /** 两段式留痕。manual 是老接口的直接裁决 —— 它没有经过核验, 界面上要说清这一点。 */
-export type EpisodeReview = {
+export interface EpisodeReview {
   verification: StageDecision | null;
   approval: StageDecision | null;
   manual: StageDecision | null;
   stage: ReviewStage;
   rejected_at: "verification" | "approval" | "manual" | null;
-};
+}
 
-export type CostEntry = {
+export interface CostEntry {
   episode_index: number;
   image_count: number;
   duration_seconds: number;
@@ -140,41 +140,41 @@ export type CostEntry = {
   output_price_per_million: number;
   cost: number;
   cost_source: "measured" | "estimated" | "unrecorded";
-};
+}
 
-export type CostSettings = {
+export interface CostSettings {
   input_price_per_million: number;
   output_price_per_million: number;
   budget: number | null;
-};
+}
 
-export type BudgetPaused = {
+export interface BudgetPaused {
   message: string;
   estimated_cost: number;
   budget: number;
-};
+}
 
-export type CostTable = {
+export interface CostTable {
   project_id: string;
   total_cost: number;
-  rows: Array<CostEntry & { cost_source: CostEntry["cost_source"] }>;
-};
+  rows: (CostEntry & { cost_source: CostEntry["cost_source"] })[];
+}
 
-export type CostTableDownload = {
+export interface CostTableDownload {
   format: "json" | "csv";
   url: string;
-};
+}
 
 export type ExecutionFactorName = "cleanliness" | "steadiness" | "efficiency";
 
-export type ExecutionFactorValue = {
+export interface ExecutionFactorValue {
   value: number | null;
   limitation: string | null;
-};
+}
 
 export type ExecutionFactors = Record<ExecutionFactorName, ExecutionFactorValue>;
 
-export type EpisodeQualityResult = {
+export interface EpisodeQualityResult {
   episode_index: number;
   score: number | null;
   data_quality_score: number | null;
@@ -188,13 +188,13 @@ export type EpisodeQualityResult = {
   cost: CostEntry | null;
   execution_factors?: ExecutionFactors | null;
   updated_at: string;
-};
+}
 
 export type EpisodeDecisionResult = EpisodeQualityResult & {
   review_sync: ReviewSyncResult;
 };
 
-export type CleaningSummary = {
+export interface CleaningSummary {
   total: number;
   passed_count: number;
   review_count: number;
@@ -214,18 +214,18 @@ export type CleaningSummary = {
   previous_scorer_version: string | null;
   total_cost: number;
   cost_count: number;
-};
+}
 
-export type CleaningRun = {
+export interface CleaningRun {
   run_id: string;
   status: "queued" | "running" | "succeeded" | "failed";
   summary: CleaningSummary;
-};
+}
 
 export type TrainImpact = "A" | "B" | "C" | "D";
 export type Fixability = "auto" | "manual" | "external";
 
-export type BenefitRow = {
+export interface BenefitRow {
   code: string;
   train_impact: TrainImpact;
   fixability: Fixability;
@@ -237,45 +237,45 @@ export type BenefitRow = {
   known: boolean;
   note: string;
   sample_messages: string[];
-};
+}
 
-export type BenefitReport = {
+export interface BenefitReport {
   total_episodes: number;
   scored_episodes: number;
   rows: BenefitRow[];
   unknown_codes: string[];
-};
+}
 
-export type ExportResult = {
+export interface ExportResult {
   output_path: string;
   report_path: string;
   format: string;
   episode_count: number;
-};
+}
 
-export type ReportSignalPoint = {
+export interface ReportSignalPoint {
   timestamp: number;
   value: number;
-};
+}
 
-export type ReportGripperSeries = {
+export interface ReportGripperSeries {
   label: string;
   dimension_index: number;
   points: ReportSignalPoint[];
-};
+}
 
-export type ReportSignals = {
+export interface ReportSignals {
   episode_index: number;
   gripper_series: ReportGripperSeries[];
-  episode_durations: Array<{
+  episode_durations: {
     episode_index: number;
     duration_seconds: number;
-  }>;
+  }[];
   mean_episode_duration_seconds: number;
   gripper_unavailable_reason: string | null;
-};
+}
 
-export type VlmSettings = {
+export interface VlmSettings {
   enabled: boolean;
   provider: string;
   model: string;
@@ -284,7 +284,7 @@ export type VlmSettings = {
   api_key_configured?: boolean;
   prompt: string;
   sample_frames: number;
-};
+}
 
 export type FilterStageId =
   | "visual_quality"
@@ -298,21 +298,21 @@ export type FilterStageId =
 
 export type FilterStatus = "passed" | "review" | "skipped";
 
-export type FilterFinding = {
+export interface FilterFinding {
   code: string;
   severity: "info" | "warn" | "error" | "critical";
   message: string;
-};
+}
 
-export type VisualQualityMetricSample = {
+export interface VisualQualityMetricSample {
   frame: number;
   timestamp: number;
   sharpness: number | null;
   brightness: number | null;
   contrast: number | null;
-};
+}
 
-export type VisualQualityIncident = {
+export interface VisualQualityIncident {
   id: string;
   camera: string;
   issue: string;
@@ -323,13 +323,13 @@ export type VisualQualityIncident = {
   sample_count: number;
   worst_value: number | string;
   threshold: number | string;
-  representative_frames: Array<{
+  representative_frames: {
     frame: number;
     timestamp: number;
-  }>;
-};
+  }[];
+}
 
-export type VisualQualityDetail = {
+export interface VisualQualityDetail {
   sampled_frame_count: number;
   camera_count: number;
   issue_sample_count: number;
@@ -338,34 +338,58 @@ export type VisualQualityDetail = {
   episode_duration_seconds: number;
   incidents: VisualQualityIncident[];
   metrics: Record<string, VisualQualityMetricSample[]>;
-};
+}
 
-export type FilterDetail = {
+export interface FilterDetail {
   stage_id: FilterStageId;
   episode_index: number;
   title: string;
   status: FilterStatus;
   series: Record<string, number[]>;
   thresholds: Record<string, Record<string, number>>;
-  table_rows: Array<Record<string, unknown>>;
+  table_rows: Record<string, unknown>[];
   parameters: Record<string, unknown>;
   findings: FilterFinding[];
   skipped_reason: string | null;
   visual_quality?: VisualQualityDetail | null;
-};
+}
 
-export type FilterSummary = {
+export interface FilterCheckResult {
+  check_id:
+    | "camera_stream"
+    | "video_timing"
+    | "signal_integrity"
+    | "field_metadata"
+    | "instruction_consistency";
+  status: "passed" | "finding" | "unconfigured" | "unavailable" | "indeterminate";
+  scope: "dataset" | "episode";
+  profile_id: string | null;
+  profile_version: string | null;
+  profile_digest: string | null;
+  dictionary_id: string | null;
+  dictionary_version: string | null;
+  dictionary_digest: string | null;
+  evaluated: number;
+  total: number;
+  samples: number;
+  sampling_rate: number | null;
+  reason: string;
+  limitations: string[];
+  event_ids: string[];
+}
+
+export interface FilterSummary {
   dataset_path: string;
   total_episodes: number;
   total_frames: number;
-  stages: Array<{
+  stages: {
     id: FilterStageId;
     label: string;
     count: number;
     status: FilterStatus;
     skipped_reason: string | null;
-  }>;
-  episodes: Array<{
+  }[];
+  episodes: {
     episode_index: number;
     stage_status: Record<
       FilterStageId,
@@ -378,16 +402,17 @@ export type FilterSummary = {
       }
     >;
     critical_findings: FilterFinding[];
-  }>;
-};
+  }[];
+  checks: FilterCheckResult[];
+}
 
-export type FilterRun = {
+export interface FilterRun {
   run_id: string;
   status: "succeeded" | "failed";
   summary: FilterSummary;
-};
+}
 
-export type FilterConfig = {
+export interface FilterConfig {
   gripper_indices: number[];
   enabled_filter_stages?: FilterStageId[];
   visual_quality: {
@@ -422,15 +447,15 @@ export type FilterConfig = {
     duration_tolerance_seconds: number;
     video_boundary_tolerance_seconds: number;
   };
-};
+}
 
-export type CleaningRuleConfig = {
+export interface CleaningRuleConfig {
   enabled_filter_stages: FilterStageId[];
   quality_weights: Record<string, number>;
   execution_weights: Record<ExecutionFactorName, number>;
-};
+}
 
-export type ScannedDataset = {
+export interface ScannedDataset {
   path: string;
   name: string;
   /** unmapped_hdf5 = 认得出是 HDF5 但没有可用的适配器, 正需要一份字段映射。 */
@@ -447,9 +472,9 @@ export type ScannedDataset = {
   robot_type: string | null;
   has_fieldmap: boolean;
   error: string | null;
-};
+}
 
-export type ScanResult = {
+export interface ScanResult {
   root: string;
   scanned_at: string;
   total_size_bytes: number;
@@ -457,17 +482,17 @@ export type ScanResult = {
   unmapped_count: number;
   truncated: boolean;
   datasets: ScannedDataset[];
-};
+}
 
-export type HDF5Node = {
+export interface HDF5Node {
   path: string;
   kind: "group" | "dataset";
   shape: number[] | null;
   dtype: string | null;
   attrs: Record<string, string>;
-};
+}
 
-export type HDF5FieldMapping = {
+export interface HDF5FieldMapping {
   version: number;
   /** 一文件一集时用, 多个模式逗号分隔 */
   episode_glob: string;
@@ -479,9 +504,9 @@ export type HDF5FieldMapping = {
   image_dataset: string | null;
   fps: number;
   robot_type: string;
-};
+}
 
-export type HDF5Structure = {
+export interface HDF5Structure {
   path: string;
   inspected_file: string | null;
   file_count: number;
@@ -491,4 +516,4 @@ export type HDF5Structure = {
   suggested_fieldmap: HDF5FieldMapping;
   fieldmap_path: string;
   existing_fieldmap: HDF5FieldMapping | null;
-};
+}

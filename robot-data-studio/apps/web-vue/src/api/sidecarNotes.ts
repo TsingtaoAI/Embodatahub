@@ -1,6 +1,6 @@
 import { request } from './client';
 
-export type SidecarNote = {
+export interface SidecarNote {
     source_path: string;
     source_sha256: string;
     scope: 'dataset' | 'episode';
@@ -12,18 +12,18 @@ export type SidecarNote = {
     end_seconds: unknown;
     camera: unknown;
     extra_fields: Record<string, unknown>;
-};
+}
 
-export type SidecarIssue = {
+export interface SidecarIssue {
     source_path: string;
     reason: string;
     line: number | null;
-};
+}
 
-export type SidecarNotesResponse = {
+export interface SidecarNotesResponse {
     notes: SidecarNote[];
     issues: SidecarIssue[];
-};
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);

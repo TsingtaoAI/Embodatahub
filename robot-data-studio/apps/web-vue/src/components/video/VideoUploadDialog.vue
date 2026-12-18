@@ -1,3 +1,98 @@
+<template>
+  <Modal
+    :open="open"
+    :title="copy.video.uploadDialogTitle"
+    :width="850"
+    centered
+    destroy-on-hidden
+    :ok-text="copy.video.uploadAndInspect"
+    :cancel-text="copy.video.cancel"
+    :ok-button-props="{ disabled: !canSubmit }"
+    @update:open="emit('update:open', $event)"
+    @ok="submit"
+    @cancel="emit('update:open', false)"
+  >
+    <div class="upload-dialog-content">
+      <div class="field-label">{{ copy.video.uploadType }}</div>
+      <RadioGroup v-model:value="type" :options="options" />
+      <div class="field-label">{{ copy.video.defaultArchiveTarget }}</div>
+      <div class="default-target-controls">
+        <Select
+          :value="defaultProject"
+          :options="(loadingProjects.data.value?.projects ?? []).map((project) => ({ label: project.name || project.uuid, value: project.uuid }))"
+          :loading="loadingProjects.isLoading.value"
+          :placeholder="copy.video.chooseProject"
+          @change="updateDefaultProject($event || undefined)"
+        />
+        <Select
+          :value="defaultMission"
+          :options="(missionsByProject[defaultProject ?? ''] ?? []).map((mission) => ({ label: mission.name || mission.uuid, value: mission.uuid }))"
+          :disabled="!defaultProject"
+          :placeholder="copy.video.chooseMission"
+          @change="defaultMission = $event || undefined"
+        />
+        <Button
+          :disabled="!defaultProject || !defaultMission || files.length === 0"
+          @click="applyDefaultToAll"
+        >
+          {{ copy.video.applyToAll }}
+        </Button>
+      </div>
+      <p class="hint">{{ copy.video.uploadTargetHint }}</p>
+
+      <div class="field-label">{{ type === 'folder' ? copy.video.chooseFolderLabel : copy.video.chooseSingleLabel }}</div>
+      <Upload
+        :key="type"
+        accept="video/*,.mp4,.mov,.mkv,.avi,.webm,.m4v"
+        :directory="type === 'folder'"
+        :multiple="type === 'folder'"
+        :max-count="type === 'single' ? 1 : undefined"
+        :file-list="files"
+        :show-upload-list="false"
+        :before-upload="holdUpload"
+        @change="updateFiles"
+      >
+        <Button>{{ type === 'folder' ? copy.video.chooseFolder : copy.video.chooseVideo }}</Button>
+      </Upload>
+      <Table
+        v-if="files.length > 0"
+        class="upload-file-table"
+        size="small"
+        :columns="fileColumns"
+        :data-source="files"
+        :row-key="'uid'"
+        :pagination="false"
+        :scroll="{ y: 300 }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'project'">
+            <Select
+              :value="targets[record.uid]?.project_uuid"
+              :options="(loadingProjects.data.value?.projects ?? []).map((project) => ({ label: project.name || project.uuid, value: project.uuid }))"
+              :placeholder="copy.video.chooseProject"
+              @change="updateFileProject(record.uid, $event || undefined)"
+            />
+          </template>
+          <template v-else-if="column.key === 'mission'">
+            <Select
+              :value="targets[record.uid]?.mission_uuid"
+              :options="(missionsByProject[targets[record.uid]?.project_uuid ?? ''] ?? []).map((mission) => ({ label: mission.name || mission.uuid, value: mission.uuid }))"
+              :disabled="!targets[record.uid]?.project_uuid"
+              :placeholder="copy.video.chooseMission"
+              @change="updateFileMission(record.uid, $event || undefined)"
+            />
+          </template>
+          <template v-else-if="column.key === 'remove'">
+            <Button type="link" size="small" @click="() => removeFile(record.uid)">{{ copy.video.remove }}</Button>
+          </template>
+        </template>
+      </Table>
+      <Alert v-if="files.length > 0 && !canSubmit" type="info" :show-icon="false" :title="copy.video.assignEveryVideo" />
+      <p class="hint">{{ copy.video.supportedVideoFormats }}</p>
+    </div>
+  </Modal>
+</template>
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
@@ -11,7 +106,7 @@ type SelectedVideoFile = {
   originFileObj?: File & { uid: string; lastModifiedDate: Date }
 } & Partial<File>
 
-type ArchiveTarget = {
+interface ArchiveTarget {
   project_uuid: string
   mission_uuid: string
 }
@@ -22,7 +117,7 @@ const emit = defineEmits<{
   submit: [
     type: 'single' | 'folder',
     files: SelectedVideoFile[],
-    assignments: Array<{ uid: string } & ArchiveTarget>,
+    assignments: ({ uid: string } & ArchiveTarget)[],
   ]
 }>()
 
@@ -131,101 +226,6 @@ function submit() {
   emit('update:open', false)
 }
 </script>
-
-<template>
-  <Modal
-    :open="open"
-    :title="copy.video.uploadDialogTitle"
-    :width="850"
-    centered
-    destroy-on-hidden
-    :ok-text="copy.video.uploadAndInspect"
-    :cancel-text="copy.video.cancel"
-    :ok-button-props="{ disabled: !canSubmit }"
-    @update:open="emit('update:open', $event)"
-    @ok="submit"
-    @cancel="emit('update:open', false)"
-  >
-    <div class="upload-dialog-content">
-      <div class="field-label">{{ copy.video.uploadType }}</div>
-      <RadioGroup v-model:value="type" :options="options" />
-      <div class="field-label">{{ copy.video.defaultArchiveTarget }}</div>
-      <div class="default-target-controls">
-        <Select
-          :value="defaultProject"
-          :options="(loadingProjects.data.value?.projects ?? []).map((project) => ({ label: project.name || project.uuid, value: project.uuid }))"
-          :loading="loadingProjects.isLoading.value"
-          :placeholder="copy.video.chooseProject"
-          @change="updateDefaultProject($event || undefined)"
-        />
-        <Select
-          :value="defaultMission"
-          :options="(missionsByProject[defaultProject ?? ''] ?? []).map((mission) => ({ label: mission.name || mission.uuid, value: mission.uuid }))"
-          :disabled="!defaultProject"
-          :placeholder="copy.video.chooseMission"
-          @change="defaultMission = $event || undefined"
-        />
-        <Button
-          :disabled="!defaultProject || !defaultMission || !files.length"
-          @click="applyDefaultToAll"
-        >
-          {{ copy.video.applyToAll }}
-        </Button>
-      </div>
-      <p class="hint">{{ copy.video.uploadTargetHint }}</p>
-
-      <div class="field-label">{{ type === 'folder' ? copy.video.chooseFolderLabel : copy.video.chooseSingleLabel }}</div>
-      <Upload
-        :key="type"
-        accept="video/*,.mp4,.mov,.mkv,.avi,.webm,.m4v"
-        :directory="type === 'folder'"
-        :multiple="type === 'folder'"
-        :max-count="type === 'single' ? 1 : undefined"
-        :file-list="files"
-        :show-upload-list="false"
-        :before-upload="holdUpload"
-        @change="updateFiles"
-      >
-        <Button>{{ type === 'folder' ? copy.video.chooseFolder : copy.video.chooseVideo }}</Button>
-      </Upload>
-      <Table
-        v-if="files.length"
-        class="upload-file-table"
-        size="small"
-        :columns="fileColumns"
-        :data-source="files"
-        :row-key="'uid'"
-        :pagination="false"
-        :scroll="{ y: 300 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'project'">
-            <Select
-              :value="targets[record.uid]?.project_uuid"
-              :options="(loadingProjects.data.value?.projects ?? []).map((project) => ({ label: project.name || project.uuid, value: project.uuid }))"
-              :placeholder="copy.video.chooseProject"
-              @change="updateFileProject(record.uid, $event || undefined)"
-            />
-          </template>
-          <template v-else-if="column.key === 'mission'">
-            <Select
-              :value="targets[record.uid]?.mission_uuid"
-              :options="(missionsByProject[targets[record.uid]?.project_uuid ?? ''] ?? []).map((mission) => ({ label: mission.name || mission.uuid, value: mission.uuid }))"
-              :disabled="!targets[record.uid]?.project_uuid"
-              :placeholder="copy.video.chooseMission"
-              @change="updateFileMission(record.uid, $event || undefined)"
-            />
-          </template>
-          <template v-else-if="column.key === 'remove'">
-            <Button type="link" size="small" @click="removeFile(record.uid)">{{ copy.video.remove }}</Button>
-          </template>
-        </template>
-      </Table>
-      <Alert v-if="files.length && !canSubmit" type="info" :show-icon="false" :title="copy.video.assignEveryVideo" />
-      <p class="hint">{{ copy.video.supportedVideoFormats }}</p>
-    </div>
-  </Modal>
-</template>
 
 <style scoped>
 .upload-dialog-content {

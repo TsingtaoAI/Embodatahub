@@ -270,7 +270,7 @@ test('loads legacy view, produces timeline, replays and downloads an export', as
   expect(host.textContent).toContain(translations.en.labelTimeline.replayResult)
   expect(host.textContent).toContain(replayResult.reference)
 
-  const formatSelect = host.querySelectorAll('select')[0] as HTMLSelectElement
+  const formatSelect = host.querySelectorAll('select')[0]
   formatSelect.value = 'jsonl'
   formatSelect.dispatchEvent(new Event('change', { bubbles: true }))
   await nextTick()

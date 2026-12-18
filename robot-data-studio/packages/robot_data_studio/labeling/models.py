@@ -220,6 +220,130 @@ class ExecutionScore:
 
 
 @dataclass(frozen=True)
+class FieldDeclarationRef:
+    """Dictionary declaration basis consumed by annotation production."""
+
+    path: str
+    unit: str
+    axis: str
+    sampling_rate_hz: float
+    action_target: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "unit": self.unit,
+            "axis": self.axis,
+            "sampling_rate_hz": self.sampling_rate_hz,
+            "action_target": self.action_target,
+        }
+
+
+@dataclass(frozen=True)
+class FieldDictionaryBasis:
+    """Optional additive dictionary reference recorded on produced timelines."""
+
+    dictionary_id: str | None
+    dictionary_version: str | None
+    dictionary_digest: str | None
+    status: str
+    limitation: str = ""
+    declarations: tuple[FieldDeclarationRef, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "dictionary_id": self.dictionary_id,
+            "dictionary_version": self.dictionary_version,
+            "dictionary_digest": self.dictionary_digest,
+            "status": self.status,
+            "limitation": self.limitation,
+            "declarations": [item.as_dict() for item in self.declarations],
+        }
+
+    def declaration_for(self, path: str) -> FieldDeclarationRef | None:
+        for declaration in self.declarations:
+            if declaration.path == path:
+                return declaration
+        return None
+
+
+@dataclass(frozen=True)
+class ObjectStateTransition(AnnotationItem):
+    """One evidence-backed object state transition."""
+
+    status: str = "indeterminate"
+    from_state: str | None = None
+    to_state: str | None = None
+    start_frame: int = 0
+    end_frame: int = 0
+    start_seconds: float = 0.0
+    end_seconds: float = 0.0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            **self.base_dict(),
+            "status": self.status,
+            "from_state": self.from_state,
+            "to_state": self.to_state,
+            "start_frame": self.start_frame,
+            "end_frame": self.end_frame,
+            "start_seconds": self.start_seconds,
+            "end_seconds": self.end_seconds,
+        }
+
+
+@dataclass(frozen=True)
+class ObjectStateRecord:
+    object_id: str
+    category: str
+    transitions: tuple[ObjectStateTransition, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "object_id": self.object_id,
+            "category": self.category,
+            "transitions": [item.as_dict() for item in self.transitions],
+        }
+
+
+@dataclass(frozen=True)
+class TargetFrameRecord(AnnotationItem):
+    object_id: str = ""
+    kind: str = "first_target"
+    status: str = "unavailable"
+    frame: int | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            **self.base_dict(),
+            "object_id": self.object_id,
+            "kind": self.kind,
+            "status": self.status,
+            "frame": self.frame,
+        }
+
+
+@dataclass(frozen=True)
+class MultimodalEvidenceRecord:
+    evidence_id: str
+    modality: str
+    sensor_id: str
+    reference_kind: str
+    evidence: EvidenceRef
+    signal_path: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "evidence_id": self.evidence_id,
+            "modality": self.modality,
+            "sensor_id": self.sensor_id,
+            "reference_kind": self.reference_kind,
+            "signal_path": self.signal_path,
+            "evidence": self.evidence.as_dict(),
+        }
+
+
+@dataclass(frozen=True)
 class LabelTimeline:
     episode_id: str
     label_version: str
@@ -233,9 +357,13 @@ class LabelTimeline:
     execution_score: ExecutionScore = field(default_factory=ExecutionScore)
     linked_event_ids: tuple[str, ...] = ()
     instruction_verifications: tuple[InstructionVerification, ...] = ()
+    field_dictionary: FieldDictionaryBasis | None = None
+    object_states: tuple[ObjectStateRecord, ...] | None = None
+    target_frames: tuple[TargetFrameRecord, ...] | None = None
+    multimodal_evidence: tuple[MultimodalEvidenceRecord, ...] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        document: dict[str, Any] = {
             "view": "v1",
             "episode_id": self.episode_id,
             "label_version": self.label_version,
@@ -264,6 +392,17 @@ class LabelTimeline:
             "linked_event_ids": list(self.linked_event_ids),
             "instruction_verifications": [item.as_dict() for item in self.instruction_verifications],
         }
+        if self.field_dictionary is not None:
+            document["field_dictionary"] = self.field_dictionary.as_dict()
+        if self.object_states is not None:
+            document["object_states"] = [item.as_dict() for item in self.object_states]
+        if self.target_frames is not None:
+            document["target_frames"] = [item.as_dict() for item in self.target_frames]
+        if self.multimodal_evidence is not None:
+            document["multimodal_evidence"] = [
+                item.as_dict() for item in self.multimodal_evidence
+            ]
+        return document
 
 
 def legacy_view(episode_id: str, subtasks: list[dict[str, Any]], missing: tuple[str, ...]) -> dict[str, Any]:

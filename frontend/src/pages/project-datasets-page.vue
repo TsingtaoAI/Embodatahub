@@ -147,7 +147,7 @@ const columns = computed(() => [
         field: (row: RdsDatasetSummaryDto) => row.source ?? row.origin ?? 'unclassified',
         align: 'left' as const,
         sortable: true,
-        format: (val: string) => sourceLabel(val),
+        format: (value: string) => sourceLabel(value),
     },
     {
         name: 'scene',
@@ -155,7 +155,7 @@ const columns = computed(() => [
         field: (row: RdsDatasetSummaryDto) => row.scene ?? '',
         align: 'left' as const,
         sortable: true,
-        format: (val: string) => val || t('project.unrecorded'),
+        format: (value: string) => value || t('project.unrecorded'),
     },
     {
         name: 'taskVersion',
@@ -163,7 +163,7 @@ const columns = computed(() => [
         field: (row: RdsDatasetSummaryDto) => row.taskVersion ?? '',
         align: 'left' as const,
         sortable: true,
-        format: (val: string) => val || t('project.unrecorded'),
+        format: (value: string) => value || t('project.unrecorded'),
     },
     {
         name: 'generatorVersion',
@@ -171,7 +171,7 @@ const columns = computed(() => [
         field: (row: RdsDatasetSummaryDto) => row.generatorVersion ?? '',
         align: 'left' as const,
         sortable: true,
-        format: (val: string) => val || t('project.unrecorded'),
+        format: (value: string) => value || t('project.unrecorded'),
     },
     { name: 'totalEpisodes', label: t('project.episodes'), field: 'totalEpisodes', align: 'center' as const, sortable: true },
     {
@@ -181,7 +181,7 @@ const columns = computed(() => [
         align: 'right' as const,
         sortable: true,
     },
-    { name: 'fps', label: t('project.frameRate'), field: 'fps', align: 'center' as const, sortable: true, format: (val: number) => `${val} Hz` },
+    { name: 'fps', label: t('project.frameRate'), field: 'fps', align: 'center' as const, sortable: true, format: (value: number) => `${value} Hz` },
     { name: 'qualityStatus', label: t('project.qualityStatus'), field: 'passedCount', align: 'left' as const, sortable: true },
 ]);
 
@@ -206,9 +206,9 @@ async function loadData() {
         if (token !== loadToken) return;
         project.value = projectData;
         datasets.value = datasetsData;
-    } catch (e) {
+    } catch (error_) {
         if (token !== loadToken) return;
-        error.value = e instanceof Error ? e.message : t('errors.loadDatasetsFailed');
+        error.value = error_ instanceof Error ? error_.message : t('errors.loadDatasetsFailed');
     } finally {
         if (token === loadToken) loading.value = false;
     }

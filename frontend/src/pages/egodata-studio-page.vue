@@ -31,7 +31,7 @@ const egodataUrl = computed(() => {
     const root = import.meta.env.DEV
         ? ((import.meta.env.VITE_EGODATA_URL as string | undefined) ??
           'http://localhost:8097/egodata/')
-        : `${window.location.origin}/egodata/`;
+        : `${globalThis.location.origin}/egodata/`;
     const base = root.endsWith('/') ? root : `${root}/`;
     return isVideo.value ? `${base}videos?embed=1` : `${base}?embed=1`;
 });

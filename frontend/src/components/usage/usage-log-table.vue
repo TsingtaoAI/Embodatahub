@@ -343,9 +343,9 @@ const userOptions = computed(() =>
         value: user.uuid,
     })),
 );
-const onUserFilter = (value: string, update: (cb: () => void) => void): void => {
+const onUserFilter = (value: string, update: (callback: () => void) => void): void => {
     userSearch.value = value;
-    update(() => undefined);
+    update(() => {});
 };
 
 /** 缺 key 时回落显示 id 原文 —— 后端加了新模块而文案没跟上时不至于空白。 */

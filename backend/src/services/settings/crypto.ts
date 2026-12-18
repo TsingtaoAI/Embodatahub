@@ -45,7 +45,7 @@ function key(): Buffer {
     if (!source) {
         throw new SettingsSecretMissingError();
     }
-    if (!cached || cached.source !== source) {
+    if (cached?.source !== source) {
         cached = { source, key: scryptSync(source, SALT, KEY_BYTES) };
     }
     return cached.key;

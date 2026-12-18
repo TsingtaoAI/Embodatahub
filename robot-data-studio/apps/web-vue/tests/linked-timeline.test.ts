@@ -108,7 +108,7 @@ function makeTimeline(stages = 1): LabelTimeline {
         end_seconds: 1.6,
         recovery: {
           start_seconds: 1.6,
-          end_seconds: 2.0,
+          end_seconds: 2,
           start_frame: 16,
           end_frame: 20,
           evidence,
@@ -130,7 +130,7 @@ function makeTimeline(stages = 1): LabelTimeline {
         producer,
         evidence,
         start_seconds: 0.1,
-        end_seconds: 2.0,
+        end_seconds: 2,
       },
     ],
   } as LabelTimeline
@@ -165,7 +165,7 @@ function makeEvents(): NormalizedEventEntry[] {
       },
       original: {},
       notes: [],
-    } as NormalizedEventEntry,
+    } as unknown as NormalizedEventEntry,
   ]
 }
 

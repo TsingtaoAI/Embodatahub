@@ -25,7 +25,7 @@
 如果你在 Codex 当前项目目录里操作，项目路径是：
 
 ```bash
-/Users/peterxie/Desktop/data platform 
+/Users/peterxie/Desktop/data platform
 ```
 
 注意：这个目录名最后有一个空格。如果你手动 `cd`，建议复制上面的路径，或者后面把目录重命名掉。
@@ -275,16 +275,116 @@ e252f69849d4-episode-000000.hdf5
 
 旧质检结果仍然可读。无法补齐证据、producer 或分类的 finding 会返回结构化 legacy 视图，保留原始 payload 与缺失原因，不会伪装成合法 v1 事件。
 
+### 10.1.1 字段字典与 profile 联动
+
+字段字典契约位于 `contracts/field-dictionary/v1/`，每个版本记录规范字段的语义、单位、坐标轴、采样率、允许量程和 `action_target` 标记。下面是共享 fixture `contracts/field-dictionary/v1/fixtures/field_dictionary_valid_complete.json` 的完整示例（`dictionary_digest` 为规范化 JSON 的 SHA-256）：
+
+```json
+{
+  "schema_version": "1.0",
+  "dictionary_id": "rds-canonical-fields",
+  "version": "1.0.0",
+  "fields": [
+    {
+      "path": "observation.state",
+      "semantics": "pose",
+      "unit": "m/rad",
+      "axis": "xyz_rpy",
+      "sampling_rate_hz": 30,
+      "range": {
+        "min": -3.14159,
+        "max": 3.14159
+      },
+      "action_target": false
+    },
+    {
+      "path": "action",
+      "semantics": "gripper_command",
+      "unit": "m",
+      "axis": "z",
+      "sampling_rate_hz": 30,
+      "range": {
+        "min": 0,
+        "max": 1
+      },
+      "action_target": true
+    }
+  ]
+}
+```
+
+通过 `ProjectService.register_field_dictionary(project_id, document)` 登记后可用 `resolve_field_dictionary(...)` 解析。完整声明必须同时提供所有属性；缺失属性、重复路径冲突、未知属性、非法量程或非正采样率都会拒绝登记并指出字段。缺少单位/坐标轴声明时，元数据检查返回 `indeterminate`，字典引用无法解析或存储不可用时返回 `unavailable`，不会回退到硬编码规则。
+
+`FieldRuleProfile` 可通过全有或全无的三元组 `dictionary_id`、`dictionary_version`、`dictionary_digest` 引用字典版本；完整 profile 示例见 [Deterministic checks](DETERMINISTIC_CHECKS.md)。校验结果同时保留既有的 `profile_id`、`profile_version`、`profile_digest` 与新增的 `dictionary_id`、`dictionary_version`、`dictionary_digest`；旧 profile 和旧结果没有字典引用时仍按原字段读取，原 profile digest 与 declaration snapshot 字节保持不变。标注生产者把字典引用、状态和声明写入时间线的 `field_dictionary`、导出 JSON manifest 的 `field_dictionary` 与 LeRobot CSV 的 `field_dictionary_json`；缺少声明或字典不可解析时，依赖声明的关系标为 `indeterminate`，不会按硬编码值推断。
+
+### 10.1.2 v2 provenance fail-closed 与拒绝审计
+
+当前 `schema_version: "1.0"` 的 v1 文档仍是唯一 normative provenance 契约。声明为 v2 附录 C 或其他 v2 profile 的输入（例如 `schema_version: "2.0"` 或显式 `profile: "v2-appendix-c"`）会被 fail-closed 拒绝，错误明确报告 `v2 provenance contract unavailable` 和正式字段契约 `not registered`；不会猜测映射、静默丢弃字段或生成 v1 工件。v2 文档即使声明 synthetic 来源也不会因 profile 版本被放行。
+
+每次拒绝都会在 `<artifact_dir>/profile-rejections/` 下以唯一文件名追加一条审计记录，不覆盖先前记录，也不在 v1 工件目录写入内容寻址 JSON。记录字段固定为：
+
+```json
+{
+  "record_type": "provenance_profile_rejection",
+  "record_id": "3f1c9a0e4b7d4c2f9a6e8d1b2c3f4a5b",
+  "document_ref": "upload:/data/samples/example.hdf5#provenance_json",
+  "content_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "profile": "v2",
+  "declaration": {
+    "schema_version": "2.0"
+  },
+  "reason": "v2 provenance contract unavailable: the formal v2 provenance field contract (Appendix C or another v2 profile) is not registered; rejecting without mapping (declared profile: schema_version='2.0')",
+  "rejected_at": "2026-12-18T00:00:00+00:00"
+}
+```
+
+同一 v2 输入再次提交会新增一条记录并保留先前的 `record_id` 和文件。读取历史 episode 时即使传入 `profile="v2"`，没有 provenance 声明的 episode 仍显示为 `unclassified`，不会被重标为 `recorded` 或 `real`；不符合当前契约的 v2 sidecar 文件也不会被当作 v1 provenance 读取。
+
+### 10.1.3 Episode 动作来源只读汇总
+
+`GET /api/projects/{project_id}/provenance` 返回只读的 episode 级动作来源视图（服务层为 `ProjectService.provenance_action_sources(project_id)`）。动作信号由数据集的 `action` 路径（或以 `.action` 结尾的派生路径）确定，也可在服务层显式传入。摘要取值为：
+
+- `recorded`：所有所需动作信号均为 `recorded`；
+- `estimated`：任一动作信号为 `estimated` 或 `distilled`，信号级 derivation 原样保留；
+- `absent`：没有所需动作信号，或动作信号声明为 `absent`；
+- `unclassified`：历史记录无声明、派生缺失或 derivation 无法识别。
+
+响应中的 `signal_derivations` 是信号级权威值；调用该只读视图不会回写、替换或新增任何 provenance 工件。示例：
+
+```json
+{
+  "project_id": "sample-project",
+  "episodes": [
+    {
+      "episode_index": 0,
+      "episode_id": "0",
+      "origin": "real",
+      "provenance_ref": "projects/sample-project/provenance/4d1c8e3a2b5f4d6e8a7b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f.json",
+      "provenance_sha256": "4d1c8e3a2b5f4d6e8a7b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f",
+      "signal_derivations": {
+        "observation.state": "recorded",
+        "action": "recorded"
+      },
+      "action_signals": ["action"],
+      "action_source": "recorded"
+    }
+  ]
+}
+```
+
 规范性契约和示例：
 
 - `openspec/changes/define-audit-provenance-contracts/specs/quality-audit-events/spec.md`
 - `openspec/changes/define-audit-provenance-contracts/specs/dataset-provenance-governance/spec.md`
+- `openspec/changes/complete-platform-improvement-backlog/specs/dataset-provenance-governance/spec.md`
 - `contracts/audit-provenance/v1/`（JSON Schema、fixtures 和字段映射）
+- `contracts/field-dictionary/v1/`（字段字典 JSON Schema、fixtures 和契约说明）
 
 同目录的 `contract-v1.md` 是非规范工作稿，不覆盖上述 capability spec。
 
 ```bash
 python3 contracts/audit-provenance/v1/validate_fixtures.py
+python3 contracts/field-dictionary/v1/validate_fixtures.py
 PYTHONPYCACHEPREFIX=/tmp/rds_pycache python3 -m unittest discover -s robot-data-studio/tests/contracts -v
 node --experimental-strip-types --test backend/tests/provenance/validate-fixtures.ts
 ```

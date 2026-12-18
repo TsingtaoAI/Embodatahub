@@ -1,6 +1,6 @@
 import type { MessagePair } from './messages';
 
-type Tree = { [key: string]: string | Tree };
+interface Tree { [key: string]: string | Tree }
 
 /**
  * 把扁平的 `'a.b': ['中', 'En']` 展开成 vue-i18n 要的嵌套结构。
@@ -25,7 +25,7 @@ export function expand(
             if (typeof node[part] !== 'object') {
                 node[part] = {};
             }
-            node = node[part] as Tree;
+            node = node[part];
         }
 
         node[leaf] = pair[index];

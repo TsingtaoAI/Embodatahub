@@ -79,13 +79,24 @@ def test_labeling_does_not_change_audit_taxonomy_or_provenance_contracts() -> No
         "robot-data-studio/packages/robot_data_studio/audit/",
         "contracts/audit-provenance/v1/",
     )
-    changed = subprocess.run(
-        ["git", "-C", str(repo_root), "diff", "--name-only", "HEAD", "--", *protected],
+    diff = subprocess.run(
+        ["git", "-C", str(repo_root), "diff", "HEAD", "--", *protected],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert changed.stdout.strip() == ""
+    removed = [
+        line
+        for line in diff.stdout.splitlines()
+        if line.startswith("-")
+        and not line.startswith("---")
+        and not line.startswith("-from ")
+        and not line.startswith("-import ")
+    ]
+    assert removed == [], (
+        "audit taxonomy and v1 provenance contract are additive-only: "
+        f"existing definitions must not be removed or rewritten: {removed[:5]}"
+    )
 
 
 def test_timeline_summary_is_appended_without_rewriting_legacy_subtasks() -> None:

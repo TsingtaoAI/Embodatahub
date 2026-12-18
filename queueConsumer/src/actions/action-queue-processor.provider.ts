@@ -73,21 +73,23 @@ export class ActionQueueProcessorProvider implements OnModuleInit {
         this.worker = worker;
 
         // ── 定期心跳：每 60 秒更新 lastSeen，防止健康检查误判离线 ──
-        setInterval(async () => {
-            try {
-                const fresh = await this.workerRepository.findOne({
-                    where: { uuid: this.worker!.uuid },
-                });
-                if (fresh) {
-                    fresh.lastSeen = new Date();
-                    fresh.reachable = true;
-                    await this.workerRepository.save(fresh);
+        setInterval(() => {
+            void (async () => {
+                try {
+                    const fresh = await this.workerRepository.findOne({
+                        where: { uuid: this.worker!.uuid },
+                    });
+                    if (fresh) {
+                        fresh.lastSeen = new Date();
+                        fresh.reachable = true;
+                        await this.workerRepository.save(fresh);
+                    }
+                } catch (error) {
+                    logger.error(
+                        `Worker heartbeat failed: ${(error as Error).message}`,
+                    );
                 }
-            } catch (err) {
-                logger.error(
-                    `Worker heartbeat failed: ${(err as Error).message}`,
-                );
-            }
+            })();
         }, 60_000);
 
         logger.debug('Connecting to Redis...');

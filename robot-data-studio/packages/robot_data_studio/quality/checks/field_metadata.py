@@ -17,7 +17,15 @@ from robot_data_studio.quality.declaration_snapshot import (
     DeclarationSnapshotError,
     DeclarationSnapshotStore,
 )
-from robot_data_studio.quality.field_rules import FieldMetadataRule, FieldRuleProfile
+from robot_data_studio.quality.field_dictionary import (
+    FieldDeclaration,
+    FieldDictionary,
+)
+from robot_data_studio.quality.field_rules import (
+    FieldMetadataRule,
+    FieldRuleProfile,
+    RangeRule,
+)
 
 from .models import (
     CheckCoverage,
@@ -29,6 +37,7 @@ from .models import (
     FieldMetadataFinding,
     SignalSeries,
     aggregate_status,
+    profile_snapshot_payload,
 )
 from .selection import SelectionError, select_components
 
@@ -314,11 +323,7 @@ def _materialize(
     indices = draft.indices if draft.indices is not None else draft.rule.indices
     payload: dict[str, object] = {
         "check": FIELD_METADATA_CHECK_ID,
-        "profile": {
-            "profile_id": identity.profile_id,
-            "version": identity.version,
-            "digest": identity.digest,
-        },
+        "profile": profile_snapshot_payload(identity),
         "path": draft.rule.path,
         "indices": None if indices is None else list(indices),
         "code": draft.code,
@@ -344,28 +349,74 @@ def _materialize(
     )
 
 
+def _dictionary_conflicts(
+    rule: FieldMetadataRule, declaration: FieldDeclaration
+) -> list[str]:
+    conflicts: list[str] = []
+    if rule.expected_unit is not None and rule.expected_unit != declaration.unit:
+        conflicts.append("expected_unit")
+    if rule.expected_axis is not None and rule.expected_axis != declaration.axis:
+        conflicts.append("expected_axis")
+    if rule.range is not None and (
+        rule.range.min != declaration.range.min
+        or rule.range.max != declaration.range.max
+    ):
+        conflicts.append("range")
+    return conflicts
+
+
+def _dictionary_rule(
+    rule: FieldMetadataRule, declaration: FieldDeclaration
+) -> FieldMetadataRule:
+    return rule.model_copy(
+        update={
+            "expected_unit": declaration.unit,
+            "expected_axis": declaration.axis,
+            "range": RangeRule(
+                min=declaration.range.min,
+                max=declaration.range.max,
+            ),
+        }
+    )
+
+
 def evaluate_field_metadata_check(
     profile: FieldRuleProfile,
     signals: Iterable[SignalSeries],
     *,
     snapshot_store: DeclarationSnapshotStore | None,
     scope: CheckScope = "episode",
+    field_dictionary: FieldDictionary | None = None,
+    dictionary_error: str | None = None,
 ) -> FieldMetadataCheckResult:
-    """Evaluate every configured metadata rule against supplied declarations."""
+    """Evaluate every configured metadata rule against supplied declarations.
+
+    When a resolved field dictionary is supplied its declarations are the only
+    source of expected unit, axis and range values. Missing declarations or
+    unresolved dictionary references return ``indeterminate`` or ``unavailable``
+    instead of falling back to profile values.
+    """
     identity = CheckIdentity(
         profile_id=profile.profile_id,
         version=profile.version,
         digest=profile.content_digest(),
+        dictionary_id=profile.dictionary_id,
+        dictionary_version=profile.dictionary_version,
+        dictionary_digest=profile.dictionary_digest,
     )
-    if profile.metadata is None:
+    empty_coverage = CheckCoverage(
+        evaluated=0,
+        total=len(profile.metadata or ()),
+    )
+    if dictionary_error is not None:
         return FieldMetadataCheckResult(
             check_id=FIELD_METADATA_CHECK_ID,
-            status="unconfigured",
+            status="unavailable",
             identity=identity,
             scope=scope,
-            reason="the metadata rule section is absent from the field-rule profile",
-            coverage=CheckCoverage(evaluated=0, total=0),
-            limitations=("Field-metadata checks are unconfigured; no metadata rule exists.",),
+            reason=dictionary_error,
+            coverage=empty_coverage,
+            limitations=(dictionary_error,),
         )
 
     by_path: dict[str, SignalSeries] = {}
@@ -374,18 +425,84 @@ def evaluate_field_metadata_check(
             raise ValueError(f"signal series {signal.path!r} was supplied more than once")
         by_path[signal.path] = signal
 
+    rules: list[FieldMetadataRule]
+    if profile.metadata is not None:
+        rules = list(profile.metadata)
+    elif field_dictionary is not None:
+        rules = [
+            FieldMetadataRule(
+                path=declaration.path,
+                expected_unit=declaration.unit,
+                expected_axis=declaration.axis,
+                range=RangeRule(
+                    min=declaration.range.min,
+                    max=declaration.range.max,
+                ),
+            )
+            for declaration in field_dictionary.fields
+            if declaration.path in by_path
+        ]
+        if not rules:
+            return FieldMetadataCheckResult(
+                check_id=FIELD_METADATA_CHECK_ID,
+                status="unavailable",
+                identity=identity,
+                scope=scope,
+                reason=(
+                    f"field dictionary {field_dictionary.dictionary_id}@"
+                    f"{field_dictionary.version} declares no supplied signal path"
+                ),
+                coverage=empty_coverage,
+                limitations=(
+                    "No configured metadata rule or dictionary declaration matched the supplied signals.",
+                ),
+            )
+    else:
+        return FieldMetadataCheckResult(
+            check_id=FIELD_METADATA_CHECK_ID,
+            status="unconfigured",
+            identity=identity,
+            scope=scope,
+            reason="the metadata rule section is absent from the field-rule profile",
+            coverage=empty_coverage,
+            limitations=("Field-metadata checks are unconfigured; no metadata rule exists.",),
+        )
+
     drafts: list[_Draft] = []
     statuses: list[CheckStatus] = []
     limitations: list[str] = []
     evaluated = 0
-    for rule in profile.metadata:
-        signal = by_path.get(rule.path)
+    for rule in rules:
+        active_rule = rule
+        if field_dictionary is not None:
+            declaration = field_dictionary.declaration_for(rule.path)
+            if declaration is None:
+                limitations.append(
+                    f"field {rule.path} has no declaration in field dictionary "
+                    f"{field_dictionary.dictionary_id}@{field_dictionary.version}"
+                )
+                statuses.append("indeterminate")
+                continue
+            conflicts = _dictionary_conflicts(rule, declaration)
+            if conflicts:
+                limitations.append(
+                    f"field {rule.path} configured rule conflicts with field dictionary "
+                    f"{field_dictionary.dictionary_id}@{field_dictionary.version} on "
+                    f"{', '.join(conflicts)}"
+                )
+                statuses.append("indeterminate")
+                continue
+            active_rule = _dictionary_rule(rule, declaration)
+        signal = by_path.get(active_rule.path)
         if signal is None:
-            rule_missing = [_missing_draft(rule, name, None) for name in rule.required_declarations]
+            rule_missing = [
+                _missing_draft(active_rule, name, None)
+                for name in active_rule.required_declarations
+            ]
             drafts.extend(rule_missing)
             statuses.append("finding" if rule_missing else "unavailable")
             limitations.append(
-                f"field {rule.path} is configured but no declaration or samples were supplied"
+                f"field {active_rule.path} is configured but no declaration or samples were supplied"
             )
             continue
 
@@ -394,14 +511,14 @@ def evaluate_field_metadata_check(
         missing = [
             name
             for name in _DECLARATION_NAMES
-            if name in rule.required_declarations and declarations[name] is None
+            if name in active_rule.required_declarations and declarations[name] is None
         ]
         rule_status: CheckStatus = "finding" if missing else "passed"
         for name in missing:
-            drafts.append(_missing_draft(rule, name, signal))
+            drafts.append(_missing_draft(active_rule, name, signal))
 
         for bridge in (_unit_drafts, _axis_drafts, _extrinsic_drafts, _range_drafts):
-            rule_drafts, notes, note_status = bridge(rule, signal)
+            rule_drafts, notes, note_status = bridge(active_rule, signal)
             drafts.extend(rule_drafts)
             if rule_drafts:
                 rule_status = "finding"
@@ -411,7 +528,7 @@ def evaluate_field_metadata_check(
                     rule_status = note_status or "indeterminate"
         statuses.append(rule_status)
 
-    rule_paths = {rule.path for rule in profile.metadata}
+    rule_paths = {rule.path for rule in rules}
     unchecked = [path for path in by_path if path not in rule_paths]
     for path in unchecked:
         limitations.append(f"field {path} has no configured metadata rule and was not validated")
@@ -428,7 +545,7 @@ def evaluate_field_metadata_check(
             ),
             coverage=CheckCoverage(
                 evaluated=evaluated,
-                total=len(profile.metadata),
+                total=len(rules),
                 detail={"unchecked_fields": len(unchecked)},
             ),
             limitations=tuple(limitations),
@@ -445,7 +562,7 @@ def evaluate_field_metadata_check(
             reason=f"declaration snapshots could not be published: {error}",
             coverage=CheckCoverage(
                 evaluated=evaluated,
-                total=len(profile.metadata),
+                total=len(rules),
                 detail={"unchecked_fields": len(unchecked)},
             ),
             limitations=tuple(limitations),
@@ -460,7 +577,7 @@ def evaluate_field_metadata_check(
         reason=_metadata_reason(status, findings, len(unchecked)),
         coverage=CheckCoverage(
             evaluated=evaluated,
-            total=len(profile.metadata),
+            total=len(rules),
             detail={"unchecked_fields": len(unchecked)},
         ),
         limitations=tuple(limitations),

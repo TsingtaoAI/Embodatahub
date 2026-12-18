@@ -8,17 +8,17 @@ export type ClockUnavailableReason =
   | 'out-of-range'
   | 'camera-unavailable'
 
-export type ClockRange = {
+export interface ClockRange {
   startSeconds: number
   endSeconds: number
 }
 
-export type ClockRangeResult = {
+export interface ClockRangeResult {
   range: ClockRange | null
   reason: ClockUnavailableReason | null
 }
 
-export type ClockIntervalInput = {
+export interface ClockIntervalInput {
   startSeconds?: number | null
   endSeconds?: number | null
   startFrame?: number | null

@@ -56,8 +56,8 @@ interface SmsStub {
 
 const startSmsStub = async (): Promise<SmsStub> => {
     const queries: Record<string, string>[] = [];
-    const server: HttpServer = createHttpServer((req, res) => {
-        const raw = (req.url ?? '').split('?')[1] ?? '';
+    const server: HttpServer = createHttpServer((request_, res) => {
+        const raw = (request_.url ?? '').split('?')[1] ?? '';
         queries.push(Object.fromEntries(new URLSearchParams(raw)));
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ Code: 'OK' }));
@@ -70,10 +70,10 @@ const startSmsStub = async (): Promise<SmsStub> => {
         latestCode: () => {
             const last = queries.at(-1);
             if (!last) return null;
-            const param = last.TemplateParam;
-            if (!param) return null;
+            const parameter = last.TemplateParam;
+            if (!parameter) return null;
             try {
-                const parsed = JSON.parse(param) as { code?: string };
+                const parsed = JSON.parse(parameter) as { code?: string };
                 return parsed.code ?? null;
             } catch {
                 return null;
@@ -81,7 +81,7 @@ const startSmsStub = async (): Promise<SmsStub> => {
         },
         close: () =>
             new Promise<void>((resolve) => {
-                server.close(() => resolve());
+                server.close(() => { resolve(); });
             }),
     };
 };
@@ -169,7 +169,7 @@ const startSmtpStub = async (): Promise<SmtpStub> => {
         },
         close: async () => {
             for (const socket of sockets) socket.destroy();
-            await new Promise<void>((resolve) => server.close(() => resolve()));
+            await new Promise<void>((resolve) => server.close(() => { resolve(); }));
         },
     };
 };
@@ -193,10 +193,10 @@ const MANAGED_ENV = [
     'VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT',
 ] as const;
 
-const savedEnv = new Map<string, string | undefined>();
+const savedEnvironment = new Map<string, string | undefined>();
 
-const setEnv = (key: string, value: string | undefined): void => {
-    if (!savedEnv.has(key)) savedEnv.set(key, process.env[key]);
+const setEnvironment = (key: string, value: string | undefined): void => {
+    if (!savedEnvironment.has(key)) savedEnvironment.set(key, process.env[key]);
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
 };
@@ -261,24 +261,24 @@ describe('验证码注册 / 登录 (端到端)', () => {
         sms = await startSmsStub();
         smtp = await startSmtpStub();
 
-        for (const key of MANAGED_ENV) savedEnv.set(key, process.env[key]);
+        for (const key of MANAGED_ENV) savedEnvironment.set(key, process.env[key]);
 
-        setEnv('AUTH_SMS_ENABLED', 'true');
-        setEnv('ALIYUN_ACCESS_KEY_ID', 'testid');
-        setEnv('ALIYUN_ACCESS_KEY_SECRET', 'testsecret');
-        setEnv('ALIYUN_SMS_SIGN_NAME', '测试签名');
-        setEnv('ALIYUN_SMS_TEMPLATE_CODE', 'SMS_123456789');
-        setEnv('ALIYUN_SMS_ENDPOINT', sms.url);
+        setEnvironment('AUTH_SMS_ENABLED', 'true');
+        setEnvironment('ALIYUN_ACCESS_KEY_ID', 'testid');
+        setEnvironment('ALIYUN_ACCESS_KEY_SECRET', 'testsecret');
+        setEnvironment('ALIYUN_SMS_SIGN_NAME', '测试签名');
+        setEnvironment('ALIYUN_SMS_TEMPLATE_CODE', 'SMS_123456789');
+        setEnvironment('ALIYUN_SMS_ENDPOINT', sms.url);
 
-        setEnv('AUTH_EMAIL_CODE_ENABLED', 'true');
-        setEnv('SMTP_HOST', '127.0.0.1');
-        setEnv('SMTP_PORT', String(smtp.port));
-        setEnv('SMTP_SECURE', 'false');
-        setEnv('SMTP_USER', 'smtp-user');
-        setEnv('SMTP_PASS', 'smtp-pass');
-        setEnv('SMTP_FROM', 'Embodatahub <no-reply@example.com>');
+        setEnvironment('AUTH_EMAIL_CODE_ENABLED', 'true');
+        setEnvironment('SMTP_HOST', '127.0.0.1');
+        setEnvironment('SMTP_PORT', String(smtp.port));
+        setEnvironment('SMTP_SECURE', 'false');
+        setEnvironment('SMTP_USER', 'smtp-user');
+        setEnvironment('SMTP_PASS', 'smtp-pass');
+        setEnvironment('SMTP_FROM', 'Embodatahub <no-reply@example.com>');
         // available-providers 会读这个键, 缺了会 throw
-        setEnv('VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT', 'false');
+        setEnvironment('VITE_USE_FAKE_OAUTH_FOR_DEVELOPMENT', 'false');
 
         // 手搓 DataSource 而不是用 TypeOrmModule.forRoot: forRoot 在 @nestjs/testing
         // 里会因为 ModuleRef 解析不到而炸(TypeOrmCoreModule 的第二个构造参数),
@@ -296,7 +296,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
         });
         await dataSource.initialize();
 
-        const moduleRef = await Test.createTestingModule({
+        const moduleReference = await Test.createTestingModule({
             imports: [
                 JwtModule.register({
                     secret: 'e2e-secret',
@@ -340,7 +340,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
             ],
         }).compile();
 
-        app = moduleRef.createNestApplication();
+        app = moduleReference.createNestApplication();
         app.useGlobalPipes(
             new ValidationPipe({
                 whitelist: true,
@@ -364,7 +364,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
         await dropScratch(admin);
         await admin.end();
 
-        for (const [key, value] of savedEnv) {
+        for (const [key, value] of savedEnvironment) {
             if (value === undefined) delete process.env[key];
             else process.env[key] = value;
         }
@@ -375,13 +375,13 @@ describe('验证码注册 / 登录 (端到端)', () => {
         expect(on.status).toBe(200);
         expect(on.body).toMatchObject({ sms: true, emailCode: true });
 
-        setEnv('AUTH_SMS_ENABLED', undefined);
-        setEnv('AUTH_EMAIL_CODE_ENABLED', undefined);
+        setEnvironment('AUTH_SMS_ENABLED', undefined);
+        setEnvironment('AUTH_EMAIL_CODE_ENABLED', undefined);
         const off = await request(app.getHttpServer()).get('/auth/available-providers');
         expect(off.body).toMatchObject({ sms: false, emailCode: false });
 
-        setEnv('AUTH_SMS_ENABLED', 'true');
-        setEnv('AUTH_EMAIL_CODE_ENABLED', 'true');
+        setEnvironment('AUTH_SMS_ENABLED', 'true');
+        setEnvironment('AUTH_EMAIL_CODE_ENABLED', 'true');
     });
 
     it('手机号验证码注册: 发码 → 注册 → 落库是归一化后的号码', async () => {
@@ -636,7 +636,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
     });
 
     it('短信通道关着也能收下手机号(这个字段存在的全部理由)', async () => {
-        setEnv('AUTH_SMS_ENABLED', undefined);
+        setEnvironment('AUTH_SMS_ENABLED', undefined);
         try {
             const res = await post('/auth/register', {
                 name: '通道关着',
@@ -652,7 +652,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
             });
             expect(user.phone).toBe('+8613800002222');
         } finally {
-            setEnv('AUTH_SMS_ENABLED', 'true');
+            setEnvironment('AUTH_SMS_ENABLED', 'true');
         }
     });
 
@@ -759,7 +759,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
     });
 
     it('通道关着时 503(而不是 500)', async () => {
-        setEnv('AUTH_SMS_ENABLED', undefined);
+        setEnvironment('AUTH_SMS_ENABLED', undefined);
 
         const sent = await post('/auth/send-code', {
             channel: 'sms',
@@ -776,7 +776,7 @@ describe('验证码注册 / 登录 (端到端)', () => {
         });
         expect(registered.status).toBe(503);
 
-        setEnv('AUTH_SMS_ENABLED', 'true');
+        setEnvironment('AUTH_SMS_ENABLED', 'true');
     });
 
     it('没注册过的号也能要登录码, 但登录时 401 且不泄漏账号是否存在', async () => {

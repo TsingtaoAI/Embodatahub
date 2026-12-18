@@ -96,7 +96,43 @@
       ],
       "schema": "label-timeline.schema.json"
     },
+    "timeline_invalid_multimodal_evidence_unresolved.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
     "timeline_invalid_negative_frame.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
+    "timeline_invalid_object_state_indeterminate_without_reason.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
+    "timeline_invalid_object_state_unresolved_evidence.json": {
       "available_artifacts": [
         "artifacts/label-timeline/thumb.png"
       ],
@@ -133,6 +169,18 @@
       "schema": "label-timeline.schema.json"
     },
     "timeline_invalid_recovery_bounds.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "reject",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
+    "timeline_invalid_target_frame_recorded_unresolved.json": {
       "available_artifacts": [
         "artifacts/label-timeline/thumb.png"
       ],
@@ -193,6 +241,42 @@
       "schema": "label-timeline.schema.json"
     },
     "timeline_valid_full.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
+    "timeline_valid_multimodal_evidence.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
+    "timeline_valid_object_states.json": {
+      "available_artifacts": [
+        "artifacts/label-timeline/thumb.png"
+      ],
+      "expected": "accept",
+      "frame_count": 100,
+      "known_event_ids": [
+        "evt-01",
+        "evt-02"
+      ],
+      "schema": "label-timeline.schema.json"
+    },
+    "timeline_valid_target_frames.json": {
       "available_artifacts": [
         "artifacts/label-timeline/thumb.png"
       ],

@@ -21,7 +21,7 @@ export function useEpisodeReplay(project: Ref<Project | null>, selectedIndex: Re
     recordingUrl.value = null
     build.reset()
     if (projectId && episodeIndex !== null) {
-      void warmRecording(projectId, episodeIndex).catch(() => undefined)
+      void warmRecording(projectId, episodeIndex).catch(() => {})
     }
   })
 

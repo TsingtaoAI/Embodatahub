@@ -103,8 +103,8 @@ class SmtpConnection {
                     resolve();
                 }
             };
-            const onConnect = (): void => done();
-            const onError = (error: Error): void => done(error);
+            const onConnect = (): void => { done(); };
+            const onError = (error: Error): void => { done(error); };
             socket.once('connect', onConnect);
             socket.once('secureConnect', onConnect);
             socket.once('error', onError);
@@ -114,10 +114,10 @@ class SmtpConnection {
 
     private attach(socket: Socket): void {
         socket.setEncoding('utf8');
-        socket.on('data', (chunk: string) => this.consume(chunk));
-        socket.on('error', (error: Error) => this.fail(error));
-        socket.on('close', () => this.fail(new Error('SMTP 连接被关闭')));
-        socket.setTimeout(STEP_TIMEOUT_MS, () => this.fail(new Error('SMTP 操作超时')));
+        socket.on('data', (chunk: string) => { this.consume(chunk); });
+        socket.on('error', (error: Error) => { this.fail(error); });
+        socket.on('close', () => { this.fail(new Error('SMTP 连接被关闭')); });
+        socket.setTimeout(STEP_TIMEOUT_MS, () => { this.fail(new Error('SMTP 操作超时')); });
     }
 
     /** 按 CRLF 切行; `250-x` 是续行, `250 x` 才是应答结束。 */
@@ -188,7 +188,7 @@ class SmtpConnection {
             (await new Promise<Reply>((resolve, reject) => {
                 this.waiter = { resolve, reject };
                 this.timer = setTimeout(
-                    () => this.fail(new Error('SMTP 操作超时')),
+                    () => { this.fail(new Error('SMTP 操作超时')); },
                     STEP_TIMEOUT_MS,
                 );
             }));
@@ -224,8 +224,8 @@ class SmtpConnection {
         this.socket = secured;
         this.attach(secured);
         await new Promise<void>((resolve, reject) => {
-            secured.once('secureConnect', () => resolve());
-            secured.once('error', (error: Error) => reject(error));
+            secured.once('secureConnect', () => { resolve(); });
+            secured.once('error', (error: Error) => { reject(error); });
         });
     }
 

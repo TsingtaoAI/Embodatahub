@@ -1,3 +1,9 @@
+<template>
+  <div class="rerun-shell">
+    <div ref="host" class="rerun-host" />
+  </div>
+</template>
+
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { WebViewer } from '@rerun-io/web-viewer'
@@ -19,9 +25,9 @@ watch(
       height: '100%',
       hide_welcome_screen: true,
       theme: 'light',
-      base_url: new URL(`${import.meta.env.BASE_URL}rerun/`, window.location.href).toString(),
+      base_url: new URL(`${import.meta.env.BASE_URL}rerun/`, globalThis.location.href).toString(),
     } as const
-    const absoluteUrl = new URL(recordingUrl, window.location.href).toString()
+    const absoluteUrl = new URL(recordingUrl, globalThis.location.href).toString()
 
     void viewer.start(absoluteUrl, element, options)
     onCleanup(() => {
@@ -32,12 +38,6 @@ watch(
   { immediate: true },
 )
 </script>
-
-<template>
-  <div class="rerun-shell">
-    <div ref="host" class="rerun-host" />
-  </div>
-</template>
 
 <style scoped>
 .rerun-shell,

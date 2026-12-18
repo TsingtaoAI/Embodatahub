@@ -4,11 +4,11 @@ import type { RdsCleaningSummaryDto } from '@rslstudio/api-dto/types/rds/rds-cle
 import { AxiosResponse } from 'axios';
 import axios from 'src/api/axios';
 
-export type RdsDatasetFilters = {
+export interface RdsDatasetFilters {
     source?: string;
     scene?: string;
     task?: string;
-};
+}
 
 /** 获取项目下所有数据集质检摘要，可按来源、场景、任务筛选 */
 export const getDatasetsByProject = async (

@@ -27,6 +27,6 @@ export function useHostBridge() {
     ;(event.source as Window).postMessage({ type: 'rds-ready' }, { targetOrigin: event.origin })
   }
 
-  onMounted(() => window.addEventListener('message', handleMessage))
-  onUnmounted(() => window.removeEventListener('message', handleMessage))
+  onMounted(() => { window.addEventListener('message', handleMessage); })
+  onUnmounted(() => { window.removeEventListener('message', handleMessage); })
 }

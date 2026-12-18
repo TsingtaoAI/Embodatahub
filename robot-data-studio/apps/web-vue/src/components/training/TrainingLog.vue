@@ -1,3 +1,11 @@
+<template>
+  <section>
+    <h4>{{ copy.training.logsTitle }}</h4>
+    <p v-if="log.error.value" role="alert">{{ log.error.value.message }}</p>
+    <pre>{{ log.data.value?.text.trim() || copy.training.logsEmpty }}</pre>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useQuery } from '@tanstack/vue-query'
@@ -11,14 +19,6 @@ const log = useQuery({
   refetchInterval: 3000,
 })
 </script>
-
-<template>
-  <section>
-    <h4>{{ copy.training.logsTitle }}</h4>
-    <p v-if="log.error.value" role="alert">{{ log.error.value.message }}</p>
-    <pre>{{ log.data.value?.text.trim() || copy.training.logsEmpty }}</pre>
-  </section>
-</template>
 
 <style scoped>
 pre {

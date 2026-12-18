@@ -16,10 +16,10 @@
             >
                 <q-menu>
                     <q-list dense>
-                        <q-item clickable v-close-popup @click="switchLang('zh-CN')">
+                        <q-item v-close-popup clickable @click="switchLang('zh-CN')">
                             <q-item-section>{{ $t('language.chinese') }}</q-item-section>
                         </q-item>
-                        <q-item clickable v-close-popup @click="switchLang('en-US')">
+                        <q-item v-close-popup clickable @click="switchLang('en-US')">
                             <q-item-section>English</q-item-section>
                         </q-item>
                     </q-list>

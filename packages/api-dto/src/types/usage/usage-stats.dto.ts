@@ -17,7 +17,7 @@ export class UsageStatsQueryDto {
     @Max(90)
     @Type(() => Number)
     @ApiProperty({ required: false, default: 7, description: '统计窗口天数' })
-    days: number = 7;
+    days = 7;
 }
 
 /** 概览里的一行: 某模块被用了多少次。 */

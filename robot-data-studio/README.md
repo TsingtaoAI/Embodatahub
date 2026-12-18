@@ -64,6 +64,28 @@ Quality checks include visual quality, sudden changes, state/action alignment, e
 
 When an episode passes inspection and is archived, RDS stores a content-addressed evidence bundle in its own artifact store containing the audit report snapshot, current label package, and provenance document, and exposes artifact completeness plus a read-only verification endpoint. Bundle contents, failure semantics, legacy archive records, completeness formula, re-archive/retry behavior, and API examples are documented in [Archive evidence bundles and artifact completeness](docs/ARCHIVE_EVIDENCE.md).
 
+Field dictionary v1 contracts, profile linkage, fail-closed rejection and audit of unverified v2 provenance inputs, and the read-only episode action-source view are documented with validated examples in the [User guide](docs/USER_GUIDE.md) and [Deterministic checks](docs/DETERMINISTIC_CHECKS.md).
+
+Versioned dataset adapter contracts, the RoboDojo-style and DROID-style demonstration adapters, fail-closed format handling and the new-adapter onboarding/acceptance path are documented in [Dataset adapters](docs/DATASET_ADAPTERS.md).
+Versioned golden and paired-corpus composition, frozen acceptance binding, `LabelTimeline v1` additive dense-annotation compatibility and long-episode evidence rules are documented with validated examples in [Golden corpus and dense annotation](docs/GOLDEN_CORPUS_AND_DENSE_ANNOTATION.md).
+Version-bound model runs, same-batch comparison, recorded-version reruns, annotation diffs, model lifecycle and frozen-golden release gates are documented with executable examples in [Model governance](docs/MODEL_GOVERNANCE.md).
+Queued annotation batches with budget pause, idempotent resume, bounded retry, cancellation handling and shared GPU admission are documented with executable examples in [Batch orchestration](docs/BATCH_ORCHESTRATION.md).
+Conflicting-review arbitration slots, manual review queues, versioned sampling configuration and monthly human-model agreement reports are documented with executable examples in [Review arbitration](docs/REVIEW_ARBITRATION.md).
+Independent signal fidelity, reference-only downgrade for estimated actions, reproducible annotator training on frozen paired corpora and versioned fidelity release gates are documented with executable examples in [Fidelity governance](docs/FIDELITY_GOVERNANCE.md).
+The scoped MotionCore task, pipeline, lineage-preserving artifact and shared-GPU admission contracts are validated through an explicitly non-production mock adapter, documented in [MotionCore mock integration](docs/MOTIONCORE_MOCK_INTEGRATION.md).
+Dataset audit dashboards, data cards, eight-dimension self-check, graded authorization, customer delivery packages and monitoring with explicit unavailable states are documented with executable examples in [Delivery compliance](docs/DELIVERY_COMPLIANCE.md).
+Versioned multimodal ingestion, v2 sensor-truth adapter contracts, alignment thresholds, contact/slip decisions and unresolved-evidence export blocking are documented with executable examples in [Multimodal evidence](docs/MULTIMODAL_EVIDENCE.md).
+The quality workbench's golden/fidelity, model lifecycle, batch/GPU, review/sampling, delivery and multimodal panels with explicit unavailable states and audited confirmation flows are documented in [Workbench panels](docs/WORKBENCH_PANELS.md).
+
+
+
+
+
+
+
+
+
+
 ## Requirements
 
 - Python 3.11+

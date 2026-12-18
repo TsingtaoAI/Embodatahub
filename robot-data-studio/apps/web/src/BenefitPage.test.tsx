@@ -41,7 +41,7 @@ function row(overrides: Partial<BenefitRow> = {}): BenefitRow {
     severity: "error",
     affected_episodes: 3,
     prevalence: 0.5,
-    priority: 20.0,
+    priority: 20,
     known: true,
     note: "NaN/Inf poisons the loss",
     sample_messages: ["nan at frame 4"],
@@ -67,7 +67,7 @@ test("asks the project's benefit endpoint", async () => {
   const calls = stubFetch(report());
   renderWithClient(<BenefitPage copy={copy} projectId="proj-1" />);
 
-  await waitFor(() => expect(calls).toHaveLength(1));
+  await waitFor(() => { expect(calls).toHaveLength(1); });
   expect(calls[0]).toContain("/api/projects/proj-1/benefit");
 });
 
@@ -103,7 +103,7 @@ test("surfaces unlisted rule codes instead of hiding them", async () => {
   renderWithClient(<BenefitPage copy={copy} projectId="proj-1" />);
 
   // 表格行里一次, 抬头的「缺表规则」清单里再一次 —— 两处都该出现。
-  await waitFor(() => expect(screen.getAllByText("brand_new_check")).toHaveLength(2));
+  await waitFor(() => { expect(screen.getAllByText("brand_new_check")).toHaveLength(2); });
   expect(screen.getByText(copy.benefit.unknownHint(1))).toBeInTheDocument();
   expect(screen.getByText(copy.benefit.unknown)).toBeInTheDocument();
 });

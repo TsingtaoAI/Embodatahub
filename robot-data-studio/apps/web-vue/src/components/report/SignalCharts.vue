@@ -1,63 +1,3 @@
-<script setup lang="ts">
-import { computed } from 'vue'
-import type { Episode, ReportGripperSeries, ReportSignals } from '../../api'
-import type { Translation } from '../../i18n'
-
-const props = defineProps<{
-  copy: Translation
-  episodes: Episode[]
-  selected: number | null
-  signals: ReportSignals | null
-  pending: boolean
-  error: boolean
-}>()
-const emit = defineEmits<{ select: [episodeIndex: number] }>()
-const colors = ['#62aaf3', '#ef7f8c', '#75d7a4', '#f0bf68']
-const sortedEpisodes = computed(() =>
-  [...props.episodes].sort((a, b) => a.episode_index - b.episode_index),
-)
-const allPoints = computed(
-  () => props.signals?.gripper_series.flatMap((series) => series.points) ?? [],
-)
-const bounds = computed(() => {
-  const points = allPoints.value
-  if (!points.length) return { minX: 0, maxX: 1, minY: 0, maxY: 1 }
-  const minX = Math.min(...points.map((point) => point.timestamp))
-  const maxX = Math.max(...points.map((point) => point.timestamp))
-  const minY = Math.min(...points.map((point) => point.value))
-  const maxY = Math.max(...points.map((point) => point.value))
-  return {
-    minX,
-    maxX: maxX === minX ? maxX + 1 : maxX,
-    minY,
-    maxY: maxY === minY ? maxY + 1 : maxY,
-  }
-})
-const maxDuration = computed(() =>
-  Math.max(
-    1,
-    props.signals?.mean_episode_duration_seconds ?? 0,
-    ...(props.signals?.episode_durations.map((row) => row.duration_seconds) ?? []),
-  ),
-)
-const unavailableText = computed(() =>
-  props.signals?.gripper_unavailable_reason === 'no_named_gripper_dimensions'
-    ? props.copy.report.noNamedGripperDimensions
-    : props.copy.report.noGripperSamples,
-)
-
-function linePoints(series: ReportGripperSeries) {
-  const { minX, maxX, minY, maxY } = bounds.value
-  return series.points
-    .map((point) => {
-      const x = 40 + ((point.timestamp - minX) / (maxX - minX)) * 540
-      const y = 180 - ((point.value - minY) / (maxY - minY)) * 150
-      return `${x},${y}`
-    })
-    .join(' ')
-}
-</script>
-
 <template>
   <section class="signals">
     <h3>{{ copy.report.datasetSignals }}</h3>
@@ -68,7 +8,7 @@ function linePoints(series: ReportGripperSeries) {
           {{ copy.report.reportEpisode }}
           <select
             :value="selected ?? ''"
-            :disabled="!episodes.length"
+            :disabled="episodes.length === 0"
             @change="emit('select', Number(($event.target as HTMLSelectElement).value))"
           >
             <option
@@ -175,6 +115,66 @@ function linePoints(series: ReportGripperSeries) {
     </div>
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { Episode, ReportGripperSeries, ReportSignals } from '../../api'
+import type { Translation } from '../../i18n'
+
+const props = defineProps<{
+  copy: Translation
+  episodes: Episode[]
+  selected: number | null
+  signals: ReportSignals | null
+  pending: boolean
+  error: boolean
+}>()
+const emit = defineEmits<{ select: [episodeIndex: number] }>()
+const colors = ['#62aaf3', '#ef7f8c', '#75d7a4', '#f0bf68']
+const sortedEpisodes = computed(() =>
+  [...props.episodes].sort((a, b) => a.episode_index - b.episode_index),
+)
+const allPoints = computed(
+  () => props.signals?.gripper_series.flatMap((series) => series.points) ?? [],
+)
+const bounds = computed(() => {
+  const points = allPoints.value
+  if (points.length === 0) return { minX: 0, maxX: 1, minY: 0, maxY: 1 }
+  const minX = Math.min(...points.map((point) => point.timestamp))
+  const maxX = Math.max(...points.map((point) => point.timestamp))
+  const minY = Math.min(...points.map((point) => point.value))
+  const maxY = Math.max(...points.map((point) => point.value))
+  return {
+    minX,
+    maxX: maxX === minX ? maxX + 1 : maxX,
+    minY,
+    maxY: maxY === minY ? maxY + 1 : maxY,
+  }
+})
+const maxDuration = computed(() =>
+  Math.max(
+    1,
+    props.signals?.mean_episode_duration_seconds ?? 0,
+    ...(props.signals?.episode_durations.map((row) => row.duration_seconds) ?? []),
+  ),
+)
+const unavailableText = computed(() =>
+  props.signals?.gripper_unavailable_reason === 'no_named_gripper_dimensions'
+    ? props.copy.report.noNamedGripperDimensions
+    : props.copy.report.noGripperSamples,
+)
+
+function linePoints(series: ReportGripperSeries) {
+  const { minX, maxX, minY, maxY } = bounds.value
+  return series.points
+    .map((point) => {
+      const x = 40 + ((point.timestamp - minX) / (maxX - minX)) * 540
+      const y = 180 - ((point.value - minY) / (maxY - minY)) * 150
+      return `${x},${y}`
+    })
+    .join(' ')
+}
+</script>
 
 <style scoped>
 .charts {

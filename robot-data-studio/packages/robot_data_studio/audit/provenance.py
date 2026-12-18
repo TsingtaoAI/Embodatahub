@@ -4,16 +4,18 @@ No storage, API, UI, training, or export module is imported here. Application
 adapters call these validators at their own trust boundaries.
 """
 
+# ruff: noqa: TRY004 - v1 validation contract
 from __future__ import annotations
 
 import hashlib
 import json
 import math
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, Iterable
+from typing import Any
 
 
 class AssetOrigin(str, Enum):
@@ -46,6 +48,21 @@ REVIEW_STATUSES = tuple(item.value for item in ReviewStatus)
 ORIGIN_KEYS = ("real", "synthetic", "mixed", "unclassified")
 SYNTHETIC_ORIGINS = ("synthetic", "mixed")
 DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
+PROVENANCE_PROFILES = ("v1", "v2")
+PROFILE_REJECTION_RECORD_TYPE = "provenance_profile_rejection"
+ACTION_SOURCE_VALUES = ("recorded", "estimated", "absent", "unclassified")
+V2_CONTRACT_GAP_REASON = (
+    "v2 provenance contract unavailable: the formal v2 provenance field contract "
+    "(Appendix C or another v2 profile) is not registered; rejecting without mapping"
+)
+_PROFILE_DECLARATION_KEYS = (
+    "profile",
+    "provenance_profile",
+    "schema_profile",
+    "contract_profile",
+    "spec_profile",
+    "standard_profile",
+)
 
 
 @dataclass(frozen=True)
@@ -108,6 +125,215 @@ class MixedExportAudit:
     origin_counts: OriginCounts
     selection_digest: str
     origin_proportions: OriginProportions
+
+
+@dataclass(frozen=True)
+class UnsupportedProvenanceProfile:
+    profile: str
+    declaration: dict[str, Any]
+
+
+class UnsupportedProvenanceProfileError(ValueError):
+    """Raised when a document declares a v2 profile without a registered contract."""
+
+    def __init__(self, unsupported: UnsupportedProvenanceProfile):
+        self.profile = unsupported.profile
+        self.declaration = unsupported.declaration
+        detail = ", ".join(
+            f"{key}={value!r}" for key, value in sorted(unsupported.declaration.items())
+        )
+        super().__init__(f"{V2_CONTRACT_GAP_REASON} (declared profile: {detail})")
+
+
+@dataclass(frozen=True)
+class ProvenanceProfileRejection:
+    record_type: str
+    record_id: str
+    document_ref: str
+    content_sha256: str
+    profile: str
+    declaration: dict[str, Any]
+    reason: str
+    rejected_at: str
+
+
+def _major_version(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if not math.isfinite(number):
+            return None
+        return int(number)
+    if isinstance(value, str):
+        text = value.strip().lower().removeprefix("v")
+        match = re.match(r"(\d+)", text)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _profile_text_declares_v2(value: object) -> bool:
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        major = _major_version(value)
+        return major is not None and major >= 2
+    if isinstance(value, Mapping):
+        return any(_profile_text_declares_v2(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_profile_text_declares_v2(item) for item in value)
+    if not isinstance(value, str):
+        return False
+    text = value.strip().lower()
+    if not text:
+        return False
+    normalized = re.sub(r"[^a-z0-9]+", " ", text).strip()
+    if not normalized:
+        return False
+    if "appendix c" in normalized or "appendixc" in normalized:
+        return True
+    if re.search(r"(?<![a-z0-9])v2(?![0-9])", normalized):
+        return True
+    return re.search(r"(?<![a-z0-9])2(?:\.0+)*(?![0-9])", text) is not None
+
+
+def _is_unsupported_schema_version(value: object) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str) and value.strip() == SCHEMA_VERSION:
+        return False
+    major = _major_version(value)
+    if major is not None and major >= 2:
+        return True
+    return _profile_text_declares_v2(value)
+
+
+def detect_unsupported_provenance_profile(
+    raw: object,
+) -> UnsupportedProvenanceProfile | None:
+    """Detect a declared v2 profile whose field contract is not registered."""
+    if not isinstance(raw, Mapping):
+        return None
+    declarations: dict[str, Any] = {}
+    if "schema_version" in raw and _is_unsupported_schema_version(raw["schema_version"]):
+        declarations["schema_version"] = raw["schema_version"]
+    for key in _PROFILE_DECLARATION_KEYS:
+        if key in raw and _profile_text_declares_v2(raw[key]):
+            declarations[key] = raw[key]
+    if not declarations:
+        return None
+    return UnsupportedProvenanceProfile(profile="v2", declaration=declarations)
+
+
+def _reject_unsupported_provenance_profile(raw: object) -> None:
+    unsupported = detect_unsupported_provenance_profile(raw)
+    if unsupported is not None:
+        raise UnsupportedProvenanceProfileError(unsupported)
+
+
+def normalize_provenance_profile(profile: object) -> str:
+    """Normalize an explicit read profile selector without mapping v2 fields."""
+    if profile is None:
+        return "v1"
+    if isinstance(profile, str):
+        text = profile.strip().lower()
+        if text in ("v1", "v1.0", "1", "1.0"):
+            return "v1"
+        if _profile_text_declares_v2(profile):
+            return "v2"
+    raise ValueError("profile: must be one of v1 or v2")
+
+
+def summarize_action_source(
+    signal_derivations: object,
+    *,
+    action_signals: Iterable[str] = ("action",),
+) -> str:
+    """Derive the read-only episode-level action-source summary.
+
+    ``unclassified`` is returned for legacy or missing declarations and for
+    missing/invalid derivations of a required action signal. ``absent`` is
+    returned when no action signal is required or every declared action signal
+    is absent. The input mapping is never mutated.
+    """
+    if isinstance(action_signals, str):
+        raise ValueError(            "action_signals must be an iterable of signal paths, not a string"
+        )
+    try:
+        action_paths = tuple(action_signals)
+    except TypeError as error:
+        raise ValueError("action_signals must be an iterable of signal paths") from error
+    for signal in action_paths:
+        if not isinstance(signal, str) or not signal:
+            raise ValueError("action_signals must contain non-empty signal paths")
+    if len(action_paths) != len(set(action_paths)):
+        raise ValueError("action_signals must not contain duplicates")
+
+    if signal_derivations is None:
+        return "unclassified"
+    if not isinstance(signal_derivations, Mapping):
+        raise ValueError("signal_derivations must be a mapping or None")
+    if not signal_derivations:
+        return "unclassified"
+    if not action_paths:
+        return "absent"
+
+    derivations: list[str] = []
+    for signal in action_paths:
+        if signal not in signal_derivations:
+            return "unclassified"
+        derivation = signal_derivations[signal]
+        if not isinstance(derivation, str) or derivation not in DERIVATIONS:
+            return "unclassified"
+        derivations.append(derivation)
+
+    if all(derivation == "recorded" for derivation in derivations):
+        return "recorded"
+    if any(derivation in ("estimated", "distilled") for derivation in derivations):
+        return "estimated"
+    return "absent"
+
+
+def validate_provenance_profile_rejection(raw: object) -> ProvenanceProfileRejection:
+    """Validate a persisted audit record for a rejected provenance profile."""
+    if not isinstance(raw, dict):
+        raise ValueError("profile rejection audit must be an object")
+    allowed = (
+        "record_type",
+        "record_id",
+        "document_ref",
+        "content_sha256",
+        "profile",
+        "declaration",
+        "reason",
+        "rejected_at",
+    )
+    _require_exact_keys(raw, allowed, "profile rejection audit")
+    for key in allowed:
+        if key not in raw:
+            raise ValueError(f"profile rejection audit is missing {key}")
+    record_type = _const(
+        raw.get("record_type"),
+        PROFILE_REJECTION_RECORD_TYPE,
+        "record_type",
+    )
+    digest = _nonempty(raw.get("content_sha256"), "content_sha256")
+    if not DIGEST_PATTERN.fullmatch(digest):
+        raise ValueError("content_sha256 must be a lowercase SHA-256 hex string")
+    declaration = raw.get("declaration")
+    if not isinstance(declaration, dict) or not declaration:
+        raise ValueError("declaration must be a non-empty object")
+    return ProvenanceProfileRejection(
+        record_type=record_type,
+        record_id=_nonempty(raw.get("record_id"), "record_id"),
+        document_ref=_nonempty(raw.get("document_ref"), "document_ref"),
+        content_sha256=digest,
+        profile=_enum(raw.get("profile"), PROVENANCE_PROFILES, "profile"),
+        declaration=dict(declaration),
+        reason=_nonempty(raw.get("reason"), "reason"),
+        rejected_at=_timestamp(raw.get("rejected_at"), "rejected_at"),
+    )
 
 
 def _nonempty(value: object, path: str) -> str:
@@ -267,6 +493,7 @@ def _signals(raw: dict[str, Any]) -> tuple[SignalProvenance, ...]:
 
 def validate_asset_provenance(raw: object) -> AssetProvenance:
     """Validate a versioned asset provenance document."""
+    _reject_unsupported_provenance_profile(raw)
     if not isinstance(raw, dict):
         raise ValueError("asset provenance must be an object")
     allowed = ("schema_version", "asset_type", "asset_id", "source", "generators", "signals")
@@ -356,6 +583,7 @@ def _matching_proportions(counts: OriginCounts, total: int) -> OriginProportions
 
 def validate_mixed_export_audit(raw: object) -> MixedExportAudit:
     """Validate a confirmed non-real-only export audit record."""
+    _reject_unsupported_provenance_profile(raw)
     if not isinstance(raw, dict):
         raise ValueError("mixed export audit must be an object")
     allowed = (
@@ -400,6 +628,7 @@ def validate_mixed_export_audit(raw: object) -> MixedExportAudit:
 
 def parse_provenance_document(raw: object) -> AssetProvenance | MixedExportAudit:
     """Route a document to the asset or export-audit validator."""
+    _reject_unsupported_provenance_profile(raw)
     if isinstance(raw, dict) and "audit_id" in raw:
         return validate_mixed_export_audit(raw)
     return validate_asset_provenance(raw)

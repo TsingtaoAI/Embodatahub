@@ -1250,13 +1250,13 @@ export class FileService implements OnModuleInit {
 
     async getStorage(): Promise<StorageOverviewDto> {
         // ── 1. 从数据库计算文件存储（按数据来源分类）──
-        let fileCategories: Array<{
+        let fileCategories: {
             key: string;
             name: string;
             usedBytes: number;
             fileCount: number;
             color: string;
-        }> = [];
+        }[] = [];
         let usedBytes = 0;
         let totalFiles = 0;
 
@@ -1282,10 +1282,10 @@ export class FileService implements OnModuleInit {
                 `Storage from DB: ${usedBytes} bytes across ${fileCategories.length} categories`,
                 'FileService',
             );
-        } catch (err) {
+        } catch (error) {
             logger.error(
-                `Failed to calculate storage from DB: ${(err as Error).message}`,
-                (err as Error).stack,
+                `Failed to calculate storage from DB: ${(error as Error).message}`,
+                (error as Error).stack,
                 'FileService',
             );
         }
@@ -1303,7 +1303,7 @@ export class FileService implements OnModuleInit {
 
         if (totalBytes === 0) {
             totalBytes =
-                parseInt(
+                Number.parseInt(
                     process.env.S3_TOTAL_CAPACITY_BYTES ?? '0',
                     10,
                 ) || 53_687_091_200; // 默认 50GB
@@ -1322,13 +1322,13 @@ export class FileService implements OnModuleInit {
      * 使用原始 SQL 从 file_entity 表按文件来源分组计算存储用量。
      */
     private async calculateFileStorageFromDb(): Promise<
-        Array<{
+        {
             key: string;
             name: string;
             usedBytes: number;
             fileCount: number;
             color: string;
-        }>
+        }[]
     > {
         const originColors: Record<string, string> = {
             UPLOAD: '#0F62FE',
@@ -1344,11 +1344,11 @@ export class FileService implements OnModuleInit {
         };
 
         // 使用原始 SQL 确保跨 TypeORM 版本可靠
-        const rows: Array<{
+        const rows: {
             origin: string;
             total_size: string;
             file_count: string;
-        }> = await this.dataSource.query(`
+        }[] = await this.dataSource.query(`
             SELECT
                 COALESCE("origin"::text, 'UNKNOWN') AS origin,
                 COALESCE(SUM("size"), 0)::bigint AS total_size,
@@ -1363,8 +1363,8 @@ export class FileService implements OnModuleInit {
         return rows.map((row) => ({
             key: (row.origin || 'UNKNOWN').toLowerCase(),
             name: originNames[row.origin] ?? row.origin ?? '其他来源',
-            usedBytes: parseInt(row.total_size, 10) || 0,
-            fileCount: parseInt(row.file_count, 10) || 0,
+            usedBytes: Number.parseInt(row.total_size, 10) || 0,
+            fileCount: Number.parseInt(row.file_count, 10) || 0,
             color: originColors[row.origin] ?? '#8D8D8D',
         }));
     }
@@ -1373,14 +1373,14 @@ export class FileService implements OnModuleInit {
      * 使用原始 SQL 从 action 表计算制品存储用量。
      */
     private async calculateArtifactStorageFromDb(): Promise<number> {
-        const rows: Array<{ total_size: string }> =
+        const rows: { total_size: string }[] =
             await this.dataSource.query(`
                 SELECT COALESCE(SUM("artifact_size"), 0)::bigint AS total_size
                 FROM "action"
                 WHERE "deletedAt" IS NULL
             `);
 
-        return parseInt(rows[0]?.total_size ?? '0', 10) || 0;
+        return Number.parseInt(rows[0]?.total_size ?? '0', 10) || 0;
     }
 
     async isUploading(userUUID: string): Promise<boolean> {

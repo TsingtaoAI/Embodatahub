@@ -1,415 +1,3 @@
-<script setup lang="ts">
-import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
-import { useMutation, useQuery } from '@tanstack/vue-query'
-import { Alert, Button, Empty, Progress, Spin } from 'antdv-next'
-import {
-  apiUrl,
-  getCostTable,
-  listEpisodes,
-  updateEpisodeDecision,
-  type Project,
-  type ReviewAction,
-  type VlmSettings,
-} from '../api'
-import CleaningRules from '../components/quality/CleaningRules.vue'
-import EpisodeNavigation from '../components/quality/EpisodeNavigation.vue'
-import FindingFilters from '../components/quality/FindingFilters.vue'
-import FilterDetailView from '../components/quality/FilterDetail.vue'
-import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
-import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
-import SidecarNotesPanel from '../components/quality/SidecarNotesPanel.vue'
-import LinkedAnnotationTimeline from '../components/quality/LinkedAnnotationTimeline.vue'
-import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
-import EvidencePanel from '../components/quality/EvidencePanel.vue'
-import type { EvidenceSelection } from '../components/quality/evidenceSelection'
-import { buildSignalHighlightBand } from '../components/quality/signalInterval'
-import {
-  getEpisodeNormalizedEvents,
-  getFilterDetail,
-  getLabelTimeline,
-  getNormalizedEvents,
-  getReportSignals,
-  saveFilterConfig,
-  uploadKinematicsUrdf,
-  type FilterConfig,
-  type FilterStageId,
-} from '../api'
-import { defaultStages } from '../composables/useCleaning'
-import ReviewPanel from '../components/quality/ReviewPanel.vue'
-import CleaningReport from '../components/report/CleaningReport.vue'
-import ExportPanel from '../components/quality/ExportPanel.vue'
-import ArchivePanel from '../components/quality/ArchivePanel.vue'
-import { useArchive } from '../composables/useArchive'
-import { useDatasetExport } from '../composables/useDatasetExport'
-import { useEpisodeReplay } from '../composables/useEpisodeReplay'
-import { useAnnotationClock } from '../composables/useAnnotationClock'
-import { useCleaning } from '../composables/useCleaning'
-import type { Translation } from '../i18n'
-
-const props = defineProps<{
-  project: Project | null
-  copy: Translation
-  vlm: VlmSettings
-  vlmDirty: boolean
-  projectUuid?: string | null
-}>()
-const emit = defineEmits<{ 'running-change': [running: boolean] }>()
-const cleaning = useCleaning(
-  computed(() => props.project),
-  computed(() => props.vlm),
-  computed(() => props.vlmDirty),
-)
-watch(
-  () => cleaning.run.isPending.value,
-  (running) => emit('running-change', running),
-)
-const RerunViewer = defineAsyncComponent(() => import('../components/RerunViewer.vue'))
-const qualityPanelWidth = ref(300)
-let stopResizing: (() => void) | null = null
-
-function setPanelWidth(width: number) {
-  qualityPanelWidth.value = Math.max(220, Math.min(520, width))
-}
-
-function startPanelResize(event: PointerEvent) {
-  event.preventDefault()
-  stopResizing?.()
-  const startX = event.clientX
-  const startWidth = qualityPanelWidth.value
-  const onMove = (moveEvent: PointerEvent) => setPanelWidth(startWidth + startX - moveEvent.clientX)
-  const onStop = () => {
-    document.removeEventListener('pointermove', onMove)
-    document.removeEventListener('pointerup', onStop)
-    document.removeEventListener('pointercancel', onStop)
-    stopResizing = null
-  }
-  stopResizing = onStop
-  document.addEventListener('pointermove', onMove)
-  document.addEventListener('pointerup', onStop)
-  document.addEventListener('pointercancel', onStop)
-}
-
-function resizeWithKeyboard(event: KeyboardEvent) {
-  if (event.key === 'ArrowLeft') setPanelWidth(qualityPanelWidth.value + 10)
-  else if (event.key === 'ArrowRight') setPanelWidth(qualityPanelWidth.value - 10)
-  else return
-  event.preventDefault()
-}
-
-onUnmounted(() => stopResizing?.())
-const activeStage = ref<FilterStageId | null>(null)
-const showReport = ref(false)
-const updatedKinematics = ref<FilterConfig['kinematics'] | null>(null)
-const search = ref('')
-const findingFilters = ref<string[]>([...defaultStages])
-watch(() => props.vlm.enabled, (enabled) => {
-  findingFilters.value = findingFilters.value.filter((filter) => filter !== 'vlm_failed')
-  if (enabled) findingFilters.value.push('vlm_failed')
-})
-const selectedIndex = ref<number | null>(null)
-const checkedIndexes = ref<number[]>([])
-const replay = useEpisodeReplay(
-  computed(() => props.project),
-  selectedIndex,
-)
-const selectedBasisEventIds = ref<string[]>([])
-const reviewSyncWarning = ref<string | null>(null)
-const review = useMutation({
-  mutationFn: ({
-    projectId,
-    episodeIndex,
-    action,
-    basisEventIds,
-  }: {
-    projectId: string
-    episodeIndex: number
-    action: ReviewAction
-    basisEventIds: string[]
-  }) =>
-    updateEpisodeDecision(projectId, episodeIndex, {
-      action,
-      basis_event_ids: basisEventIds.length ? basisEventIds : undefined,
-    }),
-  onSuccess: (updated, variables) => {
-    reviewSyncWarning.value =
-      updated.review_sync?.status === 'failed'
-        ? updated.review_sync.error ||
-          updated.review_sync.reason ||
-          props.copy.review.syncFailedTitle
-        : null
-    selectedBasisEventIds.value = []
-    if (props.project?.id !== variables.projectId || !cleaning.summary.value) return
-    const summary = cleaning.summary.value
-    const previous = summary.results.find((item) => item.episode_index === updated.episode_index)
-    const results = summary.results.map((item) =>
-      item.episode_index === updated.episode_index ? updated : item,
-    )
-    cleaning.summary.value = {
-      ...summary,
-      results,
-      passed_count: results.filter((item) => item.status === 'passed').length,
-      review_count: results.filter((item) => item.status === 'review').length,
-      excluded_count: results.filter((item) => item.status === 'excluded').length,
-      unscored_count: results.filter((item) => item.status === 'unscored').length,
-    }
-    if (variables.action === 'verify' || !previous) return
-    const remaining = results
-      .filter((item) => item.status === previous.status)
-      .sort((left, right) => left.episode_index - right.episode_index)
-    selectedIndex.value =
-      (remaining.find((item) => item.episode_index > updated.episode_index) ?? remaining[0])
-        ?.episode_index ?? selectedIndex.value
-  },
-})
-
-function selectReportEpisode(index: number) {
-  selectedIndex.value = index
-  showReport.value = false
-}
-
-function openFilter(stage: FilterStageId) {
-  activeStage.value = stage
-  showReport.value = false
-}
-
-const evidenceSelection = ref<EvidenceSelection | null>(null)
-
-function selectEvidence(selection: EvidenceSelection) {
-  evidenceSelection.value = selection
-  if (selection.stageId) openFilter(selection.stageId)
-}
-
-function startReplay() {
-  showReport.value = false
-  activeStage.value = null
-  replay.start()
-}
-
-function archiveSelectedEpisode() {
-  if (selectedIndex.value === null) return
-  archiveState.submit.mutate({ indexes: [selectedIndex.value], force: true })
-}
-
-const costTableUnavailable = ref(false)
-
-function openSignedDownload(url: string, filename: string) {
-  const anchor = document.createElement('a')
-  anchor.href = /^https?:\/\//i.test(url) ? url : apiUrl(url)
-  anchor.download = filename
-  document.body.appendChild(anchor)
-  anchor.click()
-  anchor.remove()
-}
-
-const costTable = useMutation({
-  mutationFn: async (format: 'json' | 'csv') => {
-    const projectId = props.project?.id
-    if (!projectId) throw new Error('No dataset is open')
-    const result = await getCostTable(projectId, format)
-    if (!result?.url) throw new Error('Cost table URL missing')
-    return { projectId, ...result }
-  },
-  onMutate: () => {
-    costTableUnavailable.value = false
-  },
-  onError: () => {
-    costTableUnavailable.value = true
-  },
-  onSuccess: ({ projectId, format, url }) => {
-    openSignedDownload(url, `cost-table-${projectId}.${format}`)
-  },
-})
-
-function submitReview(action: ReviewAction) {
-  if (!props.project || selectedIndex.value === null) return
-  reviewSyncWarning.value = null
-  review.mutate({
-    projectId: props.project.id,
-    episodeIndex: selectedIndex.value,
-    action,
-    basisEventIds: [...selectedBasisEventIds.value],
-  })
-}
-const episodes = useQuery({
-  queryKey: computed(() => ['episodes', props.project?.id]),
-  queryFn: () => listEpisodes(props.project!.id),
-  enabled: computed(() => Boolean(props.project)),
-})
-watch(
-  () => cleaning.run.data.value,
-  (run) => {
-    if (!run) return
-    showReport.value =
-      cleaning.run.variables.value === undefined &&
-      run.cleaning.summary.total === props.project?.dataset.total_episodes
-    const results = run.cleaning.summary.results
-    const review = results.find((result) => result.status === 'review')
-    const scored = results
-      .filter((result) => result.score !== null)
-      .sort((left, right) => (left.score ?? 1) - (right.score ?? 1))
-    selectedIndex.value =
-      review?.episode_index ?? scored[0]?.episode_index ?? results[0]?.episode_index ?? null
-  },
-)
-const detail = useQuery({
-  queryKey: computed(() => [
-    'filter-detail',
-    props.project?.id,
-    activeStage.value,
-    selectedIndex.value,
-  ]),
-  queryFn: () => getFilterDetail(props.project!.id, activeStage.value!, selectedIndex.value!),
-  enabled: computed(() =>
-    Boolean(props.project && activeStage.value && selectedIndex.value !== null),
-  ),
-})
-const normalizedEvents = useQuery({
-  queryKey: computed(() => ['normalized-events', props.project?.id]),
-  queryFn: () => getNormalizedEvents(props.project!.id),
-  enabled: computed(() => Boolean(props.project)),
-})
-const episodeNormalizedEvents = useQuery({
-  queryKey: computed(() => [
-    'episode-normalized-events',
-    props.project?.id,
-    selectedIndex.value,
-  ]),
-  queryFn: () => getEpisodeNormalizedEvents(props.project!.id, selectedIndex.value!),
-  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
-})
-const urdfUpload = useMutation({
-  mutationFn: (file: File) => uploadKinematicsUrdf(props.project!.id, file),
-  onSuccess: () => detail.refetch(),
-})
-const configSave = useMutation({
-  mutationFn: (config: Partial<FilterConfig>) => saveFilterConfig(props.project!.id, config),
-  onSuccess: (config) => {
-    updatedKinematics.value = config.kinematics
-    const stages: FilterStageId[] = cleaning.enabledStages.value.filter(
-      (stage) => stage !== 'kinematic_consistency',
-    )
-    if (kinematicsConfigured.value) stages.push('kinematic_consistency')
-    cleaning.enabledStages.value = stages
-    findingFilters.value = findingFilters.value.filter((filter) => filter !== 'kinematic_consistency')
-    if (kinematicsConfigured.value) findingFilters.value.push('kinematic_consistency')
-    void detail.refetch()
-  },
-})
-watch(selectedIndex, () => {
-  activeStage.value = null
-})
-watch([() => props.project?.id, selectedIndex], () => {
-  evidenceSelection.value = null
-  selectedBasisEventIds.value = []
-  reviewSyncWarning.value = null
-})
-const filteredEpisodes = computed(() => {
-  const term = search.value.trim().toLowerCase()
-  return (episodes.data.value ?? []).filter((episode) => {
-    const text = [
-      `#${String(episode.episode_index).padStart(6, '0')}`,
-      `Episode ${String(episode.episode_index).padStart(6, '0')}`,
-      ...episode.tasks,
-      ...(episode.subtasks ?? []).flatMap((item) => [item.prompt, item.skill ?? '']),
-    ]
-      .join(' ')
-      .toLowerCase()
-    if (!text.includes(term)) return false
-    const selectedFilters = findingFilters.value
-    const usingDefaults =
-      selectedFilters.length === defaultStages.length &&
-      defaultStages.every((stage) => selectedFilters.includes(stage))
-    if (
-      usingDefaults ||
-      !selectedFilters.length ||
-      (!cleaning.summary.value && !cleaning.filters.value)
-    )
-      return true
-    const filterEpisode = cleaning.filters.value?.episodes.find(
-      (item) => item.episode_index === episode.episode_index,
-    )
-    const quality = cleaning.summary.value?.results.find(
-      (item) => item.episode_index === episode.episode_index,
-    )
-    return selectedFilters.every((filter) => {
-      if (filter === 'vlm_failed') return Boolean(quality?.findings.some((finding) => finding.code === filter))
-      const result = filterEpisode?.stage_status[filter as keyof typeof filterEpisode.stage_status]
-      return Boolean(result && !result.skipped_reason && result.count > 0)
-    })
-  })
-})
-const datasetExport = useDatasetExport(
-  computed(() => props.project),
-  computed(() => episodes.data.value ?? []),
-  filteredEpisodes,
-  selectedIndex,
-  checkedIndexes,
-  cleaning.summary,
-)
-const archiveState = useArchive(
-  computed(() => props.project),
-  computed(() => props.projectUuid ?? null),
-  cleaning.summary,
-)
-const selectedEpisode = computed(() =>
-  (episodes.data.value ?? []).find((episode) => episode.episode_index === selectedIndex.value),
-)
-const annotationClock = useAnnotationClock({
-  durationSeconds: computed(() => selectedEpisode.value?.duration_seconds ?? null),
-  frameCount: computed(() => selectedEpisode.value?.length ?? null),
-  fps: computed(() => props.project?.dataset.fps ?? null),
-})
-const labelTimeline = useQuery({
-  queryKey: computed(() => ['label-timeline', props.project?.id, selectedIndex.value]),
-  queryFn: () => getLabelTimeline(props.project!.id, selectedIndex.value!),
-  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
-  retry: false,
-})
-const reportSignals = useQuery({
-  queryKey: computed(() => ['report-signals', props.project?.id, selectedIndex.value]),
-  queryFn: () => getReportSignals(props.project!.id, selectedIndex.value!),
-  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
-  retry: false,
-})
-watch([() => props.project?.id, selectedIndex], () => annotationClock.reset())
-const highlightBand = computed(() =>
-  buildSignalHighlightBand(evidenceSelection.value, {
-    episodeDurationSeconds: selectedEpisode.value?.duration_seconds ?? null,
-    frameCount: selectedEpisode.value?.length ?? null,
-    fps: props.project?.dataset.fps ?? null,
-  }),
-)
-const kinematicsConfigured = computed(() => {
-  const config = updatedKinematics.value ?? props.project?.filter_config?.kinematics
-  return Boolean(
-    config?.urdf_path &&
-    config.end_effector_link &&
-    config.joint_names.length &&
-    config.eef_position_indices.length,
-  )
-})
-const selectedResult = computed(() =>
-  cleaning.summary.value?.results.find((item) => item.episode_index === selectedIndex.value),
-)
-watch(
-  () => props.project?.id,
-  (projectId) => {
-    selectedIndex.value = projectId ? 0 : null
-    checkedIndexes.value = []
-    search.value = ''
-    findingFilters.value = [...defaultStages]
-    const config = props.project?.filter_config?.kinematics
-    if (config?.urdf_path && config.end_effector_link && config.joint_names.length && config.eef_position_indices.length) {
-      findingFilters.value.push('kinematic_consistency')
-    }
-    if (props.vlm.enabled) findingFilters.value.push('vlm_failed')
-    updatedKinematics.value = null
-    showReport.value = false
-    costTableUnavailable.value = false
-  },
-)
-</script>
-
 <template>
   <Empty v-if="!project" class="empty-state">
     <template #description>
@@ -644,6 +232,15 @@ watch(
           :project-id="project.id"
           :episode-index="selectedEpisode.episode_index"
         />
+        <GovernancePanels
+          :snapshot="governance.snapshot.value"
+          :pending-confirmation="governance.pendingConfirmation.value"
+          :audits="governance.audits.value"
+          :failed-action="governance.failedAction.value"
+          @request-action="requestGovernanceAction"
+          @confirm="confirmGovernanceAction"
+          @cancel-confirm="governance.cancelConfirmation()"
+        />
         <div v-if="activeStage">
           <Alert v-if="detail.error.value" type="error" :title="detail.error.value.message" />
           <Spin v-if="detail.isLoading.value" />
@@ -715,6 +312,441 @@ watch(
     </div>
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onUnmounted, ref, watch } from 'vue'
+import { useMutation, useQuery } from '@tanstack/vue-query'
+import { Alert, Button, Empty, Progress, Spin } from 'antdv-next'
+import {
+  apiUrl,
+  getCostTable,
+  listEpisodes,
+  updateEpisodeDecision,
+  type Project,
+  type ReviewAction,
+  type VlmSettings,
+} from '../api'
+import CleaningRules from '../components/quality/CleaningRules.vue'
+import EpisodeNavigation from '../components/quality/EpisodeNavigation.vue'
+import FindingFilters from '../components/quality/FindingFilters.vue'
+import FilterDetailView from '../components/quality/FilterDetail.vue'
+import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
+import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
+import SidecarNotesPanel from '../components/quality/SidecarNotesPanel.vue'
+import GovernancePanels from '../components/quality/GovernancePanels.vue'
+import {
+  useGovernancePanels,
+  type ConfirmationAction,
+} from '../composables/useGovernancePanels'
+import LinkedAnnotationTimeline from '../components/quality/LinkedAnnotationTimeline.vue'
+import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
+import EvidencePanel from '../components/quality/EvidencePanel.vue'
+import type { EvidenceSelection } from '../components/quality/evidenceSelection'
+import { buildSignalHighlightBand } from '../components/quality/signalInterval'
+import {
+  getEpisodeNormalizedEvents,
+  getFilterDetail,
+  getLabelTimeline,
+  getNormalizedEvents,
+  getReportSignals,
+  saveFilterConfig,
+  uploadKinematicsUrdf,
+  type FilterConfig,
+  type FilterStageId,
+} from '../api'
+import { defaultStages } from '../composables/useCleaning'
+import ReviewPanel from '../components/quality/ReviewPanel.vue'
+import CleaningReport from '../components/report/CleaningReport.vue'
+import ExportPanel from '../components/quality/ExportPanel.vue'
+import ArchivePanel from '../components/quality/ArchivePanel.vue'
+import { useArchive } from '../composables/useArchive'
+import { useDatasetExport } from '../composables/useDatasetExport'
+import { useEpisodeReplay } from '../composables/useEpisodeReplay'
+import { useAnnotationClock } from '../composables/useAnnotationClock'
+import { useCleaning } from '../composables/useCleaning'
+import type { Translation } from '../i18n'
+
+const props = defineProps<{
+  project: Project | null
+  copy: Translation
+  vlm: VlmSettings
+  vlmDirty: boolean
+  projectUuid?: string | null
+}>()
+const emit = defineEmits<{ 'running-change': [running: boolean] }>()
+const cleaning = useCleaning(
+  computed(() => props.project),
+  computed(() => props.vlm),
+  computed(() => props.vlmDirty),
+)
+watch(
+  () => cleaning.run.isPending.value,
+  (running) => { emit('running-change', running); },
+)
+const RerunViewer = defineAsyncComponent(() => import('../components/RerunViewer.vue'))
+const qualityPanelWidth = ref(300)
+let stopResizing: (() => void) | null = null
+
+function setPanelWidth(width: number) {
+  qualityPanelWidth.value = Math.max(220, Math.min(520, width))
+}
+
+function startPanelResize(event: PointerEvent) {
+  event.preventDefault()
+  stopResizing?.()
+  const startX = event.clientX
+  const startWidth = qualityPanelWidth.value
+  const onMove = (moveEvent: PointerEvent) => { setPanelWidth(startWidth + startX - moveEvent.clientX); }
+  const onStop = () => {
+    document.removeEventListener('pointermove', onMove)
+    document.removeEventListener('pointerup', onStop)
+    document.removeEventListener('pointercancel', onStop)
+    stopResizing = null
+  }
+  stopResizing = onStop
+  document.addEventListener('pointermove', onMove)
+  document.addEventListener('pointerup', onStop)
+  document.addEventListener('pointercancel', onStop)
+}
+
+function resizeWithKeyboard(event: KeyboardEvent) {
+  if (event.key === 'ArrowLeft') setPanelWidth(qualityPanelWidth.value + 10)
+  else if (event.key === 'ArrowRight') setPanelWidth(qualityPanelWidth.value - 10)
+  else return
+  event.preventDefault()
+}
+
+onUnmounted(() => stopResizing?.())
+const activeStage = ref<FilterStageId | null>(null)
+const showReport = ref(false)
+const updatedKinematics = ref<FilterConfig['kinematics'] | null>(null)
+const search = ref('')
+const findingFilters = ref<string[]>([...defaultStages])
+watch(() => props.vlm.enabled, (enabled) => {
+  findingFilters.value = findingFilters.value.filter((filter) => filter !== 'vlm_failed')
+  if (enabled) findingFilters.value.push('vlm_failed')
+})
+const selectedIndex = ref<number | null>(null)
+
+const governance = useGovernancePanels(
+  computed(() => props.project?.id ?? null),
+  selectedIndex,
+)
+
+function requestGovernanceAction(action: ConfirmationAction, target: string): void {
+  governance.requestConfirmation({
+    action,
+    target,
+    summary: `${action} requires explicit confirmation before any state change`,
+  })
+}
+
+function confirmGovernanceAction(): void {
+  governance.confirm('local-operator', new Date().toISOString())
+}
+
+const checkedIndexes = ref<number[]>([])
+const replay = useEpisodeReplay(
+  computed(() => props.project),
+  selectedIndex,
+)
+const selectedBasisEventIds = ref<string[]>([])
+const reviewSyncWarning = ref<string | null>(null)
+const review = useMutation({
+  mutationFn: ({
+    projectId,
+    episodeIndex,
+    action,
+    basisEventIds,
+  }: {
+    projectId: string
+    episodeIndex: number
+    action: ReviewAction
+    basisEventIds: string[]
+  }) =>
+    updateEpisodeDecision(projectId, episodeIndex, {
+      action,
+      basis_event_ids: basisEventIds.length > 0 ? basisEventIds : undefined,
+    }),
+  onSuccess: (updated, variables) => {
+    reviewSyncWarning.value =
+      updated.review_sync?.status === 'failed'
+        ? updated.review_sync.error ||
+          updated.review_sync.reason ||
+          props.copy.review.syncFailedTitle
+        : null
+    selectedBasisEventIds.value = []
+    if (props.project?.id !== variables.projectId || !cleaning.summary.value) return
+    const summary = cleaning.summary.value
+    const previous = summary.results.find((item) => item.episode_index === updated.episode_index)
+    const results = summary.results.map((item) =>
+      item.episode_index === updated.episode_index ? updated : item,
+    )
+    cleaning.summary.value = {
+      ...summary,
+      results,
+      passed_count: results.filter((item) => item.status === 'passed').length,
+      review_count: results.filter((item) => item.status === 'review').length,
+      excluded_count: results.filter((item) => item.status === 'excluded').length,
+      unscored_count: results.filter((item) => item.status === 'unscored').length,
+    }
+    if (variables.action === 'verify' || !previous) return
+    const remaining = results
+      .filter((item) => item.status === previous.status)
+      .sort((left, right) => left.episode_index - right.episode_index)
+    selectedIndex.value =
+      (remaining.find((item) => item.episode_index > updated.episode_index) ?? remaining[0])
+        ?.episode_index ?? selectedIndex.value
+  },
+})
+
+function selectReportEpisode(index: number) {
+  selectedIndex.value = index
+  showReport.value = false
+}
+
+function openFilter(stage: FilterStageId) {
+  activeStage.value = stage
+  showReport.value = false
+}
+
+const evidenceSelection = ref<EvidenceSelection | null>(null)
+
+function selectEvidence(selection: EvidenceSelection) {
+  evidenceSelection.value = selection
+  if (selection.stageId) openFilter(selection.stageId)
+}
+
+function startReplay() {
+  showReport.value = false
+  activeStage.value = null
+  replay.start()
+}
+
+function archiveSelectedEpisode() {
+  if (selectedIndex.value === null) return
+  archiveState.submit.mutate({ indexes: [selectedIndex.value], force: true })
+}
+
+const costTableUnavailable = ref(false)
+
+function openSignedDownload(url: string, filename: string) {
+  const anchor = document.createElement('a')
+  anchor.href = /^https?:\/\//i.test(url) ? url : apiUrl(url)
+  anchor.download = filename
+  document.body.append(anchor)
+  anchor.click()
+  anchor.remove()
+}
+
+const costTable = useMutation({
+  mutationFn: async (format: 'json' | 'csv') => {
+    const projectId = props.project?.id
+    if (!projectId) throw new Error('No dataset is open')
+    const result = await getCostTable(projectId, format)
+    if (!result?.url) throw new Error('Cost table URL missing')
+    return { projectId, ...result }
+  },
+  onMutate: () => {
+    costTableUnavailable.value = false
+  },
+  onError: () => {
+    costTableUnavailable.value = true
+  },
+  onSuccess: ({ projectId, format, url }) => {
+    openSignedDownload(url, `cost-table-${projectId}.${format}`)
+  },
+})
+
+function submitReview(action: ReviewAction) {
+  if (!props.project || selectedIndex.value === null) return
+  reviewSyncWarning.value = null
+  review.mutate({
+    projectId: props.project.id,
+    episodeIndex: selectedIndex.value,
+    action,
+    basisEventIds: [...selectedBasisEventIds.value],
+  })
+}
+const episodes = useQuery({
+  queryKey: computed(() => ['episodes', props.project?.id]),
+  queryFn: () => listEpisodes(props.project!.id),
+  enabled: computed(() => Boolean(props.project)),
+})
+watch(
+  () => cleaning.run.data.value,
+  (run) => {
+    if (!run) return
+    showReport.value =
+      cleaning.run.variables.value === undefined &&
+      run.cleaning.summary.total === props.project?.dataset.total_episodes
+    const results = run.cleaning.summary.results
+    const review = results.find((result) => result.status === 'review')
+    const scored = results
+      .filter((result) => result.score !== null)
+      .sort((left, right) => (left.score ?? 1) - (right.score ?? 1))
+    selectedIndex.value =
+      review?.episode_index ?? scored[0]?.episode_index ?? results[0]?.episode_index ?? null
+  },
+)
+const detail = useQuery({
+  queryKey: computed(() => [
+    'filter-detail',
+    props.project?.id,
+    activeStage.value,
+    selectedIndex.value,
+  ]),
+  queryFn: () => getFilterDetail(props.project!.id, activeStage.value!, selectedIndex.value!),
+  enabled: computed(() =>
+    Boolean(props.project && activeStage.value && selectedIndex.value !== null),
+  ),
+})
+const normalizedEvents = useQuery({
+  queryKey: computed(() => ['normalized-events', props.project?.id]),
+  queryFn: () => getNormalizedEvents(props.project!.id),
+  enabled: computed(() => Boolean(props.project)),
+})
+const episodeNormalizedEvents = useQuery({
+  queryKey: computed(() => [
+    'episode-normalized-events',
+    props.project?.id,
+    selectedIndex.value,
+  ]),
+  queryFn: () => getEpisodeNormalizedEvents(props.project!.id, selectedIndex.value!),
+  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
+})
+const urdfUpload = useMutation({
+  mutationFn: (file: File) => uploadKinematicsUrdf(props.project!.id, file),
+  onSuccess: () => detail.refetch(),
+})
+const configSave = useMutation({
+  mutationFn: (config: Partial<FilterConfig>) => saveFilterConfig(props.project!.id, config),
+  onSuccess: (config) => {
+    updatedKinematics.value = config.kinematics
+    const stages: FilterStageId[] = cleaning.enabledStages.value.filter(
+      (stage) => stage !== 'kinematic_consistency',
+    )
+    if (kinematicsConfigured.value) stages.push('kinematic_consistency')
+    cleaning.enabledStages.value = stages
+    findingFilters.value = findingFilters.value.filter((filter) => filter !== 'kinematic_consistency')
+    if (kinematicsConfigured.value) findingFilters.value.push('kinematic_consistency')
+    void detail.refetch()
+  },
+})
+watch(selectedIndex, () => {
+  activeStage.value = null
+})
+watch([() => props.project?.id, selectedIndex], () => {
+  evidenceSelection.value = null
+  selectedBasisEventIds.value = []
+  reviewSyncWarning.value = null
+})
+const filteredEpisodes = computed(() => {
+  const term = search.value.trim().toLowerCase()
+  return (episodes.data.value ?? []).filter((episode) => {
+    const text = [
+      `#${String(episode.episode_index).padStart(6, '0')}`,
+      `Episode ${String(episode.episode_index).padStart(6, '0')}`,
+      ...episode.tasks,
+      ...(episode.subtasks ?? []).flatMap((item) => [item.prompt, item.skill ?? '']),
+    ]
+      .join(' ')
+      .toLowerCase()
+    if (!text.includes(term)) return false
+    const selectedFilters = findingFilters.value
+    const usingDefaults =
+      selectedFilters.length === defaultStages.length &&
+      defaultStages.every((stage) => selectedFilters.includes(stage))
+    if (
+      usingDefaults ||
+      selectedFilters.length === 0 ||
+      (!cleaning.summary.value && !cleaning.filters.value)
+    )
+      return true
+    const filterEpisode = cleaning.filters.value?.episodes.find(
+      (item) => item.episode_index === episode.episode_index,
+    )
+    const quality = cleaning.summary.value?.results.find(
+      (item) => item.episode_index === episode.episode_index,
+    )
+    return selectedFilters.every((filter) => {
+      if (filter === 'vlm_failed') return Boolean(quality?.findings.some((finding) => finding.code === filter))
+      const result = filterEpisode?.stage_status[filter as keyof typeof filterEpisode.stage_status]
+      return Boolean(result && !result.skipped_reason && result.count > 0)
+    })
+  })
+})
+const datasetExport = useDatasetExport(
+  computed(() => props.project),
+  computed(() => episodes.data.value ?? []),
+  filteredEpisodes,
+  selectedIndex,
+  checkedIndexes,
+  cleaning.summary,
+)
+const archiveState = useArchive(
+  computed(() => props.project),
+  computed(() => props.projectUuid ?? null),
+  cleaning.summary,
+)
+const selectedEpisode = computed(() =>
+  (episodes.data.value ?? []).find((episode) => episode.episode_index === selectedIndex.value),
+)
+const annotationClock = useAnnotationClock({
+  durationSeconds: computed(() => selectedEpisode.value?.duration_seconds ?? null),
+  frameCount: computed(() => selectedEpisode.value?.length ?? null),
+  fps: computed(() => props.project?.dataset.fps ?? null),
+})
+const labelTimeline = useQuery({
+  queryKey: computed(() => ['label-timeline', props.project?.id, selectedIndex.value]),
+  queryFn: () => getLabelTimeline(props.project!.id, selectedIndex.value!),
+  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
+  retry: false,
+})
+const reportSignals = useQuery({
+  queryKey: computed(() => ['report-signals', props.project?.id, selectedIndex.value]),
+  queryFn: () => getReportSignals(props.project!.id, selectedIndex.value!),
+  enabled: computed(() => Boolean(props.project && selectedIndex.value !== null)),
+  retry: false,
+})
+watch([() => props.project?.id, selectedIndex], () => { annotationClock.reset(); })
+const highlightBand = computed(() =>
+  buildSignalHighlightBand(evidenceSelection.value, {
+    episodeDurationSeconds: selectedEpisode.value?.duration_seconds ?? null,
+    frameCount: selectedEpisode.value?.length ?? null,
+    fps: props.project?.dataset.fps ?? null,
+  }),
+)
+const kinematicsConfigured = computed(() => {
+  const config = updatedKinematics.value ?? props.project?.filter_config?.kinematics
+  return Boolean(
+    config?.urdf_path &&
+    config.end_effector_link &&
+    config.joint_names.length > 0 &&
+    config.eef_position_indices.length > 0,
+  )
+})
+const selectedResult = computed(() =>
+  cleaning.summary.value?.results.find((item) => item.episode_index === selectedIndex.value),
+)
+watch(
+  () => props.project?.id,
+  (projectId) => {
+    selectedIndex.value = projectId ? 0 : null
+    checkedIndexes.value = []
+    search.value = ''
+    findingFilters.value = [...defaultStages]
+    const config = props.project?.filter_config?.kinematics
+    if (config?.urdf_path && config.end_effector_link && config.joint_names.length > 0 && config.eef_position_indices.length > 0) {
+      findingFilters.value.push('kinematic_consistency')
+    }
+    if (props.vlm.enabled) findingFilters.value.push('vlm_failed')
+    updatedKinematics.value = null
+    showReport.value = false
+    costTableUnavailable.value = false
+  },
+)
+</script>
 
 <style scoped>
 .empty-state {

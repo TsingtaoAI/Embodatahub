@@ -1,14 +1,3 @@
-<script setup lang="ts">
-import RobotDataStudio from './RobotDataStudio.vue'
-import { readHostContext } from './composables/useHostBridge'
-
-const context = readHostContext(window.location.search)
-const allowedPages = ['quality', 'scan', 'fieldmap', 'import', 'vlm', 'benefit', 'training', 'alignment', 'video'] as const
-const initialPage = allowedPages.includes(context.page as typeof allowedPages[number])
-  ? context.page as typeof allowedPages[number]
-  : 'quality'
-</script>
-
 <template>
   <RobotDataStudio
     :initial-page="initialPage"
@@ -19,3 +8,14 @@ const initialPage = allowedPages.includes(context.page as typeof allowedPages[nu
     standalone
   />
 </template>
+
+<script setup lang="ts">
+import RobotDataStudio from './RobotDataStudio.vue'
+import { readHostContext } from './composables/useHostBridge'
+
+const context = readHostContext(globalThis.location.search)
+const allowedPages = ['quality', 'scan', 'fieldmap', 'import', 'vlm', 'benefit', 'training', 'alignment', 'video'] as const
+const initialPage = allowedPages.includes(context.page as typeof allowedPages[number])
+  ? context.page as typeof allowedPages[number]
+  : 'quality'
+</script>

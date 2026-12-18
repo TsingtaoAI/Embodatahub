@@ -20,13 +20,13 @@ import PathPicker from "./PathPicker";
 
 type Layout = "glob" | "group";
 
-interface Props {
+interface Properties {
   copy: Translation;
   initialPath?: string;
   onImportDataset: (path: string) => void;
 }
 
-export default function FieldMapPage({ copy, initialPath = "", onImportDataset }: Props) {
+export default function FieldMapPage({ copy, initialPath = "", onImportDataset }: Properties) {
   const label = copy.fieldMap;
   const [path, setPath] = useState(initialPath);
   const [structure, setStructure] = useState<HDF5Structure | null>(null);
@@ -96,13 +96,13 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
           style={{ flex: 1 }}
           onChange={setPath}
         />
-        <button type="submit" disabled={inspectMutation.isPending || !path.trim()} style={primaryBtn}>
+        <button type="submit" disabled={inspectMutation.isPending || !path.trim()} style={primaryButton}>
           {inspectMutation.isPending ? label.inspecting : label.inspect}
         </button>
       </form>
 
       {inspectMutation.error && (
-        <div style={errorBox}>{(inspectMutation.error as Error).message}</div>
+        <div style={errorBox}>{(inspectMutation.error).message}</div>
       )}
 
       {structure && mapping && (
@@ -145,7 +145,7 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                     type="button"
                     role="radio"
                     aria-checked={layout === value}
-                    onClick={() => setLayout(value)}
+                    onClick={() => { setLayout(value); }}
                     style={layout === value ? activeToggle : toggle}
                   >
                     {value === "glob" ? label.oneFilePerEpisode : label.oneFileManyEpisodes}
@@ -159,7 +159,7 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                 <input
                   aria-label={label.episodeGlob}
                   value={mapping.episode_glob}
-                  onChange={(event) => update({ episode_glob: event.target.value })}
+                  onChange={(event) => { update({ episode_glob: event.target.value }); }}
                   style={inputStyle}
                 />
               </Field>
@@ -168,7 +168,7 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                 <input
                   aria-label={label.episodeGroup}
                   value={mapping.episode_group ?? ""}
-                  onChange={(event) => update({ episode_group: event.target.value })}
+                  onChange={(event) => { update({ episode_group: event.target.value }); }}
                   style={inputStyle}
                 />
               </Field>
@@ -183,25 +183,25 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                 label={label.actionDataset}
                 value={mapping.action_dataset}
                 options={datasetPaths}
-                onChange={(value) => update({ action_dataset: value })}
+                onChange={(value) => { update({ action_dataset: value }); }}
               />
               <DatasetPicker
                 label={`${label.stateDataset} (${label.optional})`}
                 value={mapping.state_dataset ?? ""}
                 options={datasetPaths}
-                onChange={(value) => update({ state_dataset: value || null })}
+                onChange={(value) => { update({ state_dataset: value || null }); }}
               />
               <DatasetPicker
                 label={`${label.timestampDataset} (${label.optional})`}
                 value={mapping.timestamp_dataset ?? ""}
                 options={datasetPaths}
-                onChange={(value) => update({ timestamp_dataset: value || null })}
+                onChange={(value) => { update({ timestamp_dataset: value || null }); }}
               />
               <DatasetPicker
                 label={`${label.imageDataset} (${label.optional})`}
                 value={mapping.image_dataset ?? ""}
                 options={datasetPaths}
-                onChange={(value) => update({ image_dataset: value || null })}
+                onChange={(value) => { update({ image_dataset: value || null }); }}
               />
               <Field label={label.fps}>
                 <input
@@ -210,7 +210,7 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                   min="0.1"
                   step="0.1"
                   value={mapping.fps}
-                  onChange={(event) => update({ fps: Number(event.target.value) })}
+                  onChange={(event) => { update({ fps: Number(event.target.value) }); }}
                   style={inputStyle}
                 />
               </Field>
@@ -218,7 +218,7 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                 <input
                   aria-label={label.robotType}
                   value={mapping.robot_type}
-                  onChange={(event) => update({ robot_type: event.target.value })}
+                  onChange={(event) => { update({ robot_type: event.target.value }); }}
                   style={inputStyle}
                 />
               </Field>
@@ -231,12 +231,12 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
             )}
 
             <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginTop: "1rem" }}>
-              <button type="button" disabled={!canSave || saveMutation.isPending} onClick={handleSave} style={primaryBtn}>
+              <button type="button" disabled={!canSave || saveMutation.isPending} onClick={handleSave} style={primaryButton}>
                 {saveMutation.isPending ? label.saving : label.save}
               </button>
               {saveMutation.error && (
                 <span style={{ fontSize: "0.82rem", color: "#DC2626" }}>
-                  {(saveMutation.error as Error).message}
+                  {(saveMutation.error).message}
                 </span>
               )}
               {saveMutation.data && (
@@ -244,7 +244,7 @@ export default function FieldMapPage({ copy, initialPath = "", onImportDataset }
                   <span style={{ fontSize: "0.82rem", color: "#166534" }}>
                     {label.saved(saveMutation.data.episode_count)}
                   </span>
-                  <button type="button" onClick={() => onImportDataset(path)} style={linkBtn}>
+                  <button type="button" onClick={() => { onImportDataset(path); }} style={linkButton}>
                     {label.importDataset}
                   </button>
                 </>
@@ -298,7 +298,7 @@ function DatasetPicker({
       <select
         aria-label={label}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => { onChange(event.target.value); }}
         style={inputStyle}
       >
         <option value="">—</option>
@@ -366,7 +366,7 @@ const nodeItemStyle: React.CSSProperties = {
   whiteSpace: "pre-wrap",
 };
 
-const primaryBtn: React.CSSProperties = {
+const primaryButton: React.CSSProperties = {
   padding: "0.5rem 1.3rem",
   background: "#2563EB",
   color: "white",
@@ -396,7 +396,7 @@ const activeToggle: React.CSSProperties = {
   fontWeight: 600,
 };
 
-const linkBtn: React.CSSProperties = {
+const linkButton: React.CSSProperties = {
   padding: 0,
   background: "none",
   border: "none",

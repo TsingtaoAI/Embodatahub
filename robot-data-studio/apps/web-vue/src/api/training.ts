@@ -13,7 +13,7 @@ export type TrainingState =
   | "stopped"
   | "lost";
 
-export type GpuInfo = {
+export interface GpuInfo {
   index: number;
   uuid: string;
   name: string;
@@ -25,29 +25,29 @@ export type GpuInfo = {
   reserved_by: string | null;
   eligible: boolean;
   reason: string | null;
-};
+}
 
-export type TrainingConfigInfo = {
+export interface TrainingConfigInfo {
   config_id: string;
   path: string;
-};
+}
 
-export type TrainingCheckpoint = {
+export interface TrainingCheckpoint {
   step: number;
   path: string;
   has_hf_ckpt: boolean;
   created_at: string | null;
-};
+}
 
-export type TrainingSpec = {
+export interface TrainingSpec {
   config_id: string;
   run_name: string;
   gpu_indexes: number[];
   max_steps: number;
   resume_from: string | null;
-};
+}
 
-export type TrainingJob = {
+export interface TrainingJob {
   id: string;
   spec: TrainingSpec;
   project_ids: string[];
@@ -64,20 +64,20 @@ export type TrainingJob = {
   error: string | null;
   created_at: string;
   updated_at: string;
-};
+}
 
-export type CreateTrainingJobRequest = {
+export interface CreateTrainingJobRequest {
   config_id: string;
   run_name: string;
   gpu_count: number;
   max_steps: number;
   project_ids?: string[];
-};
+}
 
-export type TrainingLogChunk = {
+export interface TrainingLogChunk {
   text: string;
   offset: number;
-};
+}
 
 export function listTrainingGpus() {
   return request<GpuInfo[]>("/api/training/gpus");

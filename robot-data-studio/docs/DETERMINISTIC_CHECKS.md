@@ -227,15 +227,23 @@ text; only declared metadata is compared.
 
 ## Field-rule profile example
 
-The example below exercises all five sections. The test
-`tests/quality/test_field_rules.py::test_documented_profile_examples_validate`
+The example below exercises all five sections and links the profile to the shared
+field dictionary fixture `contracts/field-dictionary/v1/fixtures/field_dictionary_valid_complete.json`.
+The test `tests/quality/test_field_rules.py::test_documented_profile_examples_validate`
 extracts every `json` block from this document and validates it with
-`FieldRuleProfile`, so the example cannot drift from the schema.
+`FieldRuleProfile`, so the example cannot drift from the schema. The same test module
+checks that the documented `dictionary_digest` matches the complete fixture's content
+digest. Legacy profiles without the dictionary triple keep their original digest;
+new results display both `profile_id`/`profile_version`/`profile_digest` and the
+dictionary identity attached to the profile.
 
 ```json
 {
   "profile_id": "example-project",
   "version": "2026-12-14",
+  "dictionary_id": "rds-canonical-fields",
+  "dictionary_version": "1.0.0",
+  "dictionary_digest": "a80047e92216a9d7bc09add5818544b1fe51d733e2a25533abc5d653d924c1d1",
   "cameras": {
     "primary_camera": "observation.images.front",
     "cameras": {

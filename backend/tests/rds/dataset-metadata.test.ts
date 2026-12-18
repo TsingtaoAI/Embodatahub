@@ -205,7 +205,7 @@ describe('RDS dataset metadata fields and filtering', () => {
         });
         const manager = {
             findOneOrFail: jest.fn(async () => dataset),
-            delete: jest.fn(async () => undefined),
+            delete: jest.fn(async () => {}),
             save: jest.fn(async (_entity: unknown, value: unknown) => value),
         };
         const dataSource = {

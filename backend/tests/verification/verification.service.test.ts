@@ -81,7 +81,7 @@ const EMAIL_ENV: Record<string, string> = {
     SMTP_FROM: 'Embodatahub <no-reply@example.com>',
 };
 
-const touchedEnv = new Set([
+const touchedEnvironment = new Set([
     ...Object.keys(SMS_ENV),
     ...Object.keys(EMAIL_ENV),
     'AUTH_CODE_DAILY_CAP',
@@ -117,7 +117,7 @@ describe('VerificationService', () => {
         service = new VerificationService();
         // 断言用的连接不关离线队列: 这里只想发命令, 不想在冷连接上被拒。
         client = new Redis({ host: process.env.REDIS_HOST ?? 'localhost', port: 6379 });
-        client.on('error', () => undefined);
+        client.on('error', () => {});
         await client.ping();
     });
 
@@ -134,7 +134,7 @@ describe('VerificationService', () => {
         );
         if (mine.length > 0) await client.del(...mine);
         await client.quit();
-        for (const key of touchedEnv) delete process.env[key];
+        for (const key of touchedEnvironment) delete process.env[key];
     });
 
     describe('normalizeTarget', () => {
@@ -328,7 +328,7 @@ describe('VerificationService', () => {
                 maxRetriesPerRequest: 1,
                 retryStrategy: () => null,
             });
-            dead.on('error', () => undefined);
+            dead.on('error', () => {});
             (broken as unknown as { client: Redis }).client = dead;
 
             await expect(
@@ -349,7 +349,7 @@ describe('VerificationService', () => {
         const error = await service
             .issue('register', 'sms', target)
             .then(() => null)
-            .catch((caught: unknown) => caught);
+            .catch((error_: unknown) => error_);
         expect(error).toBeInstanceOf(HttpException);
         expect((error as HttpException).getStatus()).toBe(429);
     });

@@ -1,3 +1,30 @@
+<template>
+  <Table :columns="columns" :data-source="rows" :pagination="false" row-key="path" size="small">
+    <template #bodyCell="{ column, record }">
+      <template v-if="column.key === 'name'">
+        <strong>{{ record.name }}</strong>
+        <small>{{ record.path }}</small>
+      </template>
+      <template v-else-if="column.key === 'format'">
+        {{ record.kind === 'dataset' ? (record.format_label ?? record.format) : copy.scan.unmapped }}
+      </template>
+      <template v-else-if="column.key === 'size'">{{ formatBytes(record.size_bytes) }}</template>
+      <template v-else-if="column.key === 'episodes'">{{ record.total_episodes ?? '—' }}</template>
+      <template v-else-if="column.key === 'frames'">{{ record.total_frames ?? '—' }}</template>
+      <template v-else-if="column.key === 'duration'">
+        {{ record.duration_seconds == null ? '—' : `${record.duration_seconds}s` }}
+      </template>
+      <template v-else-if="column.key === 'fps'">{{ record.fps ?? '—' }}</template>
+      <template v-else-if="column.key === 'cameras'">{{ record.video_keys.join(', ') || '—' }}</template>
+      <template v-else-if="column.key === 'actions'">
+        <Button type="link" @click="() => openRow(record)">
+          {{ record.kind === 'dataset' ? copy.scan.importDataset : copy.scan.configureFieldMap }}
+        </Button>
+      </template>
+    </template>
+  </Table>
+</template>
+
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Button, Table } from 'antdv-next'
@@ -31,33 +58,6 @@ function openRow(row: ScannedDataset) {
   }
 }
 </script>
-
-<template>
-  <Table :columns="columns" :data-source="rows" :pagination="false" row-key="path" size="small">
-    <template #bodyCell="{ column, record }">
-      <template v-if="column.key === 'name'">
-        <strong>{{ record.name }}</strong>
-        <small>{{ record.path }}</small>
-      </template>
-      <template v-else-if="column.key === 'format'">
-        {{ record.kind === 'dataset' ? (record.format_label ?? record.format) : copy.scan.unmapped }}
-      </template>
-      <template v-else-if="column.key === 'size'">{{ formatBytes(record.size_bytes) }}</template>
-      <template v-else-if="column.key === 'episodes'">{{ record.total_episodes ?? '—' }}</template>
-      <template v-else-if="column.key === 'frames'">{{ record.total_frames ?? '—' }}</template>
-      <template v-else-if="column.key === 'duration'">
-        {{ record.duration_seconds == null ? '—' : `${record.duration_seconds}s` }}
-      </template>
-      <template v-else-if="column.key === 'fps'">{{ record.fps ?? '—' }}</template>
-      <template v-else-if="column.key === 'cameras'">{{ record.video_keys.join(', ') || '—' }}</template>
-      <template v-else-if="column.key === 'actions'">
-        <Button type="link" @click="openRow(record)">
-          {{ record.kind === 'dataset' ? copy.scan.importDataset : copy.scan.configureFieldMap }}
-        </Button>
-      </template>
-    </template>
-  </Table>
-</template>
 
 <style scoped>
 small {

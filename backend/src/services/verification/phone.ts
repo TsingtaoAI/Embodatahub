@@ -10,7 +10,7 @@
 const CN_MOBILE = /^\+861[3-9]\d{9}$/;
 
 export function normalizePhone(raw: string): string | null {
-    const compact = (raw ?? '').trim().replace(/[\s\-()]/g, '');
+    const compact = (raw ?? '').trim().replaceAll(/[\s\-()]/g, '');
     if (!compact) {
         return null;
     }

@@ -220,6 +220,131 @@
         "limitation": { "type": "string" }
       }
     },
+    "FieldDeclarationRef": {
+      "type": "object",
+      "required": ["path", "unit", "axis", "sampling_rate_hz", "action_target"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string", "minLength": 1 },
+        "axis": { "type": "string", "minLength": 1 },
+        "sampling_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "action_target": { "type": "boolean" }
+      }
+    },
+    "FieldDictionaryBasis": {
+      "type": "object",
+      "required": [
+        "dictionary_id",
+        "dictionary_version",
+        "dictionary_digest",
+        "status",
+        "limitation",
+        "declarations"
+      ],
+      "properties": {
+        "dictionary_id": { "type": ["string", "null"], "minLength": 1 },
+        "dictionary_version": { "type": ["string", "null"], "minLength": 1 },
+        "dictionary_digest": {
+          "oneOf": [
+            { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            { "type": "null" }
+          ]
+        },
+        "status": {
+          "enum": ["resolved", "missing_declaration", "unavailable"]
+        },
+        "limitation": { "type": "string" },
+        "declarations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FieldDeclarationRef" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "ObjectStateCategory": {
+      "enum": ["grasp_target", "placement_location", "operated_object"]
+    },
+    "ObjectStateTransitionStatus": {
+      "enum": ["confirmed", "indeterminate"]
+    },
+    "ObjectStateTransition": {
+      "allOf": [
+        { "$ref": "#/$defs/Annotation" },
+        {
+          "type": "object",
+          "required": [
+            "from_state",
+            "to_state",
+            "status",
+            "start_frame",
+            "end_frame",
+            "start_seconds",
+            "end_seconds"
+          ],
+          "properties": {
+            "from_state": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+            "to_state": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+            "status": { "$ref": "#/$defs/ObjectStateTransitionStatus" },
+            "start_frame": { "type": "integer", "minimum": 0 },
+            "end_frame": { "type": "integer", "minimum": 0 },
+            "start_seconds": { "type": "number", "minimum": 0 },
+            "end_seconds": { "type": "number", "minimum": 0 }
+          }
+        }
+      ]
+    },
+    "ObjectStateRecord": {
+      "type": "object",
+      "required": ["object_id", "category", "transitions"],
+      "properties": {
+        "object_id": { "type": "string", "minLength": 1 },
+        "category": { "$ref": "#/$defs/ObjectStateCategory" },
+        "transitions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ObjectStateTransition" }
+        }
+      }
+    },
+    "TargetFrameKind": {
+      "enum": ["first_target", "final_result"]
+    },
+    "TargetFrameStatus": {
+      "enum": ["recorded", "unavailable"]
+    },
+    "TargetFrame": {
+      "allOf": [
+        { "$ref": "#/$defs/Annotation" },
+        {
+          "type": "object",
+          "required": ["object_id", "kind", "status", "frame"],
+          "properties": {
+            "object_id": { "type": "string", "minLength": 1 },
+            "kind": { "$ref": "#/$defs/TargetFrameKind" },
+            "status": { "$ref": "#/$defs/TargetFrameStatus" },
+            "frame": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] }
+          }
+        }
+      ]
+    },
+    "MultimodalModality": {
+      "enum": ["depth", "tactile", "force_torque"]
+    },
+    "MultimodalReferenceKind": {
+      "enum": ["frame", "time_interval", "signal_segment"]
+    },
+    "MultimodalEvidence": {
+      "type": "object",
+      "required": ["evidence_id", "modality", "sensor_id", "reference_kind", "signal_path", "evidence"],
+      "properties": {
+        "evidence_id": { "type": "string", "minLength": 1 },
+        "modality": { "$ref": "#/$defs/MultimodalModality" },
+        "sensor_id": { "type": "string", "minLength": 1 },
+        "reference_kind": { "$ref": "#/$defs/MultimodalReferenceKind" },
+        "signal_path": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+        "evidence": { "$ref": "#/$defs/EvidenceRef" }
+      }
+    },
     "Timeline": {
       "type": "object",
       "required": [
@@ -250,7 +375,11 @@
         "outcome": { "$ref": "#/$defs/Outcome" },
         "execution_score": { "$ref": "#/$defs/ExecutionScore" },
         "linked_event_ids": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
-        "instruction_verifications": { "type": "array", "items": { "$ref": "#/$defs/InstructionVerification" } }
+        "instruction_verifications": { "type": "array", "items": { "$ref": "#/$defs/InstructionVerification" } },
+        "field_dictionary": { "$ref": "#/$defs/FieldDictionaryBasis" },
+        "object_states": { "type": "array", "items": { "$ref": "#/$defs/ObjectStateRecord" } },
+        "target_frames": { "type": "array", "items": { "$ref": "#/$defs/TargetFrame" } },
+        "multimodal_evidence": { "type": "array", "items": { "$ref": "#/$defs/MultimodalEvidence" } }
       }
     },
     "LegacySubtask": {

@@ -41,7 +41,7 @@ const reportPageViewOnce = (path: string): void => {
     lastPageViewAt = now;
 
     // 旁路: 离线/被拦截器吞掉都只当没发生, 绝不能影响导航。
-    void reportPageView(path).catch(() => undefined);
+    void reportPageView(path).catch(() => {});
 };
 
 let routerInstance: Router;

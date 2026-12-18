@@ -61,6 +61,7 @@ from robot_data_studio.projects.models import (
     CreateProjectRequest,
     ExportRequest,
     Project,
+    ProvenanceView,
     SidecarNotesResponse,
 )
 from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
@@ -1038,6 +1039,19 @@ def create_app(
             return service.project(project_id)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/provenance",
+        response_model=ProvenanceView,
+    )
+    def project_provenance(project_id: str) -> ProvenanceView:
+        try:
+            episodes = service.provenance_action_sources(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return ProvenanceView(project_id=project_id, episodes=episodes)
 
     @project_router.get("/api/projects/{project_id}/episodes")
     def episodes(project_id: str, limit: int | None = Query(default=100, ge=1, le=1000)):

@@ -8,7 +8,7 @@ const stop = vi.fn();
 const on = vi.fn();
 const setActiveTimeline = vi.fn();
 const overridePanelState = vi.fn();
-const handlers = new Map<string, Array<(event: unknown) => void>>();
+const handlers = new Map<string, ((event: unknown) => void)[]>();
 
 vi.mock("@rerun-io/web-viewer", () => ({
   WebViewer: class {
@@ -21,7 +21,7 @@ vi.mock("@rerun-io/web-viewer", () => ({
 }));
 
 beforeEach(() => {
-  start.mockResolvedValue(undefined);
+  start.mockResolvedValue();
   stop.mockReset();
   setActiveTimeline.mockReset();
   overridePanelState.mockReset();
@@ -41,10 +41,10 @@ test("loads the Rerun WASM bundle from the public asset directory without intern
   render(<RerunViewer recordingUrl="/api/artifacts/episode.rrd" />);
 
   expect(start).toHaveBeenCalledWith(
-    new URL("/api/artifacts/episode.rrd", window.location.href).toString(),
+    new URL("/api/artifacts/episode.rrd", globalThis.location.href).toString(),
     expect.any(HTMLDivElement),
     expect.objectContaining({
-      base_url: new URL(`${import.meta.env.BASE_URL}rerun/`, window.location.origin).toString(),
+      base_url: new URL(`${import.meta.env.BASE_URL}rerun/`, globalThis.location.origin).toString(),
     }),
   );
   expect(start.mock.calls[0][2]).not.toHaveProperty("panel_state_overrides");
@@ -53,7 +53,7 @@ test("loads the Rerun WASM bundle from the public asset directory without intern
 test("keeps the built-in Rerun time panel visible for the time-series cursor", () => {
   render(<RerunViewer recordingUrl="/api/artifacts/episode.rrd" />);
 
-  emitViewerEvent("ready", undefined);
+  emitViewerEvent("ready");
 
   expect(overridePanelState).not.toHaveBeenCalled();
 });

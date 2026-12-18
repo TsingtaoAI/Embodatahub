@@ -94,7 +94,7 @@ const onIframeLoaded = (): void => {
     iframe?.contentWindow?.postMessage(
         {
             type: 'rds-parent-origin',
-            payload: { origin: window.location.origin, referrer: document.referrer },
+            payload: { origin: globalThis.location.origin, referrer: document.referrer },
         },
         rdsOrigin.value,
     );

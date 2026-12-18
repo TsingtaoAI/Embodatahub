@@ -1,0 +1,44 @@
+{
+  "episode_index": 0,
+  "instruction": "pick up the red cube and place it in the bin",
+  "frames": [
+    {
+      "timestamp": 0.0,
+      "observation_state": [0.1, 0.2, 0.3],
+      "action": [0.0, 0.1, 0.2]
+    },
+    {
+      "timestamp": 0.033333,
+      "observation_state": [0.15, 0.25, 0.35],
+      "action": [0.05, 0.15, 0.25]
+    },
+    {
+      "timestamp": 0.066667,
+      "observation_state": [0.2, 0.3, 0.4],
+      "action": [0.1, 0.2, 0.3]
+    },
+    {
+      "timestamp": 0.1,
+      "observation_state": [0.25, 0.35, 0.45],
+      "action": [0.15, 0.25, 0.35]
+    }
+  ],
+  "subtasks": [
+    {
+      "start_frame": 0,
+      "end_frame": 1,
+      "prompt": "reach for the red cube",
+      "skill": "reach",
+      "track": "left",
+      "is_mistake": false
+    },
+    {
+      "start_frame": 2,
+      "end_frame": 3,
+      "prompt": "place the cube in the bin",
+      "skill": "place",
+      "track": "right",
+      "is_mistake": false
+    }
+  ]
+}

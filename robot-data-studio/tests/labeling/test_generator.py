@@ -13,7 +13,13 @@ from robot_data_studio.labeling.generator import (
     derive_subgoals,
     stages_from_anchors,
 )
-from robot_data_studio.labeling.models import EvidenceRef, ProducerDeclaration, Recovery
+from robot_data_studio.labeling.models import (
+    EvidenceRef,
+    FieldDeclarationRef,
+    FieldDictionaryBasis,
+    ProducerDeclaration,
+    Recovery,
+)
 
 
 def _producer(kind: str = "deterministic") -> ProducerDeclaration:
@@ -149,3 +155,44 @@ def test_execution_score_is_null_without_producer() -> None:
     assert "no execution score producer" in build_execution_score(None, None).limitation
     assert build_execution_score(8.1, "scorer-v1").value == 8.1
     assert build_execution_score(8.1, "scorer-v1").producer_name == "scorer-v1"
+
+
+def _basis(*, status: str = "resolved") -> FieldDictionaryBasis:
+    return FieldDictionaryBasis(
+        dictionary_id="rds-canonical-fields",
+        dictionary_version="1.0.0",
+        dictionary_digest="a" * 64,
+        status=status,
+        limitation="" if status == "resolved" else "missing observation.state declaration",
+        declarations=(
+            FieldDeclarationRef("observation.state", "rad", "z", 10.0, False),
+            FieldDeclarationRef("action", "rad", "z", 10.0, True),
+        ),
+    )
+
+
+def test_resolved_dictionary_basis_keeps_deterministic_anchors() -> None:
+    anchors = derive_stage_anchors(_frames(), field_basis=_basis())
+    assert [anchor.name for anchor in anchors] == [
+        "approach",
+        "grasp",
+        "transport",
+        "release",
+        "retreat",
+    ]
+    subgoals = derive_subgoals(anchors, _frames(), _producer(), field_basis=_basis())
+    assert [subgoal.status for subgoal in subgoals] == ["achieved"] * 3
+
+
+def test_missing_dictionary_declaration_yields_indeterminate_relations() -> None:
+    basis = _basis(status="missing_declaration")
+    anchors = derive_stage_anchors(_frames(), field_basis=basis)
+    assert len(anchors) == 1
+    assert anchors[0].name == "indeterminate"
+    assert not anchors[0].supported
+    assert "missing observation.state declaration" in anchors[0].limitation
+    subgoals = derive_subgoals(anchors, _frames(), _producer(), field_basis=basis)
+    assert all(subgoal.status == "indeterminate" for subgoal in subgoals)
+    assert all("missing observation.state declaration" in subgoal.limitation for subgoal in subgoals)
+    outcome = derive_outcome(subgoals, _producer())
+    assert outcome.status == "indeterminate"

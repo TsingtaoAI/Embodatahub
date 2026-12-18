@@ -13,7 +13,7 @@
                 <q-list>
                     <template v-for="item in mainMenu" :key="item.title">
                         <!-- Items with children (dropdown) -->
-                        <q-item v-if="item.children" clickable v-close-popup>
+                        <q-item v-if="item.children" v-close-popup clickable>
                             <q-item-section avatar>
                                 <q-icon :name="item.icon" style="font-weight: bold" />
                             </q-item-section>
@@ -30,7 +30,7 @@
                                         :key="child.title"
                                         clickable
                                         :to="child.external ? undefined : child.to"
-                                        @click="child.external && openExternal(child.to)"
+                                        @click="() => child.external && openExternal(child.to)"
                                     >
                                         <q-item-section>
                                             <q-item-label>{{ child.title }}</q-item-label>
@@ -76,7 +76,7 @@
                             clickable
                             :to="child.external ? undefined : child.to"
                             :active="!child.external && route.path === child.to"
-                            @click="child.external && openExternal(child.to)"
+                            @click="() => child.external && openExternal(child.to)"
                         >
                             <q-item-section>
                                 <q-item-label>{{ child.title }}</q-item-label>

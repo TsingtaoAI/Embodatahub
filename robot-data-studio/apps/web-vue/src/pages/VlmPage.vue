@@ -1,49 +1,3 @@
-<script setup lang="ts">
-import {
-  Alert,
-  Button,
-  Card,
-  Col,
-  Form,
-  FormItem,
-  Input,
-  InputNumber,
-  InputPassword,
-  Row,
-  Select,
-  Space,
-  Spin,
-  Switch,
-  Tag,
-  TextArea,
-  Typography,
-} from 'antdv-next'
-import type { Translation } from '../i18n'
-import type { VlmSettings } from '../api'
-
-const props = defineProps<{
-  copy: Translation
-  settings: VlmSettings
-  projectId: string | null
-  loading: boolean
-  saving: boolean
-  dirty: boolean
-  error: string | null
-}>()
-
-const emit = defineEmits<{
-  update: [changes: Partial<VlmSettings>]
-  save: []
-  discard: []
-}>()
-
-const providerOptions = [
-  { value: 'OpenAI', label: 'OpenAI' },
-  { value: 'Gemini', label: 'Gemini' },
-  { value: 'Local', label: 'Local / compatible API' },
-]
-</script>
-
 <template>
   <section class="vlm-page">
     <header class="vlm-heading">
@@ -182,6 +136,52 @@ const providerOptions = [
     </Spin>
   </section>
 </template>
+
+<script setup lang="ts">
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Form,
+  FormItem,
+  Input,
+  InputNumber,
+  InputPassword,
+  Row,
+  Select,
+  Space,
+  Spin,
+  Switch,
+  Tag,
+  TextArea,
+  Typography,
+} from 'antdv-next'
+import type { Translation } from '../i18n'
+import type { VlmSettings } from '../api'
+
+defineProps<{
+  copy: Translation
+  settings: VlmSettings
+  projectId: string | null
+  loading: boolean
+  saving: boolean
+  dirty: boolean
+  error: string | null
+}>()
+
+const emit = defineEmits<{
+  update: [changes: Partial<VlmSettings>]
+  save: []
+  discard: []
+}>()
+
+const providerOptions = [
+  { value: 'OpenAI', label: 'OpenAI' },
+  { value: 'Gemini', label: 'Gemini' },
+  { value: 'Local', label: 'Local / compatible API' },
+]
+</script>
 
 <style scoped>
 .vlm-page {

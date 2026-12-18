@@ -22,10 +22,10 @@ vi.mock("@rerun-io/web-viewer", () => ({
 
 function installMemoryStorage() {
   const values = new Map<string, string>();
-  Object.defineProperty(window, "localStorage", {
+  Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
-      clear: () => values.clear(),
+      clear: () => { values.clear(); },
       getItem: (key: string) => values.get(key) ?? null,
       removeItem: (key: string) => values.delete(key),
       setItem: (key: string, value: string) => values.set(key, value),
@@ -102,11 +102,11 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   installMemoryStorage();
-  window.localStorage.clear();
+  globalThis.localStorage.clear();
   // 用例是按「导入页为默认 + 英文文案」写的,而 App 现在的默认页是「数据集质检」、
   // 默认语言是 zh(readStoredLanguage 为空时回退 "zh")。真实产品里这些也由主站 iframe
   // 用 URL 参数传进来,所以这里显式钉住,而不是去改 60 多个用例的定位文案。
-  window.history.replaceState({}, "", "/?page=import&lang=en");
+  globalThis.history.replaceState({}, "", "/?page=import&lang=en");
 });
 
 test("starts with an empty dataset path and prompts for a local dataset", async () => {
@@ -145,7 +145,7 @@ test("defaults to English and switches fixed UI copy to Chinese while preserving
 
   expect(screen.getByText("打开 robot dataset")).toBeInTheDocument();
   expect(screen.getByText("输入本地 dataset 路径后，即可检查并清洗 robot episodes。")).toBeInTheDocument();
-  expect(window.localStorage.getItem("robot-data-studio-language")).toBe("zh");
+  expect(globalThis.localStorage.getItem("robot-data-studio-language")).toBe("zh");
 
   await user.click(screen.getByRole("tab", { name: "导入 dataset" }));
   expect(screen.getByRole("button", { name: "导入 dataset" })).toBeInTheDocument();
@@ -224,7 +224,7 @@ test("imports a dataset and renders its episodes", async () => {
             format: "lerobot",
             version: "v3.0",
             total_episodes: 206,
-            total_frames: 25650,
+            total_frames: 25_650,
             fps: 10,
             robot_type: "unknown",
             video_keys: ["observation.image"],
@@ -541,7 +541,7 @@ test("builds a montage video for the selected episode and plays it inline", asyn
   const preview = video.closest(".montage-preview");
   expect(panel).not.toBeNull();
   expect(preview).not.toBeNull();
-  const children = Array.from(panel!.children);
+  const children = [...panel!.children];
   const actions = children.findIndex((child) => child.classList.contains("export-montage"));
   expect(actions).toBeGreaterThanOrEqual(0);
   expect(children.indexOf(preview!)).toBe(actions + 1);
@@ -1023,7 +1023,7 @@ test("opens a compact dataset cleaning report after a full pipeline run", async 
 });
 
 test("replay in Rerun leaves the cleaning report and opens the viewer", async () => {
-  window.history.replaceState({}, "", "/?page=import&lang=en");
+  globalThis.history.replaceState({}, "", "/?page=import&lang=en");
   const user = userEvent.setup();
   const fetchMock = installRouteFetch();
   renderApp();
@@ -1031,7 +1031,7 @@ test("replay in Rerun leaves the cleaning report and opens the viewer", async ()
   await runPipelineIntoReportMode(user);
   await user.click(screen.getByRole("button", { name: "Replay in Rerun" }));
 
-  await waitFor(() => expect(document.querySelector(".rerun-shell")).not.toBeNull());
+  await waitFor(() => { expect(document.querySelector(".rerun-shell")).not.toBeNull(); });
   expect(document.querySelector(".cleaning-report-dashboard")).toBeNull();
   expect(fetchMock).toHaveBeenCalledWith(
     expect.stringContaining("/api/projects/project-1/episodes/0/recording"),
@@ -1044,7 +1044,7 @@ test("replay in Rerun leaves the cleaning report and opens the viewer", async ()
 });
 
 test("the cleaning report entry point is hidden while the report is already open", async () => {
-  window.history.replaceState({}, "", "/?page=import&lang=en");
+  globalThis.history.replaceState({}, "", "/?page=import&lang=en");
   const user = userEvent.setup();
   installRouteFetch();
   renderApp();
@@ -1056,14 +1056,14 @@ test("the cleaning report entry point is hidden while the report is already open
   expect(screen.queryByRole("button", { name: "View cleaning report" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: "Inspect episodes" }));
-  await waitFor(() => expect(document.querySelector(".cleaning-report-dashboard")).toBeNull());
+  await waitFor(() => { expect(document.querySelector(".cleaning-report-dashboard")).toBeNull(); });
 
   await user.click(screen.getByRole("button", { name: "View cleaning report" }));
   expect(await screen.findByRole("heading", { name: "Cleaning Report" })).toBeInTheDocument();
 });
 
 test("opening a sidebar filter leaves the cleaning report", async () => {
-  window.history.replaceState({}, "", "/?page=import&lang=en");
+  globalThis.history.replaceState({}, "", "/?page=import&lang=en");
   const user = userEvent.setup();
   installRouteFetch();
   renderApp();
@@ -1074,7 +1074,7 @@ test("opening a sidebar filter leaves the cleaning report", async () => {
   expect(episodePanel).not.toBeNull();
   await user.click(within(episodePanel as HTMLElement).getByRole("button", { name: "Visual quality" }));
 
-  await waitFor(() => expect(document.querySelector(".filter-detail-shell")).not.toBeNull());
+  await waitFor(() => { expect(document.querySelector(".filter-detail-shell")).not.toBeNull(); });
   expect(document.querySelector(".cleaning-report-dashboard")).toBeNull();
 });
 
@@ -1165,7 +1165,7 @@ test("includes the displayed signal values in the downloaded report", async () =
   });
   const clickMock = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
-    .mockImplementation(() => undefined);
+    .mockImplementation(() => {});
   vi.stubGlobal("Blob", blobMock);
   vi.stubGlobal("URL", {
     createObjectURL: vi.fn(() => "blob:report"),
@@ -1634,10 +1634,10 @@ test("stays on the current episode when its status folder is emptied by the deci
   await user.click(await screen.findByRole("button", { name: "Reject" }));
 
   await waitFor(() =>
-    expect(fetch).toHaveBeenLastCalledWith(
+    { expect(fetch).toHaveBeenLastCalledWith(
       "/api/projects/project-1/episodes/0/decision",
       expect.objectContaining({ method: "PATCH" }),
-    ),
+    ); },
   );
   expect(screen.getByRole("heading", { name: "Episode 000000" })).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalledWith(
@@ -1899,7 +1899,7 @@ test("switches between issue details for the selected episode", async () => {
   expect(screen.getByRole("tab", { name: "Sudden change", selected: false })).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Time sync", selected: false })).toBeInTheDocument();
   // 顶栏导航也是 role="tab"，这里只数「本集问题」那一组。
-  const issueTabs = document.querySelector(".episode-issue-tabs") as HTMLElement;
+  const issueTabs = document.querySelector(".episode-issue-tabs")!;
   expect(within(issueTabs).getAllByRole("tab")).toHaveLength(3);
 
   await user.click(screen.getByRole("tab", { name: "Time sync" }));
@@ -2505,13 +2505,13 @@ test("reloads saved VLM settings after a local edit has been saved", async () =>
 
   fireEvent.change(screen.getByLabelText("VLM model"), { target: { value: "edited-model" } });
   await waitFor(() =>
-    expect(fetch).toHaveBeenCalledWith(
+    { expect(fetch).toHaveBeenCalledWith(
       "/api/projects/project-1/vlm-settings",
       expect.objectContaining({
         method: "PATCH",
         body: expect.stringContaining('"model":"edited-model"'),
       }),
-    ),
+    ); },
   );
 
   await user.click(screen.getByRole("tab", { name: "Dataset QC" }));
@@ -2668,10 +2668,10 @@ test("warms the recording for the selected episode in the background without bui
   await user.click(within(episodePanel as HTMLElement).getByRole("button", { name: /Episode 000000/ }));
 
   await waitFor(() =>
-    expect(fetch).toHaveBeenCalledWith(
+    { expect(fetch).toHaveBeenCalledWith(
       "/api/projects/project-1/episodes/0/recording/warm",
       expect.objectContaining({ method: "POST" }),
-    ),
+    ); },
   );
   expect(await screen.findByRole("heading", { name: "Rerun replay is ready to build" })).toBeInTheDocument();
   expect(fetch).not.toHaveBeenCalledWith(
@@ -2790,12 +2790,12 @@ test("gates the filter detail quality panel on the review stage", async () => {
 test("renders a progress line on the Run cleaning Pipeline button while streaming", async () => {
   const user = userEvent.setup();
   const encoder = new TextEncoder();
-  const controllerRef: {
+  const controllerReference: {
     current: ReadableStreamDefaultController<Uint8Array> | null;
   } = { current: null };
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controllerRef.current = controller;
+      controllerReference.current = controller;
       controller.enqueue(
         encoder.encode(
           `event: progress\ndata: ${JSON.stringify({ phase: "filters", completed: 3, total: 6 })}\n\n`,
@@ -2815,20 +2815,20 @@ test("renders a progress line on the Run cleaning Pipeline button while streamin
   await importDatasetForTest(user);
   await user.click(await screen.findByRole("button", { name: "Run cleaning Pipeline" }));
 
-  const button = document.querySelector(".viewer-toolbar .actions .has-progress") as HTMLButtonElement;
-  await waitFor(() => expect(button.textContent).toContain("Cleaning"));
-  const line = button.querySelector(".button-progress-line") as HTMLElement | null;
+  const button = document.querySelector(".viewer-toolbar .actions .has-progress")!;
+  await waitFor(() => { expect(button.textContent).toContain("Cleaning"); });
+  const line = button.querySelector(".button-progress-line");
   expect(line).not.toBeNull();
-  await waitFor(() => expect(line).toHaveStyle({ left: "25%" }));
+  await waitFor(() => { expect(line).toHaveStyle({ left: "25%" }); });
 
-  controllerRef.current?.enqueue(
+  controllerReference.current?.enqueue(
     encoder.encode(
       `event: progress\ndata: ${JSON.stringify({ phase: "cleaning", completed: 1, total: 3 })}\n\n`,
     ),
   );
-  await waitFor(() => expect(line).toHaveStyle({ left: "67%" }));
+  await waitFor(() => { expect(line).toHaveStyle({ left: "67%" }); });
 
-  controllerRef.current?.enqueue(
+  controllerReference.current?.enqueue(
     encoder.encode(
       `event: done\ndata: ${JSON.stringify({
         cleaning: { run_id: "run-1", status: "succeeded", summary: cleaningSummary() },
@@ -2836,7 +2836,7 @@ test("renders a progress line on the Run cleaning Pipeline button while streamin
       })}\n\n`,
     ),
   );
-  controllerRef.current?.close();
+  controllerReference.current?.close();
 
   await screen.findByRole("button", { name: "Run cleaning Pipeline" });
   expect(button.querySelector(".button-progress-line")).toBeNull();
@@ -2966,7 +2966,7 @@ function installRouteFetch() {
               name: "traj_000.hdf5",
               path: `${SAMPLES_DIR}/private_arm_demo/traj_000.hdf5`,
               kind: "hdf5",
-              size_bytes: 13408,
+              size_bytes: 13_408,
               has_fieldmap: false,
             },
           ],
@@ -3001,7 +3001,7 @@ function installRouteFetch() {
       return jsonResponse({ recording_url: "/api/artifacts/episode-000000.rrd" });
     }
     if (url.includes("/vlm-settings")) return jsonResponse(savedVlmSettingsResponse());
-    if (/\/episodes\?/.test(url)) return jsonResponse(episodesResponse());
+    if (url.includes('/episodes?')) return jsonResponse(episodesResponse());
     if (url.endsWith("/api/projects") && method === "POST") {
       return jsonResponse(projectResponse({ total_episodes: 3 }));
     }
@@ -3035,7 +3035,7 @@ function projectResponse(
       format: overrides.format ?? "lerobot",
       version: overrides.version ?? "v3.0",
       total_episodes: overrides.total_episodes ?? 206,
-      total_frames: overrides.total_frames ?? 25650,
+      total_frames: overrides.total_frames ?? 25_650,
       fps: 10,
       robot_type: overrides.robot_type ?? "unknown",
       video_keys: ["observation.image"],
@@ -3116,7 +3116,7 @@ function savedVlmSettingsResponse(overrides: Partial<{ model: string }> = {}) {
 test("model training is its own topbar tab and ?page=training routes to it", async () => {
   // 页签是四处改动的合成结果: RdsPage 联合类型、RDS_PAGES 白名单、nav 按钮、渲染链。
   // 少改一处都不会报错, 只是点了没反应 —— 所以这里从 URL 参数一路验到页面内容。
-  window.history.replaceState({}, "", "/?page=training&lang=en");
+  globalThis.history.replaceState({}, "", "/?page=training&lang=en");
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string | URL) => {
@@ -3127,9 +3127,9 @@ test("model training is its own topbar tab and ?page=training routes to it", asy
               index: 1,
               uuid: "GPU-bbbb",
               name: "NVIDIA GeForce RTX 5090",
-              memory_total_mb: 32607,
+              memory_total_mb: 32_607,
               memory_used_mb: 3012,
-              memory_free_mb: 29595,
+              memory_free_mb: 29_595,
               utilization: 0,
               processes: [],
               reserved_by: null,
@@ -3155,7 +3155,7 @@ test("model training is its own topbar tab and ?page=training routes to it", asy
 });
 
 test("an unknown ?page= still falls back to the QC page", async () => {
-  window.history.replaceState({}, "", "/?page=training-typo&lang=en");
+  globalThis.history.replaceState({}, "", "/?page=training-typo&lang=en");
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => formatsResponse() }),

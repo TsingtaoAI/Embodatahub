@@ -13,10 +13,12 @@ from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality.audit_adapter import EventContext
 from robot_data_studio.quality.check_runner import run_deterministic_checks
 from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
+from robot_data_studio.quality.field_dictionary import FieldDictionaryStore
 from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.filter_models import (
     ALL_FILTER_CHECK_IDS,
     ALL_FILTER_STAGE_IDS,
+    FilterCheckResult,
     FilterConfig,
     FilterRun,
     FilterSummary,
@@ -44,6 +46,9 @@ _CHECK_FIELDS = {
     "profile_id",
     "profile_version",
     "profile_digest",
+    "dictionary_id",
+    "dictionary_version",
+    "dictionary_digest",
     "evaluated",
     "total",
     "samples",
@@ -237,6 +242,9 @@ def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:
     assert signal.profile_id == "check-integration"
     assert signal.profile_version == "1"
     assert signal.profile_digest == integration_profile().content_digest()
+    assert signal.dictionary_id is None
+    assert signal.dictionary_version is None
+    assert signal.dictionary_digest is None
     assert signal.evaluated == signal.total
     assert signal.total >= 1
     assert signal.event_ids
@@ -270,7 +278,167 @@ def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:
     for artifact_ref in artifact_refs:
         snapshot = snapshot_store.resolve(artifact_ref)
         assert snapshot["profile"]["profile_id"] == "check-integration"
+        assert "dictionary_id" not in snapshot["profile"]
         assert snapshot["check"] == "field_metadata"
+
+
+def integration_dictionary_document() -> dict[str, object]:
+    return {
+        "schema_version": "1.0",
+        "dictionary_id": "rds-canonical-fields",
+        "version": "1.0.0",
+        "fields": [
+            {
+                "path": "observation.state",
+                "semantics": "pose",
+                "unit": "rad",
+                "axis": "z",
+                "sampling_rate_hz": 50.0,
+                "range": {"min": -1.0, "max": 1.0},
+                "action_target": False,
+            },
+            {
+                "path": "action",
+                "semantics": "gripper_command",
+                "unit": "rad",
+                "axis": "z",
+                "sampling_rate_hz": 50.0,
+                "range": {"min": -1.0, "max": 1.0},
+                "action_target": True,
+            },
+        ],
+    }
+
+
+def test_results_carry_dictionary_reference_without_losing_profile_fields(
+    tmp_path: Path,
+) -> None:
+    dictionary_store = FieldDictionaryStore(tmp_path / "field-dictionaries")
+    dictionary = dictionary_store.register(integration_dictionary_document())
+    profile = integration_profile(
+        dictionary_id=dictionary.dictionary_id,
+        dictionary_version=dictionary.version,
+        dictionary_digest=dictionary.content_digest(),
+    )
+    context = EventContext(
+        project_id="project-1",
+        run_id="",
+        dataset_id="dataset-1",
+        stage_id="visual_quality",
+    )
+    service = DatasetFilterService(
+        JumpReader(),
+        FilterConfig(field_rules=profile),
+        event_context=context,
+        check_store_root=tmp_path / "runs",
+        field_dictionary_store=dictionary_store,
+    )
+
+    run = service.run()
+    signal = next(
+        check for check in run.summary.checks if check.check_id == "signal_integrity"
+    )
+    metadata = next(
+        check for check in run.summary.checks if check.check_id == "field_metadata"
+    )
+    assert signal.profile_id == "check-integration"
+    assert signal.profile_version == "1"
+    assert signal.profile_digest == profile.content_digest()
+    assert signal.dictionary_id == "rds-canonical-fields"
+    assert signal.dictionary_version == "1.0.0"
+    assert signal.dictionary_digest == dictionary.content_digest()
+    assert metadata.status == "finding"
+
+    snapshot_store = DeclarationSnapshotStore(tmp_path / "runs" / run.run_id)
+    artifact_refs = [
+        item["artifact_ref"]
+        for document in service.check_events
+        for item in document["evidence"]
+        if item["kind"] == "artifact"
+    ]
+    assert artifact_refs
+    snapshot = snapshot_store.resolve(artifact_refs[0])
+    assert snapshot["profile"]["dictionary_id"] == "rds-canonical-fields"
+    assert snapshot["profile"]["dictionary_version"] == "1.0.0"
+    assert snapshot["profile"]["dictionary_digest"] == dictionary.content_digest()
+    assert snapshot["expected"]["unit"] == "rad"
+
+
+def test_bound_profile_with_unresolvable_dictionary_reports_unavailable(
+    tmp_path: Path,
+) -> None:
+    profile = integration_profile(
+        dictionary_id="rds-canonical-fields",
+        dictionary_version="1.0.0",
+        dictionary_digest="b" * 64,
+    )
+    context = EventContext(
+        project_id="project-1",
+        run_id="",
+        dataset_id="dataset-1",
+        stage_id="visual_quality",
+    )
+    service = DatasetFilterService(
+        JumpReader(),
+        FilterConfig(field_rules=profile),
+        event_context=context,
+        check_store_root=tmp_path / "runs",
+        field_dictionary_store=FieldDictionaryStore(tmp_path / "field-dictionaries"),
+    )
+
+    run = service.run()
+    metadata = next(
+        check for check in run.summary.checks if check.check_id == "field_metadata"
+    )
+
+    assert metadata.status == "unavailable"
+    assert "unavailable" in metadata.reason
+    assert metadata.dictionary_id == "rds-canonical-fields"
+    assert metadata.dictionary_version == "1.0.0"
+    assert metadata.dictionary_digest == "b" * 64
+    assert metadata.event_ids == []
+    metadata_events = [
+        document
+        for document in service.check_events
+        if document["code"] in {
+            "field_unit_mismatch",
+            "field_axis_mismatch",
+            "extrinsic_mismatch",
+            "field_metadata_missing",
+            "extreme_value",
+        }
+    ]
+    assert metadata_events == []
+
+
+def test_legacy_check_result_without_dictionary_fields_is_readable() -> None:
+    legacy = {
+        "check_id": "signal_integrity",
+        "status": "passed",
+        "scope": "dataset",
+        "profile_id": "legacy-profile",
+        "profile_version": "1",
+        "profile_digest": "a" * 64,
+        "evaluated": 1,
+        "total": 1,
+        "samples": 10,
+        "sampling_rate": 30.0,
+        "reason": "legacy check passed",
+        "limitations": [],
+        "event_ids": [],
+    }
+    result = FilterCheckResult.model_validate(legacy)
+    assert result.profile_id == "legacy-profile"
+    assert result.profile_version == "1"
+    assert result.profile_digest == "a" * 64
+    assert result.dictionary_id is None
+    assert result.dictionary_version is None
+    assert result.dictionary_digest is None
+    document = result.model_dump(mode="json")
+    assert document["profile_id"] == "legacy-profile"
+    assert document["dictionary_id"] is None
+    assert document["dictionary_version"] is None
+    assert document["dictionary_digest"] is None
 
 
 def test_preparation_failures_mark_every_check_unavailable() -> None:
@@ -330,7 +498,61 @@ def test_project_run_persists_check_results_and_events(tmp_path: Path) -> None:
     snapshot = service.field_rules_snapshot("project-1", run.run_id)
     assert snapshot is not None
     assert snapshot["digest"] == applied.field_rules.content_digest()  # type: ignore[union-attr]
+    assert snapshot["profile_id"] == "check-integration"
+    assert snapshot["version"] == "1"
+    assert snapshot["dictionary_id"] is None
+    assert snapshot["dictionary_version"] is None
+    assert snapshot["dictionary_digest"] is None
+    assert snapshot["profile"]["profile_id"] == "check-integration"  # type: ignore[index]
     assert service.filter_summary("project-1").checks == report.checks
+
+
+def test_project_service_registers_dictionary_and_wires_validation(
+    tmp_path: Path,
+) -> None:
+    service = ProjectService(tmp_path / "artifacts")
+    service.project = lambda project_id: object()  # type: ignore[method-assign]
+    service.reader = lambda project_id: JumpReader()  # type: ignore[method-assign]
+    dictionary = service.register_field_dictionary(
+        "project-1",
+        integration_dictionary_document(),
+    )
+    applied = FilterConfig(
+        field_rules=integration_profile(
+            dictionary_id=dictionary.dictionary_id,
+            dictionary_version=dictionary.version,
+            dictionary_digest=dictionary.content_digest(),
+        )
+    )
+    service.filter_config = lambda project_id: applied  # type: ignore[method-assign]
+
+    run = service.run_filters("project-1", _skip_budget_check=True)
+    report = service.filter_check_report("project-1", run.run_id)
+
+    assert report is not None
+    metadata = next(
+        check for check in report.checks if check.check_id == "field_metadata"
+    )
+    assert metadata.status == "finding"
+    assert metadata.dictionary_id == "rds-canonical-fields"
+    assert metadata.dictionary_version == "1.0.0"
+    assert metadata.dictionary_digest == dictionary.content_digest()
+    snapshot = service.field_rules_snapshot("project-1", run.run_id)
+    assert snapshot is not None
+    assert snapshot["dictionary_id"] == "rds-canonical-fields"
+    assert snapshot["dictionary_version"] == "1.0.0"
+    assert snapshot["dictionary_digest"] == dictionary.content_digest()
+    snapshot_store = DeclarationSnapshotStore(
+        tmp_path / "artifacts" / "projects" / "project-1" / "filters" / "runs" / run.run_id
+    )
+    artifact_refs = [
+        item["artifact_ref"]
+        for document in report.events
+        for item in document["evidence"]
+        if item["kind"] == "artifact"
+    ]
+    assert artifact_refs
+    assert snapshot_store.resolve(artifact_refs[0])["expected"]["unit"] == "rad"
 
 
 def test_historical_summary_reports_checks_as_not_run(tmp_path: Path) -> None:

@@ -22,7 +22,7 @@ export type AnnotationTrackKind =
   | 'instruction'
   | 'event'
 
-export type AnnotationTrackItem = {
+export interface AnnotationTrackItem {
   key: string
   kind: AnnotationTrackKind
   label: string
@@ -33,7 +33,7 @@ export type AnnotationTrackItem = {
   stageId: FilterStageId | null
 }
 
-export type AnnotationTrack = {
+export interface AnnotationTrack {
   key: AnnotationTrackKind
   label: string
   items: AnnotationTrackItem[]

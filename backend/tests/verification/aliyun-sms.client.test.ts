@@ -19,15 +19,11 @@ const PE_SAFE = /[A-Za-z0-9\-_.!~*'()]/;
 const referencePercentEncode = (value: string): string => {
     let out = '';
     for (const char of value) {
-        if (PE_SAFE.test(char)) {
-            out += char;
-        } else {
-            out += Array.from(Buffer.from(char, 'utf8'))
+        out += PE_SAFE.test(char) ? char : [...Buffer.from(char, 'utf8')]
                 .map((byte) => `%${byte.toString(16).toUpperCase().padStart(2, '0')}`)
                 .join('');
-        }
     }
-    return out.replace(/\*/g, '%2A').replace(/\+/g, '%20');
+    return out.replaceAll('*', '%2A').replaceAll('+', '%20');
 };
 
 const referenceSign = (
@@ -104,8 +100,8 @@ const startStub = async (
     handler: (captured: Captured) => { status: number; body: unknown },
 ): Promise<{ server: Server; url: string; last: () => Captured | null }> => {
     let last: Captured | null = null;
-    const server = createServer((req, res) => {
-        const rawQuery = (req.url ?? '').split('?')[1] ?? '';
+    const server = createServer((request, res) => {
+        const rawQuery = (request.url ?? '').split('?')[1] ?? '';
         const query: Record<string, string> = {};
         for (const [key, value] of new URLSearchParams(rawQuery)) {
             query[key] = value;
@@ -137,7 +133,7 @@ describe('sendSmsCode', () => {
 
     afterEach(async () => {
         if (env) {
-            await new Promise<void>((resolve) => env?.server.close(() => resolve()));
+            await new Promise<void>((resolve) => env?.server.close(() => { resolve(); }));
             env = null;
         }
     });
@@ -150,7 +146,7 @@ describe('sendSmsCode', () => {
 
         const captured = env.last();
         expect(captured).not.toBeNull();
-        const { query } = captured as Captured;
+        const { query } = captured!;
 
         expect(query.Action).toBe('SendSms');
         expect(query.Version).toBe('2017-05-25');
@@ -211,7 +207,7 @@ describe('sendSmsCode', () => {
     });
 
     it('响应不是 JSON 时也不抛异常', async () => {
-        const server = createServer((_req, res) => {
+        const server = createServer((_request, res) => {
             res.writeHead(200, { 'Content-Type': 'text/html' });
             res.end('<html>gateway error</html>');
         });
@@ -225,7 +221,7 @@ describe('sendSmsCode', () => {
             );
             expect(result.ok).toBe(false);
         } finally {
-            await new Promise<void>((resolve) => server.close(() => resolve()));
+            await new Promise<void>((resolve) => server.close(() => { resolve(); }));
         }
     });
 });

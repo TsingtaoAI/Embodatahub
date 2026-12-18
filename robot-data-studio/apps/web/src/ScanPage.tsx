@@ -39,7 +39,7 @@ const CSV_HEADERS = [
 
 function csvCell(value: unknown): string {
   const text = value === null || value === undefined ? "" : String(value);
-  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  return /[",\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 export function toCsv(rows: ScannedDataset[]): string {
@@ -80,20 +80,20 @@ export function downloadCsv(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
-interface Props {
+interface Properties {
   copy: Translation;
   onOpenFieldMap: (path: string) => void;
   onImportDataset: (path: string) => void;
 }
 
-export default function ScanPage({ copy, onOpenFieldMap, onImportDataset }: Props) {
+export default function ScanPage({ copy, onOpenFieldMap, onImportDataset }: Properties) {
   const label = copy.scan;
   const [rootPath, setRootPath] = useState("");
   const [result, setResult] = useState<ScanResult | null>(null);
 
   const scanMutation = useMutation({
     mutationFn: (path: string) => scanDatasets(path),
-    onSuccess: (data) => setResult(data),
+    onSuccess: (data) => { setResult(data); },
   });
 
   const rows = result?.datasets ?? [];
@@ -123,14 +123,14 @@ export default function ScanPage({ copy, onOpenFieldMap, onImportDataset }: Prop
         <button
           type="submit"
           disabled={scanMutation.isPending || !rootPath.trim()}
-          style={primaryBtn}
+          style={primaryButton}
         >
           {scanMutation.isPending ? label.scanning : label.runScan}
         </button>
       </form>
 
       {scanMutation.error && (
-        <div style={errorBox}>{(scanMutation.error as Error).message}</div>
+        <div style={errorBox}>{(scanMutation.error).message}</div>
       )}
 
       {result && (
@@ -154,8 +154,8 @@ export default function ScanPage({ copy, onOpenFieldMap, onImportDataset }: Prop
             <button
               type="button"
               disabled={rows.length === 0}
-              onClick={() => downloadCsv("robot-data-scan.csv", toCsv(rows))}
-              style={secondaryBtn}
+              onClick={() => { downloadCsv("robot-data-scan.csv", toCsv(rows)); }}
+              style={secondaryButton}
             >
               {label.exportCsv}
             </button>
@@ -219,8 +219,8 @@ export default function ScanPage({ copy, onOpenFieldMap, onImportDataset }: Prop
                         {row.kind !== "dataset" && (
                           <button
                             type="button"
-                            onClick={() => onOpenFieldMap(row.path)}
-                            style={{ ...linkBtn, color: "#B45309" }}
+                            onClick={() => { onOpenFieldMap(row.path); }}
+                            style={{ ...linkButton, color: "#B45309" }}
                           >
                             {label.configureFieldMap}
                           </button>
@@ -228,8 +228,8 @@ export default function ScanPage({ copy, onOpenFieldMap, onImportDataset }: Prop
                         {row.kind === "dataset" && (
                           <button
                             type="button"
-                            onClick={() => onImportDataset(row.path)}
-                            style={linkBtn}
+                            onClick={() => { onImportDataset(row.path); }}
+                            style={linkButton}
                           >
                             {label.importDataset}
                           </button>
@@ -262,7 +262,7 @@ const pageStyle: React.CSSProperties = {
   height: "100%",
 };
 
-const primaryBtn: React.CSSProperties = {
+const primaryButton: React.CSSProperties = {
   padding: "0.5rem 1.3rem",
   background: "#2563EB",
   color: "white",
@@ -274,7 +274,7 @@ const primaryBtn: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-const secondaryBtn: React.CSSProperties = {
+const secondaryButton: React.CSSProperties = {
   padding: "0.4rem 1rem",
   background: "#F1F5F9",
   color: "#334155",
@@ -285,7 +285,7 @@ const secondaryBtn: React.CSSProperties = {
   fontSize: "0.85rem",
 };
 
-const linkBtn: React.CSSProperties = {
+const linkButton: React.CSSProperties = {
   padding: 0,
   background: "none",
   border: "none",

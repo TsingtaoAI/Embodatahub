@@ -1,49 +1,10 @@
-<script setup lang="ts">
-import { computed } from 'vue'
-import { Alert, Button } from 'antdv-next'
-import type {
-  ArchiveBundleStatus,
-  ArchiveItem,
-  ArchiveState,
-  MissionOption,
-} from '../../api'
-import type { Translation } from '../../i18n'
-
-const props = defineProps<{
-  copy: Translation
-  missions: MissionOption[]
-  missionUuid: string | null
-  loading: boolean
-  pending: boolean
-  checkedCount: number
-  state: ArchiveState | null
-  results: ArchiveItem[] | null
-  error: string | null
-}>()
-const emit = defineEmits<{ mission: [value: string]; archive: [] }>()
-
-const completeness = computed(() => {
-  const summary = props.state?.summary
-  if (!summary) return null
-  return props.copy.archive.completeness(
-    summary.artifact_completeness,
-    summary.complete_bundles ?? 0,
-    summary.archived_episodes ?? summary.archived,
-  )
-})
-
-function bundleStatusLabel(status: ArchiveBundleStatus | undefined) {
-  return props.copy.archive.bundleStatus[status ?? 'legacy_unverified']
-}
-</script>
-
 <template>
   <section class="archive-panel">
     <label>
       <span>{{ copy.archive.mission }}</span>
       <select
         :value="missionUuid ?? ''"
-        :disabled="loading || !missions.length"
+        :disabled="loading || missions.length === 0"
         @change="emit('mission', ($event.target as HTMLSelectElement).value)"
       >
         <option value="">
@@ -102,6 +63,45 @@ function bundleStatusLabel(status: ArchiveBundleStatus | undefined) {
     <Alert v-if="props.error" type="error" :title="props.error" />
   </section>
 </template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { Alert, Button } from 'antdv-next'
+import type {
+  ArchiveBundleStatus,
+  ArchiveItem,
+  ArchiveState,
+  MissionOption,
+} from '../../api'
+import type { Translation } from '../../i18n'
+
+const props = defineProps<{
+  copy: Translation
+  missions: MissionOption[]
+  missionUuid: string | null
+  loading: boolean
+  pending: boolean
+  checkedCount: number
+  state: ArchiveState | null
+  results: ArchiveItem[] | null
+  error: string | null
+}>()
+const emit = defineEmits<{ mission: [value: string]; archive: [] }>()
+
+const completeness = computed(() => {
+  const summary = props.state?.summary
+  if (!summary) return null
+  return props.copy.archive.completeness(
+    summary.artifact_completeness,
+    summary.complete_bundles ?? 0,
+    summary.archived_episodes ?? summary.archived,
+  )
+})
+
+function bundleStatusLabel(status: ArchiveBundleStatus | undefined) {
+  return props.copy.archive.bundleStatus[status ?? 'legacy_unverified']
+}
+</script>
 
 <style scoped>
 .archive-panel {

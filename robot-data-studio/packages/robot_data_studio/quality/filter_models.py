@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from .field_dictionary import validate_dictionary_reference
 from .field_rules import FieldRuleProfile
 
 FilterStageId = Literal[
@@ -74,6 +75,9 @@ class FilterCheckResult(BaseModel):
     profile_id: str | None = None
     profile_version: str | None = None
     profile_digest: str | None = None
+    dictionary_id: str | None = None
+    dictionary_version: str | None = None
+    dictionary_digest: str | None = None
     evaluated: int = 0
     total: int = 0
     samples: int = 0
@@ -81,6 +85,15 @@ class FilterCheckResult(BaseModel):
     reason: str
     limitations: list[str] = Field(default_factory=list)
     event_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _dictionary_reference(self) -> FilterCheckResult:
+        validate_dictionary_reference(
+            self.dictionary_id,
+            self.dictionary_version,
+            self.dictionary_digest,
+        )
+        return self
 
 
 class FilterCheckReport(BaseModel):

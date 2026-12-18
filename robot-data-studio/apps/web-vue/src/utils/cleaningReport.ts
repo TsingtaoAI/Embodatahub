@@ -53,7 +53,7 @@ export function averageScores(summary: CleaningSummary) {
   const scores = summary.results
     .map((item) => item.score)
     .filter((score): score is number => typeof score === 'number' && Number.isFinite(score))
-  return scores.length
+  return scores.length > 0
     ? Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 100)
     : null
 }

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from statistics import median
 
 from robot_data_studio.formats.models import DatasetAdapter
@@ -9,6 +9,14 @@ from robot_data_studio.lerobot.models import EpisodeFrame
 
 from .cost import build_cost_entry
 from .execution import aggregate_execution_score, derive_execution_factors
+from .fidelity import (
+    DERIVATIONS,
+    ScoredFactor,
+    SignalDerivation,
+    build_fidelity_dimension,
+    downgrade_reference_scores,
+    pass_uses_only_recorded_factors,
+)
 from .filter_models import EpisodeFilterSummary, FilterConfig, FilterSummary
 from .filter_service import (
     NO_SIGNAL_SKIP_REASON,
@@ -18,8 +26,10 @@ from .filter_service import (
 from .models import (
     SCORER_VERSION,
     CleaningConfig,
+    EpisodeFidelity,
     EpisodeQualityResult,
     ExecutionFactors,
+    FidelityScoredFactor,
     QualityFinding,
     VlmEvaluation,
     utc_now,
@@ -338,6 +348,107 @@ def _vlm_findings(evaluation: VlmEvaluation | None, error: str | None) -> list[Q
     return []
 
 
+_FIDELITY_STAGE_SIGNALS = ("state_action_alignment", "kinematic_consistency")
+
+
+def _episode_mapping(
+    mapping: Mapping[object, object] | None,
+    episode_index: int,
+) -> Mapping[str, object]:
+    if not mapping:
+        return {}
+    value = mapping.get(episode_index)
+    if value is None:
+        value = mapping.get(str(episode_index))
+    return value if isinstance(value, Mapping) else {}
+
+
+def _fidelity_snapshot(
+    derivations: Mapping[str, object],
+    holdout_error: object,
+    ood_summary: object,
+) -> tuple[EpisodeFidelity, tuple[SignalDerivation, ...]]:
+    invalid: list[str] = []
+    signals: list[SignalDerivation] = []
+    for signal, derivation in sorted(derivations.items(), key=lambda item: str(item[0])):
+        if not isinstance(signal, str) or not signal.strip():
+            invalid.append("a signal path is missing or empty")
+            continue
+        if derivation not in DERIVATIONS:
+            invalid.append(f"{signal}: unknown derivation {derivation!r}")
+            continue
+        signals.append(SignalDerivation(signal, str(derivation)))
+    if holdout_error is not None and (
+        isinstance(holdout_error, bool)
+        or not isinstance(holdout_error, (int, float))
+        or not math.isfinite(float(holdout_error))
+    ):
+        invalid.append("holdout error must be a finite number")
+    if invalid:
+        return (
+            EpisodeFidelity(
+                status="unavailable",
+                basis="invalid_fidelity_evidence",
+                unavailable_reasons=tuple(invalid),
+            ),
+            (),
+        )
+    dimension = build_fidelity_dimension(
+        tuple(signals),
+        holdout_error=float(holdout_error) if holdout_error is not None else None,
+        ood_summary=ood_summary if isinstance(ood_summary, Mapping) else None,
+    )
+    return EpisodeFidelity(**dimension.as_dict()), tuple(signals)
+
+
+def _reference_only_factors(
+    per_attribute_scores: Mapping[str, float],
+    signals: tuple[SignalDerivation, ...],
+    derivations: Mapping[str, object],
+) -> tuple[ScoredFactor, ...]:
+    action_signals = sorted(
+        signal
+        for signal in derivations
+        if isinstance(signal, str) and (signal == "action" or signal.endswith(".action"))
+    )
+    source_signal = action_signals[0] if action_signals else "action"
+    if source_signal not in derivations:
+        return ()
+    factors = [
+        ScoredFactor(name=stage, value=score, source_signal=source_signal)
+        for stage in _FIDELITY_STAGE_SIGNALS
+        if (score := per_attribute_scores.get(stage)) is not None
+    ]
+    return downgrade_reference_scores(factors, signals)
+
+
+def _fidelity_findings(
+    fidelity: EpisodeFidelity,
+    reference_only: tuple[ScoredFactor, ...],
+) -> list[QualityFinding]:
+    findings: list[QualityFinding] = []
+    if fidelity.status == "unavailable" and fidelity.basis != "absent":
+        findings.append(
+            QualityFinding(
+                code="fidelity_unavailable",
+                severity="warn",
+                message=f"Fidelity is unavailable: {'; '.join(fidelity.unavailable_reasons)}",
+            )
+        )
+    for factor in reference_only:
+        findings.append(
+            QualityFinding(
+                code="fidelity_reference_only",
+                severity="warn",
+                message=(
+                    f"{factor.name} is reference-only ({factor.reason}); "
+                    "it is excluded from the pass decision"
+                ),
+            )
+        )
+    return findings
+
+
 class EpisodeQualityScorer:
     """A local scorer adapter shaped after RoboticsData/score_lerobot_episodes output."""
 
@@ -353,6 +464,8 @@ class EpisodeQualityScorer:
         episode_indexes: list[int] | None = None,
         on_progress: ProgressCallback | None = None,
         filter_summary: FilterSummary | None = None,
+        signal_derivations_by_episode: Mapping[object, object] | None = None,
+        fidelity_evidence_by_episode: Mapping[object, object] | None = None,
     ) -> list[EpisodeQualityResult]:
         episodes = reader.list_episodes()
         if episode_indexes is not None:
@@ -378,6 +491,12 @@ class EpisodeQualityScorer:
                     nominal_duration,
                     config,
                     filter_by_episode[episode.episode_index],
+                    signal_derivations=_episode_mapping(
+                        signal_derivations_by_episode, episode.episode_index
+                    ),
+                    fidelity_evidence=_episode_mapping(
+                        fidelity_evidence_by_episode, episode.episode_index
+                    ),
                 )
             )
             if on_progress is not None:
@@ -392,6 +511,8 @@ class EpisodeQualityScorer:
         nominal_duration: float,
         config: CleaningConfig,
         filter_episode: EpisodeFilterSummary | None = None,
+        signal_derivations: Mapping[str, object] | None = None,
+        fidelity_evidence: Mapping[str, object] | None = None,
     ) -> EpisodeQualityResult:
         if filter_episode is None:
             summary = DatasetFilterService(
@@ -442,6 +563,20 @@ class EpisodeQualityScorer:
             duration_seconds=duration_seconds,
             nominal_duration=nominal_duration,
         )
+        declarations = dict(signal_derivations or {})
+        evidence = dict(fidelity_evidence or {})
+        fidelity, fidelity_signals = _fidelity_snapshot(
+            declarations,
+            evidence.get("holdout_error"),
+            evidence.get("ood_summary"),
+        )
+        reference_only_factors = tuple(
+            factor
+            for factor in _reference_only_factors(
+                per_attribute_scores, fidelity_signals, declarations
+            )
+            if factor.reference_only
+        )
         deterministic_score = aggregate_execution_score(
             execution_factors, config.execution_weights
         )
@@ -465,6 +600,13 @@ class EpisodeQualityScorer:
             vlm_evaluation,
             critical,
         )
+        if status == "passed" and not pass_uses_only_recorded_factors(reference_only_factors):
+            status = "review"
+        findings = [
+            *_filter_findings(filter_episode, config),
+            *_vlm_findings(vlm_evaluation, vlm_error),
+            *_fidelity_findings(fidelity, reference_only_factors),
+        ]
         return EpisodeQualityResult(
             episode_index=episode_index,
             score=unified_score,
@@ -473,11 +615,13 @@ class EpisodeQualityScorer:
             status=status,
             source="auto",
             per_attribute_scores=per_attribute_scores,
-            findings=[
-                *_filter_findings(filter_episode, config),
-                *_vlm_findings(vlm_evaluation, vlm_error),
-            ],
+            findings=findings,
             cost=cost_entry,
             execution_factors=execution_factors,
+            fidelity=fidelity,
+            reference_only_factors=[
+                FidelityScoredFactor(**factor.as_dict())
+                for factor in reference_only_factors
+            ],
             updated_at=utc_now(),
         )

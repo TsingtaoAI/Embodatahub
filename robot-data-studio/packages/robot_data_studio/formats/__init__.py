@@ -1,3 +1,28 @@
+from .contract import (
+    ADAPTER_CONTRACT_VERSION,
+    AdapterCapabilities,
+    AdapterContractError,
+    AdapterValidationError,
+    AdapterValidationRule,
+    ConflictingAdapterRegistration,
+    ContractNotFoundError,
+    CorruptDatasetError,
+    DatasetAdapterContract,
+    FormatIdentity,
+    IncompleteAdapterContract,
+    InvalidAdapterContract,
+    MissingSidecarError,
+    NormalizedMetadataDeclaration,
+    SidecarRequirement,
+    UnsupportedAdapterVersionError,
+    adapter_contract_conflicts,
+    parse_adapter_contract,
+    read_adapter_contract,
+    read_json_document,
+    resolve_relative_file,
+    validate_required_sidecars,
+)
+from .droid import DroidDemoDatasetAdapter
 from .hdf5_inspect import HDF5Node, HDF5Structure, describe_hdf5
 from .mapped_hdf5 import (
     HDF5FieldMapping,
@@ -9,6 +34,7 @@ from .mapped_hdf5 import (
 from .mcap_reader import McapDatasetAdapter, McapFieldMapping
 from .models import ExportResult, FormatInfo
 from .registry import FormatRegistry, UnsupportedDatasetFormat
+from .robodojo import RoboDojoDemoDatasetAdapter
 from .rosbag2_reader import (
     Rosbag2DatasetAdapter,
     Rosbag2FieldMapping,
@@ -18,23 +44,47 @@ from .rosbag2_reader import (
 )
 
 __all__ = [
+    "ADAPTER_CONTRACT_VERSION",
+    "AdapterCapabilities",
+    "AdapterContractError",
+    "AdapterValidationError",
+    "AdapterValidationRule",
+    "ConflictingAdapterRegistration",
+    "ContractNotFoundError",
+    "CorruptDatasetError",
+    "DatasetAdapterContract",
+    "DroidDemoDatasetAdapter",
     "ExportResult",
+    "FormatIdentity",
     "FormatInfo",
     "FormatRegistry",
     "HDF5FieldMapping",
     "HDF5Node",
     "HDF5Structure",
+    "IncompleteAdapterContract",
+    "InvalidAdapterContract",
     "MappedHDF5DatasetAdapter",
     "McapDatasetAdapter",
     "McapFieldMapping",
+    "MissingSidecarError",
+    "NormalizedMetadataDeclaration",
+    "RoboDojoDemoDatasetAdapter",
     "Rosbag2DatasetAdapter",
     "Rosbag2FieldMapping",
+    "SidecarRequirement",
+    "UnsupportedAdapterVersionError",
     "UnsupportedDatasetFormat",
+    "adapter_contract_conflicts",
     "describe_hdf5",
     "fieldmap_path",
     "load_field_mapping",
     "load_rosbag2_field_mapping",
+    "parse_adapter_contract",
+    "read_adapter_contract",
+    "read_json_document",
+    "resolve_relative_file",
     "rosbag2_fieldmap_path",
     "save_field_mapping",
     "save_rosbag2_field_mapping",
+    "validate_required_sidecars",
 ]

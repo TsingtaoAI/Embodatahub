@@ -37,12 +37,12 @@ const STATE_COLORS: Record<TrainingState, React.CSSProperties> = {
 
 const ACTIVE_STATES: TrainingState[] = ["pending", "launching", "running"];
 
-interface Props {
+interface Properties {
   copy: Translation;
   projectId: string | null;
 }
 
-export default function TrainingPage({ copy, projectId }: Props) {
+export default function TrainingPage({ copy, projectId }: Properties) {
   const label = copy.training;
   const queryClient = useQueryClient();
 
@@ -101,12 +101,12 @@ export default function TrainingPage({ copy, projectId }: Props) {
           <h2 style={{ margin: 0, fontSize: "1.4rem" }}>{label.title}</h2>
           <p style={{ color: "#64748B", margin: "0.25rem 0 0" }}>{label.description}</p>
         </div>
-        <button type="button" style={secondaryBtn} onClick={refresh}>
+        <button type="button" style={secondaryButton} onClick={refresh}>
           {gpus.isFetching || jobs.isFetching ? label.loading : label.refresh}
         </button>
       </div>
 
-      {actionError && <div style={errorBox}>{(actionError as Error).message}</div>}
+      {actionError && <div style={errorBox}>{(actionError).message}</div>}
 
       <div style={cardStyle}>
         <h3 style={cardHeading}>{label.gpuTitle}</h3>
@@ -139,7 +139,7 @@ export default function TrainingPage({ copy, projectId }: Props) {
             <span style={fieldLabelStyle}>{label.configLabel}</span>
             <select
               value={selectedConfig}
-              onChange={(event) => setConfigId(event.target.value)}
+              onChange={(event) => { setConfigId(event.target.value); }}
               style={inputStyle}
             >
               {(configs.data ?? []).map((config) => (
@@ -153,7 +153,7 @@ export default function TrainingPage({ copy, projectId }: Props) {
             <span style={fieldLabelStyle}>{label.runName}</span>
             <input
               value={runName}
-              onChange={(event) => setRunName(event.target.value)}
+              onChange={(event) => { setRunName(event.target.value); }}
               placeholder="rds_smoke"
               title={label.runNameHint}
               style={inputStyle}
@@ -163,7 +163,7 @@ export default function TrainingPage({ copy, projectId }: Props) {
             <span style={fieldLabelStyle}>{label.gpuCount}</span>
             <select
               value={gpuCount}
-              onChange={(event) => setGpuCount(Number(event.target.value))}
+              onChange={(event) => { setGpuCount(Number(event.target.value)); }}
               style={inputStyle}
             >
               {[1, 2, 3, 4].map((count) => (
@@ -179,15 +179,15 @@ export default function TrainingPage({ copy, projectId }: Props) {
               type="number"
               min={1}
               value={maxSteps}
-              onChange={(event) => setMaxSteps(Number(event.target.value))}
+              onChange={(event) => { setMaxSteps(Number(event.target.value)); }}
               style={inputStyle}
             />
           </label>
           <button
             type="button"
-            style={primaryBtn}
+            style={primaryButton}
             disabled={create.isPending || !selectedConfig || !runName.trim()}
-            onClick={() => create.mutate()}
+            onClick={() => { create.mutate(); }}
           >
             {create.isPending ? label.submitting : label.submit}
           </button>
@@ -220,9 +220,9 @@ export default function TrainingPage({ copy, projectId }: Props) {
                   job={job}
                   copy={copy}
                   logOpen={logJobId === job.id}
-                  onToggleLog={() => setLogJobId(logJobId === job.id ? null : job.id)}
-                  onStop={() => stop.mutate(job.id)}
-                  onRemove={() => remove.mutate(job.id)}
+                  onToggleLog={() => { setLogJobId(logJobId === job.id ? null : job.id); }}
+                  onStop={() => { stop.mutate(job.id); }}
+                  onRemove={() => { remove.mutate(job.id); }}
                   stopping={stop.isPending && stop.variables === job.id}
                   removing={remove.isPending && remove.variables === job.id}
                 />
@@ -237,7 +237,7 @@ export default function TrainingPage({ copy, projectId }: Props) {
   );
 }
 
-interface JobRowProps {
+interface JobRowProperties {
   job: TrainingJob;
   copy: Translation;
   logOpen: boolean;
@@ -257,7 +257,7 @@ function JobRow({
   onRemove,
   stopping,
   removing,
-}: JobRowProps) {
+}: JobRowProperties) {
   const label = copy.training;
   const active = ACTIVE_STATES.includes(job.state);
 
@@ -283,12 +283,12 @@ function JobRow({
       </td>
       <td style={tdStyle}>
         <div style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
-          <button type="button" style={linkBtn} onClick={onToggleLog}>
+          <button type="button" style={linkButton} onClick={onToggleLog}>
             {logOpen ? label.logsHide : label.logsShow}
           </button>
           <button
             type="button"
-            style={linkBtn}
+            style={linkButton}
             disabled={!active || stopping}
             onClick={onStop}
           >
@@ -296,7 +296,7 @@ function JobRow({
           </button>
           <button
             type="button"
-            style={linkBtn}
+            style={linkButton}
             disabled={active || removing}
             onClick={onRemove}
           >
@@ -389,7 +389,7 @@ const inputStyle: React.CSSProperties = {
   minWidth: "8rem",
 };
 
-const primaryBtn: React.CSSProperties = {
+const primaryButton: React.CSSProperties = {
   padding: "0.4rem 1rem",
   background: "#2563EB",
   color: "#FFFFFF",
@@ -400,7 +400,7 @@ const primaryBtn: React.CSSProperties = {
   fontSize: "0.85rem",
 };
 
-const secondaryBtn: React.CSSProperties = {
+const secondaryButton: React.CSSProperties = {
   padding: "0.4rem 1rem",
   background: "#F1F5F9",
   color: "#334155",
@@ -412,7 +412,7 @@ const secondaryBtn: React.CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-const linkBtn: React.CSSProperties = {
+const linkButton: React.CSSProperties = {
   padding: "0.15rem 0.5rem",
   background: "#FFFFFF",
   color: "#334155",

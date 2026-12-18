@@ -2,7 +2,7 @@ import { apiUrl, fetchWithAuth, request } from "./client";
 
 export type LabelTimelineExportFormat = "json" | "jsonl" | "lerobot";
 
-export type TimelineEvidence = {
+export interface TimelineEvidence {
   frame: number | null;
   start_frame: number | null;
   end_frame: number | null;
@@ -11,26 +11,26 @@ export type TimelineEvidence = {
   artifact_ref: string | null;
   resolved: boolean;
   unresolved_references: string[];
-};
+}
 
-export type TimelineProducerProvenance = {
+export interface TimelineProducerProvenance {
   source: string | null;
   model: string | null;
   model_version: string | null;
   prompt_version: string | null;
   taxonomy_version: string;
-};
+}
 
-export type TimelineProducer = {
+export interface TimelineProducer {
   name: string;
   kind: string;
   inputs: string[];
   output: string;
   confidence_semantics: string;
   provenance: TimelineProducerProvenance;
-};
+}
 
-export type TimelineAnnotationBase = {
+export interface TimelineAnnotationBase {
   confidence: number | null;
   limitation: string;
   producer: TimelineProducer;
@@ -39,7 +39,7 @@ export type TimelineAnnotationBase = {
   end_frame?: number | null;
   start_seconds?: number | null;
   end_seconds?: number | null;
-};
+}
 
 export type TimelineStage = TimelineAnnotationBase & {
   name: string;
@@ -50,13 +50,13 @@ export type TimelineSubgoal = TimelineAnnotationBase & {
   status: "achieved" | "partial" | "failed" | "indeterminate";
 };
 
-export type TimelineRecovery = {
+export interface TimelineRecovery {
   start_frame: number;
   end_frame: number;
   start_seconds: number;
   end_seconds: number;
   evidence: TimelineEvidence;
-};
+}
 
 export type TimelineMistake = TimelineAnnotationBase & {
   type: string;
@@ -68,11 +68,11 @@ export type TimelineOutcome = TimelineAnnotationBase & {
   progress: number;
 };
 
-export type TimelineExecutionScore = {
+export interface TimelineExecutionScore {
   value: number | null;
   producer_name: string | null;
   limitation: string;
-};
+}
 
 export type TimelineInstructionVerification = TimelineAnnotationBase & {
   reference: string;
@@ -82,7 +82,7 @@ export type TimelineInstructionVerification = TimelineAnnotationBase & {
   declared_task_type: string | null;
 };
 
-export type LabelTimeline = {
+export interface LabelTimeline {
   view: "v1";
   episode_id: string;
   label_version: string;
@@ -96,34 +96,34 @@ export type LabelTimeline = {
   execution_score: TimelineExecutionScore;
   linked_event_ids: string[];
   instruction_verifications: TimelineInstructionVerification[];
-};
+}
 
-export type LabelTimelineProduction = {
+export interface LabelTimelineProduction {
   timeline: LabelTimeline;
   reference: string;
   label_version: string;
   artifact: Record<string, unknown>;
   evidence_paths: string[];
   writeback: Record<string, unknown>;
-};
+}
 
-export type LabelTimelineReplayRequest = {
+export interface LabelTimelineReplayRequest {
   reference?: string;
   model?: string;
   model_version?: string;
   prompt_version?: string;
   taxonomy_version?: string;
-};
+}
 
-export type LabelTimelineReplayPlan = {
+export interface LabelTimelineReplayPlan {
   producer_name: string;
   version: string;
   inputs: string[];
   available: boolean;
   unavailable_reason: string | null;
-};
+}
 
-export type LabelTimelineReplayResponse = {
+export interface LabelTimelineReplayResponse {
   reference: string;
   current_ref: string | null;
   replay: LabelTimelineReplayPlan;
@@ -131,9 +131,9 @@ export type LabelTimelineReplayResponse = {
     available: boolean;
     reason?: string | null;
   };
-};
+}
 
-export type LegacySubtask = {
+export interface LegacySubtask {
   start_frame: number;
   end_frame: number;
   start_seconds: number;
@@ -142,20 +142,20 @@ export type LegacySubtask = {
   skill: string | null;
   track: string | null;
   is_mistake: boolean;
-};
+}
 
-export type LegacySubtasksView = {
+export interface LegacySubtasksView {
   view: "legacy";
   episode_id: string;
   subtasks: LegacySubtask[];
   missing_v1_fields: string[];
-};
+}
 
-export type LabelTimelineExportArtifact = {
+export interface LabelTimelineExportArtifact {
   blob: Blob;
   filename: string;
   mediaType: string;
-};
+}
 
 async function responseError(response: Response): Promise<Error> {
   const body = await response.json().catch(() => ({ detail: response.statusText }));

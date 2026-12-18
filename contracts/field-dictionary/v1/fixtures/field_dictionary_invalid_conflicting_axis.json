@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "dictionary_id": "rds-canonical-fields",
+  "version": "1.0.0",
+  "fields": [
+    {
+      "path": "observation.state",
+      "semantics": "pose",
+      "unit": "m/rad",
+      "axis": "xyz_rpy",
+      "sampling_rate_hz": 30,
+      "range": {
+        "min": -3.14159,
+        "max": 3.14159
+      },
+      "action_target": false
+    },
+    {
+      "path": "observation.state",
+      "semantics": "pose",
+      "unit": "m/rad",
+      "axis": "z",
+      "sampling_rate_hz": 30,
+      "range": {
+        "min": -3.14159,
+        "max": 3.14159
+      },
+      "action_target": false
+    }
+  ]
+}

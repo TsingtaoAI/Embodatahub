@@ -1,3 +1,89 @@
+<template>
+  <section class="linked-timeline" :aria-label="copy.title">
+    <header class="timeline-head">
+      <div>
+        <strong>{{ copy.title }}</strong>
+        <span class="timeline-description">{{ copy.description }}</span>
+      </div>
+      <Space wrap>
+        <Button size="small" @click="togglePlay">{{ videoRef?.paused === false ? copy.pause : copy.play }}</Button>
+        <Select
+          v-model:value="selectedCamera"
+          size="small"
+          :options="cameraOptions"
+          :placeholder="copy.noCamera"
+          style="min-width: 220px"
+        />
+        <Tag v-if="selectedCamera">{{ copy.camera }}: {{ selectedCamera }}</Tag>
+      </Space>
+    </header>
+
+    <Alert v-if="videoError" type="error" :message="videoError" show-icon />
+    <Alert v-if="boundaryNote" type="info" :message="boundaryNote" show-icon />
+    <Alert v-if="seekReason" type="warning" :message="copy.reasons[seekReason] ?? copy.seekUnavailable" show-icon />
+
+    <div class="timeline-media">
+      <video
+        v-if="videoUrl"
+        ref="videoRef"
+        :src="videoUrl"
+        preload="metadata"
+        class="timeline-video"
+        @timeupdate="onVideoTime"
+        @error="videoError = copy.videoUnavailable"
+      />
+      <Empty v-else :description="copy.videoUnavailable" :image="null" />
+      <div class="timeline-curve">
+        <div class="curve-label">{{ curveSourceLabel }}</div>
+        <svg viewBox="0 0 720 120" role="img" :aria-label="copy.title">
+          <rect width="720" height="120" fill="#f8fafc" rx="6" />
+          <rect v-if="selectedBand" class="selected-band" :x="bandX" y="0" :width="bandWidth" height="120" fill="rgba(250,204,21,0.3)" />
+          <polyline v-if="curvePolyline" :points="curvePolyline" fill="none" stroke="#1677ff" stroke-width="2" />
+          <line :x1="cursorX" :x2="cursorX" y1="0" y2="120" stroke="#dc2626" stroke-width="2" />
+        </svg>
+      </div>
+    </div>
+
+    <div class="timeline-ruler">
+      <Slider
+        :min="0"
+        :max="duration ?? 0"
+        :step="0.1"
+        :value="clock.currentTime.value"
+        :marks="rulerMarks"
+        :disabled="!duration"
+        @change="onSliderChange"
+      />
+      <span class="timeline-time">{{ formatTime(clock.currentTime.value) }} / {{ duration ? formatTime(duration) : copy.reasons['duration-unavailable'] }}</span>
+    </div>
+
+    <div ref="viewport" class="timeline-tracks" @scroll="onViewportScroll">
+      <div class="timeline-canvas" :style="{ width: `${canvasWidth}px` }">
+        <div v-for="track in tracks" :key="track.key" class="timeline-track">
+          <span class="track-label">{{ track.label }}</span>
+          <div class="track-lane">
+            <button
+              v-for="item in visibleItems(track.items)"
+              :key="item.key"
+              type="button"
+              class="track-item"
+              :class="{ selected: item.selection.key === selection?.key }"
+              :style="itemStyle(item)"
+              :title="item.label"
+              @click="() => selectItem(item)"
+            >
+              {{ item.label }}
+            </button>
+            <span v-if="track.items.length === 0" class="track-empty">
+              {{ track.key === 'event' ? copy.emptyEvents : copy.emptyTimeline }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Alert, Button, Empty, Select, Slider, Space, Tag } from 'antdv-next'
@@ -114,7 +200,7 @@ const bandWidth = computed(() => {
 const cursorX = computed(() => (duration.value ? props.clock.currentTime.value / duration.value * 720 : 0))
 const curvePolyline = computed(() => {
   const points = props.reportSignals?.gripper_series?.[0]?.points ?? []
-  if (!points.length || !duration.value) return ''
+  if (points.length === 0 || !duration.value) return ''
   const width = Math.max(2, Math.ceil(canvasWidth.value / 6))
   const stride = Math.max(1, Math.ceil(points.length / width))
   const values = points.filter((_, index) => index % stride === 0 || index === points.length - 1)
@@ -134,7 +220,7 @@ function onSliderChange(value: number | [number, number]): void {
   pendingSeek = Array.isArray(value) ? value[0] : value
   if (seekFrame !== null) return
   const schedule = globalThis.requestAnimationFrame ?? ((callback: FrameRequestCallback) =>
-    globalThis.setTimeout(() => callback(performance.now()), 16) as unknown as number)
+    globalThis.setTimeout(() => { callback(performance.now()); }, 16) as unknown as number)
   seekFrame = -1
   const scheduled = schedule(() => {
     const next = pendingSeek
@@ -155,7 +241,7 @@ function onVideoTime(): void {
 function togglePlay(): void {
   const video = videoRef.value
   if (!video) return
-  if (video.paused) void video.play().catch(() => undefined)
+  if (video.paused) void video.play().catch(() => {})
   else video.pause()
 }
 
@@ -206,7 +292,7 @@ watch(
     props.clock.reset()
     selectionBlocked.value = true
     const keys = Object.keys(episode?.video_files ?? {})
-    selectedCamera.value = keys.length ? keys[0] : null
+    selectedCamera.value = keys.length > 0 ? keys[0] : null
     highlightOverride.value = null
     seekReason.value = null
     videoUrl.value = null
@@ -266,92 +352,6 @@ onBeforeUnmount(() => {
 })
 defineExpose({ onSliderChange })
 </script>
-
-<template>
-  <section class="linked-timeline" :aria-label="copy.title">
-    <header class="timeline-head">
-      <div>
-        <strong>{{ copy.title }}</strong>
-        <span class="timeline-description">{{ copy.description }}</span>
-      </div>
-      <Space wrap>
-        <Button size="small" @click="togglePlay">{{ videoRef?.paused === false ? copy.pause : copy.play }}</Button>
-        <Select
-          v-model:value="selectedCamera"
-          size="small"
-          :options="cameraOptions"
-          :placeholder="copy.noCamera"
-          style="min-width: 220px"
-        />
-        <Tag v-if="selectedCamera">{{ copy.camera }}: {{ selectedCamera }}</Tag>
-      </Space>
-    </header>
-
-    <Alert v-if="videoError" type="error" :message="videoError" show-icon />
-    <Alert v-if="boundaryNote" type="info" :message="boundaryNote" show-icon />
-    <Alert v-if="seekReason" type="warning" :message="copy.reasons[seekReason] ?? copy.seekUnavailable" show-icon />
-
-    <div class="timeline-media">
-      <video
-        v-if="videoUrl"
-        ref="videoRef"
-        :src="videoUrl"
-        preload="metadata"
-        class="timeline-video"
-        @timeupdate="onVideoTime"
-        @error="videoError = copy.videoUnavailable"
-      />
-      <Empty v-else :description="copy.videoUnavailable" :image="null" />
-      <div class="timeline-curve">
-        <div class="curve-label">{{ curveSourceLabel }}</div>
-        <svg viewBox="0 0 720 120" role="img" :aria-label="copy.title">
-          <rect width="720" height="120" fill="#f8fafc" rx="6" />
-          <rect v-if="selectedBand" class="selected-band" :x="bandX" y="0" :width="bandWidth" height="120" fill="rgba(250,204,21,0.3)" />
-          <polyline v-if="curvePolyline" :points="curvePolyline" fill="none" stroke="#1677ff" stroke-width="2" />
-          <line :x1="cursorX" :x2="cursorX" y1="0" y2="120" stroke="#dc2626" stroke-width="2" />
-        </svg>
-      </div>
-    </div>
-
-    <div class="timeline-ruler">
-      <Slider
-        :min="0"
-        :max="duration ?? 0"
-        :step="0.1"
-        :value="clock.currentTime.value"
-        :marks="rulerMarks"
-        :disabled="!duration"
-        @change="onSliderChange"
-      />
-      <span class="timeline-time">{{ formatTime(clock.currentTime.value) }} / {{ duration ? formatTime(duration) : copy.reasons['duration-unavailable'] }}</span>
-    </div>
-
-    <div ref="viewport" class="timeline-tracks" @scroll="onViewportScroll">
-      <div class="timeline-canvas" :style="{ width: `${canvasWidth}px` }">
-        <div v-for="track in tracks" :key="track.key" class="timeline-track">
-          <span class="track-label">{{ track.label }}</span>
-          <div class="track-lane">
-            <button
-              v-for="item in visibleItems(track.items)"
-              :key="item.key"
-              type="button"
-              class="track-item"
-              :class="{ selected: item.selection.key === selection?.key }"
-              :style="itemStyle(item)"
-              :title="item.label"
-              @click="selectItem(item)"
-            >
-              {{ item.label }}
-            </button>
-            <span v-if="!track.items.length" class="track-empty">
-              {{ track.key === 'event' ? copy.emptyEvents : copy.emptyTimeline }}
-            </span>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-</template>
 
 <style scoped>
 .linked-timeline { border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; display: grid; gap: 10px; }
