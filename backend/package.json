@@ -102,6 +102,7 @@
         "@types/passport-google-oauth20": "^2.0.16",
         "@types/passport-jwt": "^4.0.1",
         "@types/passport-oauth2": "^1.8.0",
+        "@types/pg": "^8.15.6",
         "@types/supertest": "^6.0.3",
         "@typescript-eslint/eslint-plugin": "^8.32.1",
         "@typescript-eslint/parser": "^8.25.0",

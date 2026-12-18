@@ -344,6 +344,9 @@ importers:
       '@types/passport-oauth2':
         specifier: ^1.8.0
         version: 1.8.0
+      '@types/pg':
+        specifier: ^8.15.6
+        version: 8.15.6
       '@types/supertest':
         specifier: ^6.0.3
         version: 6.0.3

@@ -79,7 +79,12 @@ def test_export_json_jsonl_lerobot_and_replay_reference(tmp_path: Path) -> None:
         f'attachment; filename="label-timeline-ep-0-{label_version[:12]}.json"'
     )
     package = default_export.json()
-    assert set(package) == {"manifest", "timeline"}
+    assert set(package) == {"manifest", "timeline", "sidecar_notes"}
+    assert package["sidecar_notes"] == {
+        "schema_version": "dataset-sidecar-notes/v1",
+        "notes": [],
+        "issues": [],
+    }
     manifest = package["manifest"]
     assert manifest["format"] == "json"
     assert manifest["episode_id"] == episode_id

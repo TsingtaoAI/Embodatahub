@@ -6,6 +6,7 @@ export * from './training'
 export * from './videoInspection'
 export * from './labelTimeline'
 export * from './normalizedEvents'
+export * from './sidecarNotes'
 
 import { apiUrl, fetchWithAuth, normalizeFilesystemPath, request } from './client'
 import type {

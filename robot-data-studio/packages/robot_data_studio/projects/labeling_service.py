@@ -25,6 +25,10 @@ from robot_data_studio.labeling.declarations import (
 from robot_data_studio.labeling.evidence import collect_evidence_paths, resolve_evidence
 from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
 from robot_data_studio.quality.vlm import VlmTaskSuccessEvaluator
+from robot_data_studio.sidecar_notes import (
+    build_companion_payload,
+    load_export_sidecar_notes,
+)
 
 from .labeling_vlm import LabelTimelineSemanticResult, LabelTimelineVlmAdapter
 
@@ -835,6 +839,12 @@ class LabelingBoundaryService:
         if evidence_error:
             raise ValueError(evidence_error)
 
+        sidecar_notes = build_companion_payload(
+            load_export_sidecar_notes(
+                reader.root,
+                episode_index=episode_index,
+            )
+        )
         artifact = labeling_export.export_timeline(
             timeline,
             reference=selected,
@@ -842,6 +852,7 @@ class LabelingBoundaryService:
             producer_versions=producer_versions,
             format=format,
             episode_index=episode_index,
+            sidecar_notes=sidecar_notes,
         )
         if format == "json":
             assembled = json.loads(artifact.content.decode("utf-8"))

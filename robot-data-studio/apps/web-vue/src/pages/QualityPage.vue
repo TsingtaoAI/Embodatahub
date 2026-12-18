@@ -17,6 +17,7 @@ import FindingFilters from '../components/quality/FindingFilters.vue'
 import FilterDetailView from '../components/quality/FilterDetail.vue'
 import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
 import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
+import SidecarNotesPanel from '../components/quality/SidecarNotesPanel.vue'
 import LinkedAnnotationTimeline from '../components/quality/LinkedAnnotationTimeline.vue'
 import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
 import EvidencePanel from '../components/quality/EvidencePanel.vue'
@@ -637,6 +638,11 @@ watch(
           :episode-index="selectedEpisode.episode_index"
           :selected-key="evidenceSelection?.key ?? null"
           @select="selectEvidence"
+        />
+        <SidecarNotesPanel
+          :copy="copy"
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
         />
         <div v-if="activeStage">
           <Alert v-if="detail.error.value" type="error" :title="detail.error.value.message" />

@@ -61,6 +61,7 @@ from robot_data_studio.projects.models import (
     CreateProjectRequest,
     ExportRequest,
     Project,
+    SidecarNotesResponse,
 )
 from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
 from robot_data_studio.quality import (
@@ -1042,6 +1043,28 @@ def create_app(
     def episodes(project_id: str, limit: int | None = Query(default=100, ge=1, le=1000)):
         try:
             return service.reader(project_id).list_episodes(limit=limit)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/sidecar-notes",
+        response_model=SidecarNotesResponse,
+    )
+    def project_sidecar_notes(project_id: str) -> SidecarNotesResponse:
+        try:
+            return service.sidecar_notes(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/sidecar-notes",
+        response_model=SidecarNotesResponse,
+    )
+    def episode_sidecar_notes(
+        project_id: str, episode_index: int
+    ) -> SidecarNotesResponse:
+        try:
+            return service.sidecar_notes(project_id, episode_index=episode_index)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 

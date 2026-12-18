@@ -80,6 +80,7 @@ from robot_data_studio.quality.store import (
 )
 from robot_data_studio.quality.visual_quality import extract_video_frame_jpeg
 from robot_data_studio.reports import ReportSignals, build_report_signals
+from robot_data_studio.sidecar_notes import load_sidecar_notes
 
 from . import decision_gate, provenance_boundary
 from .archive_evidence import (
@@ -98,7 +99,13 @@ from .archive_state import (
     ProjectMetaStore,
     archive_idempotent,
 )
-from .models import ExportOptions, Project
+from .models import (
+    ExportOptions,
+    Project,
+    SidecarIssue,
+    SidecarNote,
+    SidecarNotesResponse,
+)
 from .nestjs_client import (
     create_rds_dataset,
     save_structured_results,
@@ -331,6 +338,40 @@ class ProjectService:
 
     def reader(self, project_id: str) -> DatasetAdapter:
         return self._entry(project_id)[1]
+
+    def sidecar_notes(
+        self, project_id: str, episode_index: int | None = None
+    ) -> SidecarNotesResponse:
+        reader = self.reader(project_id)
+        if episode_index is not None:
+            reader.episode(episode_index)
+        result = load_sidecar_notes(reader.root, episode_index=episode_index)
+        return SidecarNotesResponse(
+            notes=[
+                SidecarNote(
+                    source_path=note.source_path,
+                    source_sha256=note.source_sha256,
+                    scope=note.scope,
+                    episode_index=note.episode_index,
+                    format=note.format,
+                    text=note.text,
+                    frame=note.frame,
+                    start_seconds=note.start_seconds,
+                    end_seconds=note.end_seconds,
+                    camera=note.camera,
+                    extra_fields=dict(note.extra_fields),
+                )
+                for note in result.notes
+            ],
+            issues=[
+                SidecarIssue(
+                    source_path=issue.source_path,
+                    reason=issue.reason,
+                    line=issue.line,
+                )
+                for issue in result.issues
+            ],
+        )
 
     def report_signals(self, project_id: str, episode_index: int) -> ReportSignals:
         return build_report_signals(self.reader(project_id), episode_index)

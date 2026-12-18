@@ -134,8 +134,8 @@ ASCII-safe:
 `Content-Disposition: attachment`. Media types are `application/json` for JSON,
 `application/x-ndjson` for JSONL and `text/csv; charset=utf-8` for the LeRobot table.
 
-A JSON export package is an object with `manifest` and `timeline` members. The manifest
-carries `export_schema_version: "label-timeline-export/v1"`,
+A JSON export package is an object with `manifest`, `timeline` and `sidecar_notes`
+members. The manifest carries `export_schema_version: "label-timeline-export/v1"`,
 `timeline_schema_version: "label-timeline/v1"`, `format`, `episode_id`, `label_version`,
 `reference`, `producer_identity`, `producer_versions`, `canonical_inputs`,
 `linked_event_ids`, `execution_score`, `evidence_paths` and `annotation_count`.
@@ -143,6 +143,12 @@ carries `export_schema_version: "label-timeline-export/v1"`,
 subgoals, mistakes, recoveries, instruction verifications and the outcome record.
 Serializers omit wall-clock timestamps, so repeated exports of the same package are
 byte-identical.
+
+`sidecar_notes` is always present with `schema_version: "dataset-sidecar-notes/v1"`,
+`notes` and `issues` arrays. It mirrors the dataset-scope and current-episode notes
+shown by the read-only sidecar-notes endpoints and workbench panel without changing the
+serialized `timeline`, manifest fields or package reference. Both arrays are empty when
+no recognized sidecars exist.
 
 JSONL starts with a manifest line (`record_type: "manifest"`) carrying the same
 metadata, followed by one `record_type: "annotation"` line per event. Event order is
@@ -154,6 +160,14 @@ instruction verifications, then the outcome. Event IDs follow
 `parent_event_id` pointing at their mistake and do not synthesize confidence, limitation
 or producer fields that the source recovery node does not have. All other event records
 carry `evidence`, and copy the source-specific fields present for their kind.
+
+After annotation lines, JSONL may append `record_type: "sidecar_note"` and
+`record_type: "sidecar_issue"` records carrying the same companion schema and fields.
+No companion records are added when no sidecars exist. Existing manifest and annotation
+lines remain byte-identical; consumers that filter unknown `record_type` values ignore
+the companions. Sidecar notes are not annotation events and never become v1 timeline
+content. The read-only endpoints are `GET /api/projects/{project_id}/sidecar-notes` and
+`GET /api/projects/{project_id}/episodes/{episode_index}/sidecar-notes`.
 
 The optional LeRobot annotation table is a deterministic UTF-8 CSV sidecar, not a full
 LeRobot dataset and not a replacement for LeRobot metadata files. Its columns are:
@@ -180,7 +194,9 @@ missing, null, indeterminate or not-applicable structured value is written as
 `unavailable`, and `field_limitations` records why (for example
 `confidence=not-present-in-source` or `producer_model=null`). Source text is preserved
 verbatim rather than rewritten; spreadsheet consumers should use safe import settings
-because annotation text may resemble a formula.
+because annotation text may resemble a formula. LeRobot CSV columns and bytes are
+unchanged by sidecar notes; use the read-only sidecar-notes endpoints or workbench panel
+to inspect them.
 
 Export defaults to the current reference for the episode. An explicit `reference` must
 already be recorded in that episode's package history and its timeline `episode_id` must

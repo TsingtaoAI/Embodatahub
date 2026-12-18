@@ -14,6 +14,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from robot_data_studio.sidecar_notes import COMPANION_SCHEMA_VERSION
+
 from .evidence import collect_evidence_paths
 
 EXPORT_SCHEMA_VERSION = "label-timeline-export/v1"
@@ -127,6 +129,43 @@ def _canonical_json(value: Any) -> str:
 
 def _canonical_bytes(value: Any) -> bytes:
     return (_canonical_json(value) + "\n").encode("utf-8")
+
+
+def _sidecar_companion(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    if payload is None:
+        return {
+            "schema_version": COMPANION_SCHEMA_VERSION,
+            "notes": [],
+            "issues": [],
+        }
+    schema_version = payload.get("schema_version")
+    notes = payload.get("notes")
+    issues = payload.get("issues")
+    if (
+        not isinstance(schema_version, str)
+        or not schema_version
+        or not isinstance(notes, list)
+        or not isinstance(issues, list)
+    ):
+        raise ValueError(
+            "sidecar_notes payload must contain schema_version, notes and issues"
+        )
+    return deepcopy(
+        {"schema_version": schema_version, "notes": notes, "issues": issues}
+    )
+
+
+def _sidecar_record(
+    record_type: str,
+    schema_version: str,
+    value: Any,
+) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise TypeError("sidecar_notes entries must be objects")
+    record = deepcopy(dict(value))
+    record["record_type"] = record_type
+    record["schema_version"] = schema_version
+    return record
 
 
 def _event_id(label_version: Any, kind: str, source_index_path: str) -> str:
@@ -266,6 +305,7 @@ def build_json_export(
     reference: str,
     producer_identity: str,
     producer_versions: Mapping[str, Any],
+    sidecar_notes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     manifest = build_manifest(
         timeline,
@@ -274,7 +314,11 @@ def build_json_export(
         producer_versions=producer_versions,
         format="json",
     )
-    return {"manifest": manifest, "timeline": deepcopy(dict(timeline))}
+    return {
+        "manifest": manifest,
+        "timeline": deepcopy(dict(timeline)),
+        "sidecar_notes": _sidecar_companion(sidecar_notes),
+    }
 
 
 def build_jsonl_export(
@@ -283,6 +327,7 @@ def build_jsonl_export(
     reference: str,
     producer_identity: str,
     producer_versions: Mapping[str, Any],
+    sidecar_notes: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], ...]:
     manifest = build_manifest(
         timeline,
@@ -292,7 +337,19 @@ def build_jsonl_export(
         format="jsonl",
     )
     manifest_record = {"record_type": "manifest", **manifest}
-    return (manifest_record, *build_annotation_records(timeline))
+    companion = _sidecar_companion(sidecar_notes)
+    companion_records = tuple(
+        _sidecar_record("sidecar_note", companion["schema_version"], note)
+        for note in companion["notes"]
+    ) + tuple(
+        _sidecar_record("sidecar_issue", companion["schema_version"], issue)
+        for issue in companion["issues"]
+    )
+    return (
+        manifest_record,
+        *build_annotation_records(timeline),
+        *companion_records,
+    )
 
 
 def _csv_value(
@@ -494,6 +551,7 @@ def export_timeline(
     producer_versions: Mapping[str, Any],
     format: str = "json",
     episode_index: int,
+    sidecar_notes: Mapping[str, Any] | None = None,
 ) -> ExportArtifact:
     """Build one export artifact; callers must validate the timeline first."""
     if format not in SUPPORTED_EXPORT_FORMATS:
@@ -511,6 +569,7 @@ def export_timeline(
             reference=reference,
             producer_identity=producer_identity,
             producer_versions=producer_versions,
+            sidecar_notes=sidecar_notes,
         )
         content = _canonical_bytes(package)
     elif format == "jsonl":
@@ -519,6 +578,7 @@ def export_timeline(
             reference=reference,
             producer_identity=producer_identity,
             producer_versions=producer_versions,
+            sidecar_notes=sidecar_notes,
         )
         content = b"".join(_canonical_bytes(record) for record in records)
     else:

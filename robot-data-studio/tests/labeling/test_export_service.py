@@ -253,6 +253,54 @@ def test_export_selects_current_and_replay_references_without_mutation(tmp_path:
     assert (tmp_path / "artifacts-root" / replay.reference).read_bytes() == before_replay_bytes
 
 
+def test_export_includes_current_sidecar_notes_without_changing_lerobot_csv(
+    tmp_path: Path,
+) -> None:
+    service, store, projects = _service(tmp_path)
+    current = _publish(store, _timeline())
+    root = projects.reader_instance.root
+    no_sidecar_csv = service.export("proj", 0, format="lerobot").content
+    before_package = (tmp_path / "artifacts-root" / current.reference).read_bytes()
+
+    (root / "notes.md").write_text("dataset note", encoding="utf-8")
+    (root / "notes").mkdir()
+    (root / "notes" / "episode_000000.csv").write_text(
+        "text\nepisode note\n", encoding="utf-8"
+    )
+
+    json_export = service.export("proj", 0, format="json")
+    package = json.loads(json_export.content)
+    assert json_export.manifest["reference"] == current.reference
+    assert package["sidecar_notes"]["schema_version"] == "dataset-sidecar-notes/v1"
+    assert [note["text"] for note in package["sidecar_notes"]["notes"]] == [
+        "dataset note",
+        "episode note",
+    ]
+    assert [note["scope"] for note in package["sidecar_notes"]["notes"]] == [
+        "dataset",
+        "episode",
+    ]
+    assert package["sidecar_notes"]["issues"] == []
+
+    jsonl_records = [
+        json.loads(line)
+        for line in service.export("proj", 0, format="jsonl").content.decode("utf-8").splitlines()
+    ]
+    companion_records = [
+        record
+        for record in jsonl_records
+        if record["record_type"] in {"sidecar_note", "sidecar_issue"}
+    ]
+    assert [record["record_type"] for record in companion_records] == [
+        "sidecar_note",
+        "sidecar_note",
+    ]
+
+    assert service.export("proj", 0, format="lerobot").content == no_sidecar_csv
+    assert store.current_ref("proj/ep-0") == current.reference
+    assert (tmp_path / "artifacts-root" / current.reference).read_bytes() == before_package
+
+
 def test_export_rejects_missing_timeline_and_unrecorded_or_foreign_reference(
     tmp_path: Path,
 ) -> None:

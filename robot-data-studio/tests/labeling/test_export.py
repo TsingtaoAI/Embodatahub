@@ -19,6 +19,7 @@ from robot_data_studio.labeling.export import (
     export_filename,
     export_timeline,
 )
+from robot_data_studio.sidecar_notes import COMPANION_SCHEMA_VERSION
 
 LABEL_VERSION = "a" * 64
 REFERENCE = f"artifacts/label-timeline/label-{LABEL_VERSION}.json"
@@ -173,7 +174,11 @@ def _timeline() -> dict[str, Any]:
     }
 
 
-def _export(timeline: dict[str, Any], format: str = "json") -> Any:
+def _export(
+    timeline: dict[str, Any],
+    format: str = "json",
+    sidecar_notes: dict[str, Any] | None = None,
+) -> Any:
     return export_timeline(
         timeline,
         reference=REFERENCE,
@@ -181,6 +186,7 @@ def _export(timeline: dict[str, Any], format: str = "json") -> Any:
         producer_versions=PRODUCER_VERSIONS,
         format=format,
         episode_index=0,
+        sidecar_notes=sidecar_notes,
     )
 
 
@@ -197,7 +203,12 @@ def test_json_export_is_deterministic_and_preserves_manifest_context() -> None:
     assert timeline == original
 
     package = json.loads(first.content)
-    assert set(package) == {"manifest", "timeline"}
+    assert set(package) == {"manifest", "timeline", "sidecar_notes"}
+    assert package["sidecar_notes"] == {
+        "schema_version": COMPANION_SCHEMA_VERSION,
+        "notes": [],
+        "issues": [],
+    }
     assert package["timeline"] == timeline
     manifest = package["manifest"]
     assert manifest == first.manifest
@@ -310,6 +321,85 @@ def test_jsonl_export_starts_with_manifest_and_preserves_records() -> None:
         producer_versions=PRODUCER_VERSIONS,
     )
     assert package == tuple(parsed)
+
+
+def test_structured_exports_include_sidecar_companions_without_changing_v1_parts() -> None:
+    timeline = _timeline()
+    companion = {
+        "schema_version": COMPANION_SCHEMA_VERSION,
+        "notes": [
+            {
+                "source_path": "notes.md",
+                "source_sha256": "0" * 64,
+                "scope": "dataset",
+                "episode_index": None,
+                "format": "md",
+                "text": "reviewer note",
+                "frame": None,
+                "start_seconds": None,
+                "end_seconds": None,
+                "camera": None,
+                "extra_fields": {},
+            }
+        ],
+        "issues": [
+            {
+                "source_path": "notes.json",
+                "reason": "invalid JSON",
+                "line": 1,
+            }
+        ],
+    }
+    base_json = _export(timeline, "json")
+    with_json = _export(timeline, "json", companion)
+    base_package = json.loads(base_json.content)
+    package = json.loads(with_json.content)
+
+    assert with_json.manifest == base_json.manifest
+    assert package["manifest"] == base_package["manifest"]
+    assert package["timeline"] == base_package["timeline"]
+    serialized_timeline = json.dumps(
+        package["timeline"],
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    serialized_base_timeline = json.dumps(
+        base_package["timeline"],
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    assert serialized_timeline == serialized_base_timeline
+    assert package["sidecar_notes"] == companion
+
+    base_jsonl = _export(timeline, "jsonl")
+    with_jsonl = _export(timeline, "jsonl", companion)
+    base_lines = base_jsonl.content.splitlines()
+    with_lines = with_jsonl.content.splitlines()
+    assert with_lines[: len(base_lines)] == base_lines
+    companion_records = [
+        json.loads(line) for line in with_lines[len(base_lines) :]
+    ]
+    assert [record["record_type"] for record in companion_records] == [
+        "sidecar_note",
+        "sidecar_issue",
+    ]
+    assert companion_records[0]["schema_version"] == COMPANION_SCHEMA_VERSION
+    assert companion_records[0]["text"] == "reviewer note"
+    assert companion_records[1]["line"] == 1
+    filtered = [
+        record
+        for record in (json.loads(line) for line in with_lines)
+        if record["record_type"] in {"manifest", "annotation"}
+    ]
+    assert filtered == [json.loads(line) for line in base_lines]
+
+    assert _export(timeline, "lerobot", companion).content == (
+        _export(timeline, "lerobot").content
+    )
 
 
 def test_lerobot_csv_contains_manifest_columns_and_interval_fallback() -> None:
@@ -445,3 +535,5 @@ def test_exports_preserve_package_context_and_reject_unsupported_inputs() -> Non
     )
     assert package["timeline"] == timeline
     assert package["manifest"]["annotation_count"] == 6
+    with pytest.raises(ValueError, match="sidecar_notes payload"):
+        _export(timeline, "json", {"notes": []})

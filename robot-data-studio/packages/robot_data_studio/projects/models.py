@@ -1,7 +1,34 @@
+from typing import Any, Literal
+
 from pydantic import BaseModel, Field
 
 from robot_data_studio.lerobot.models import DatasetMetadata
 from robot_data_studio.quality import CleaningConfig, FilterConfig
+
+
+class SidecarNote(BaseModel):
+    source_path: str
+    source_sha256: str
+    scope: Literal["dataset", "episode"]
+    episode_index: int | None = None
+    format: str
+    text: str
+    frame: Any | None = None
+    start_seconds: Any | None = None
+    end_seconds: Any | None = None
+    camera: Any | None = None
+    extra_fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class SidecarIssue(BaseModel):
+    source_path: str
+    reason: str
+    line: int | None = None
+
+
+class SidecarNotesResponse(BaseModel):
+    notes: list[SidecarNote] = Field(default_factory=list)
+    issues: list[SidecarIssue] = Field(default_factory=list)
 
 
 class Project(BaseModel):
