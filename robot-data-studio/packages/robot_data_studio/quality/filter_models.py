@@ -169,6 +169,7 @@ class VisualQualityDetail(BaseModel):
     episode_duration_seconds: float
     incidents: list[VisualQualityIncident] = Field(default_factory=list)
     metrics: dict[str, list[VisualQualityMetricSample]] = Field(default_factory=dict)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class FilterDetail(BaseModel):

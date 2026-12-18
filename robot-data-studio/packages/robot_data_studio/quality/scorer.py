@@ -10,7 +10,11 @@ from robot_data_studio.lerobot.models import EpisodeFrame
 from .cost import build_cost_entry
 from .execution import aggregate_execution_score, derive_execution_factors
 from .filter_models import EpisodeFilterSummary, FilterConfig, FilterSummary
-from .filter_service import DatasetFilterService, infer_gripper_indices
+from .filter_service import (
+    NO_SIGNAL_SKIP_REASON,
+    DatasetFilterService,
+    infer_gripper_indices,
+)
 from .models import (
     SCORER_VERSION,
     CleaningConfig,
@@ -227,7 +231,10 @@ def _filter_findings(
         if stage is None:
             continue
         if stage.skipped_reason:
-            if stage_id in skipped_messages:
+            if (
+                stage_id in skipped_messages
+                and stage.skipped_reason != NO_SIGNAL_SKIP_REASON
+            ):
                 code, message = skipped_messages[stage_id]
                 findings.append(QualityFinding(code=code, severity="warn", message=message))
             continue

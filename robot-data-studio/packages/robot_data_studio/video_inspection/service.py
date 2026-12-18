@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
-import re
-import shutil
-import subprocess
 import threading
+from pathlib import Path
 from uuid import uuid4
 
+from robot_data_studio.formats.video_probe import probe_video
 from robot_data_studio.quality.filter_models import FilterVisualQualityConfig
 from robot_data_studio.quality.visual_quality import analyze_sampled_frames, sample_video_frames
 
@@ -20,9 +18,6 @@ from .models import (
     utc_now,
 )
 from .store import VideoInspectionStore
-
-
-VIDEO_SUFFIXES = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v"}
 
 
 class VideoInspectionService:
@@ -116,40 +111,12 @@ class VideoInspectionService:
 
     @staticmethod
     def _probe_video(path: Path) -> tuple[float | None, int | None, int | None, float | None]:
-        ffmpeg = shutil.which("ffmpeg")
-        if not ffmpeg:
-            try:
-                import imageio_ffmpeg  # type: ignore[import-not-found]
-
-                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-            except ImportError as error:
-                raise ValueError("FFmpeg is required to inspect video uploads") from error
-        try:
-            result = subprocess.run(
-                [ffmpeg, "-hide_banner", "-i", str(path), "-frames:v", "1", "-f", "null", "-"],
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-        except (OSError, subprocess.TimeoutExpired) as error:
-            raise ValueError(f"Unable to probe video: {error}") from error
-        output = result.stderr
-        if result.returncode != 0 or not re.search(r"Video:", output):
-            raise ValueError("File does not contain a readable video stream")
-        duration_match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", output)
-        duration = None
-        if duration_match:
-            hours, minutes, seconds = duration_match.groups()
-            duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        video_line = next((line for line in output.splitlines() if "Video:" in line), "")
-        size_match = re.search(r"(\d{2,5})x(\d{2,5})", video_line)
-        rate_match = re.search(r"([\d.]+)\s*fps", video_line)
+        probe = probe_video(path)
         return (
-            duration,
-            int(size_match.group(1)) if size_match else None,
-            int(size_match.group(2)) if size_match else None,
-            float(rate_match.group(1)) if rate_match else None,
+            probe.duration_seconds,
+            probe.width,
+            probe.height,
+            probe.fps,
         )
 
     def record_file_issue(
@@ -224,7 +191,7 @@ class VideoInspectionService:
                 camera="video",
                 timestamps=[index / config.sample_fps for index in range(len(frames))],
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             failed = run.model_copy(
                 update={
                     "status": "failed",

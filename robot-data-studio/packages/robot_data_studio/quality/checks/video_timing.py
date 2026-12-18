@@ -55,6 +55,9 @@ _VIDEO_TIMING_LIMITATION = (
     "Video timing uses sampled frames, source timestamps and the configured timebase; "
     "it does not use dense optical flow or infer playback intent."
 )
+_FREEZE_MOTION_LIMITATION = (
+    "Freeze checks require robot motion evidence; the dataset declares no state/action signals."
+)
 
 
 @dataclass(frozen=True)
@@ -179,6 +182,11 @@ def evaluate_video_timing_check(
         statuses.append("finding")
     status = aggregate_status(statuses)
     notes = tuple(note for outcome in outcomes for note in outcome.notes)
+    limitations = (
+        (_VIDEO_TIMING_LIMITATION, *notes)
+        if freeze is None or freeze.has_motion
+        else (_VIDEO_TIMING_LIMITATION, _FREEZE_MOTION_LIMITATION, *notes)
+    )
     coverage = CheckCoverage(
         evaluated=sum(1 for outcome in outcomes if outcome.evaluated),
         total=3,
@@ -198,7 +206,7 @@ def evaluate_video_timing_check(
         scope=scope,  # type: ignore[arg-type]
         reason=_reason(status, findings, speed, gap, repetition),
         coverage=coverage,
-        limitations=_unique((_VIDEO_TIMING_LIMITATION, *notes)),
+        limitations=_unique(limitations),
         findings=findings,
     )
 

@@ -262,6 +262,20 @@ def test_freeze_precedence_suppresses_repeated_frames() -> None:
     assert any("freeze" in limitation for limitation in result.limitations)
 
 
+def test_missing_motion_evidence_records_freeze_limitation() -> None:
+    result = evaluate_video_timing_check(
+        frame_timestamps=source_frames(),
+        sampled_frames=sampled_frames([0, 2, 4, 6, 8]),
+        timebase=timebase(),
+        video_span_seconds=2.0,
+        profile=profile(),
+        freeze=FreezeCondition(mse_threshold=0.0, min_run=3, has_motion=False),
+    )
+
+    assert result.status == "passed"
+    assert any("motion evidence" in limitation for limitation in result.limitations)
+
+
 def test_video_span_falls_back_to_frame_timestamps() -> None:
     result = evaluate_video_timing_check(
         frame_timestamps=source_frames(),

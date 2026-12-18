@@ -1,6 +1,6 @@
 """批量元数据扫描。
 
-只读 adapter 的 metadata()(LeRobot 读 info.json、HDF5 只读 shape), 不解码图像/传感器荷载,
+只读 adapter 的 metadata()(LeRobot 读 info.json、HDF5 只读 shape、video_directory 只探视频流头), 不解码图像/传感器荷载,
 所以 GB 级数据集也能秒级扫完。扫不出来但看着像 HDF5 的条目会被标成 unmapped_hdf5 ——
 这类正是需要字段映射(见 formats/mapped_hdf5.py)才能接入的私有格式。
 """

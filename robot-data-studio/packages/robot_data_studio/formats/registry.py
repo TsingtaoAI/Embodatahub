@@ -24,6 +24,7 @@ from robot_data_studio.formats.rosbag2_reader import (
     Rosbag2DatasetAdapter,
 )
 from robot_data_studio.formats.umi_zarr import UMIZarrDatasetAdapter, write_umi_zarr
+from robot_data_studio.formats.video_directory import VideoDirectoryDatasetAdapter
 from robot_data_studio.lerobot.reader import LeRobotDatasetReader
 from robot_data_studio.quality.metadata_completeness import build_metadata_inspection_report
 
@@ -47,9 +48,10 @@ class FormatRegistry:
             "rosbag2_sqlite": Rosbag2DatasetAdapter,
             "rosbag2": Rosbag2DatasetAdapter,
             "db3": Rosbag2DatasetAdapter,
+            "video_directory": VideoDirectoryDatasetAdapter,
         }
         # mapped_hdf5 排最前: 用户显式写下的字段映射应当压过自动探测。
-        # mcap 垫底: 它认的是 .mcap 后缀与文件头 magic, 不会和上面任何一种抢路径,
+        # mcap / rosbag2 / video_directory 垫底: 它们只认各自的后缀/目录形态,
         # 放在最后可以保证既有格式的优先级一字不变。
         self._probe_order = [
             ("mapped_hdf5", MappedHDF5DatasetAdapter),
@@ -59,6 +61,7 @@ class FormatRegistry:
             ("umi_zarr", UMIZarrDatasetAdapter),
             ("mcap_ros2", McapDatasetAdapter),
             ("rosbag2_sqlite", Rosbag2DatasetAdapter),
+            ("video_directory", VideoDirectoryDatasetAdapter),
         ]
 
     @classmethod
@@ -96,6 +99,13 @@ class FormatRegistry:
                 can_import=True,
                 can_export=False,
                 requires_extra=not ROSBAG2_AVAILABLE,
+            ),
+            FormatInfo(
+                id="video_directory",
+                label="Video directory",
+                profile="video",
+                can_import=True,
+                can_export=False,
             ),
         ]
 

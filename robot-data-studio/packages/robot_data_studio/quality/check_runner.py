@@ -214,7 +214,7 @@ def _series_for(
         array = data.actions
     else:
         return None
-    if array.ndim != 2 or array.shape[0] != len(data.timestamps):
+    if array.ndim != 2 or array.shape[0] != len(data.timestamps) or array.shape[1] == 0:
         return None
     timestamps = data.timestamps
     if any(value < 0 or not np.isfinite(value) for value in timestamps):

@@ -64,6 +64,7 @@ class VisualQualityResult:
     issue_counts: dict[str, int] = field(default_factory=dict)
     critical_issue: bool = False
     camera_count: int = 0
+    limitations: list[str] = field(default_factory=list)
 
 
 def analyze_sampled_frames(

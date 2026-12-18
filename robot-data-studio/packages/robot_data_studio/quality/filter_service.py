@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -84,6 +84,30 @@ STAGE_LABELS: dict[FilterStageId, str] = {
 
 ProgressCallback = Callable[[int, int], None]
 VisualSampleCacheKey = tuple[Path, float, float]
+NO_SIGNAL_SKIP_REASON = "no_state_action_signals"
+NO_MOTION_LIMITATION = (
+    "Freeze checks require robot motion evidence; the dataset declares no state/action signals."
+)
+
+
+def _declares_state_action_signals(features: dict) -> bool:
+    if not isinstance(features, Mapping):
+        return False
+    for key in ("observation.state", "action"):
+        if key not in features:
+            continue
+        feature = features[key]
+        if not isinstance(feature, Mapping):
+            return True
+        shape = feature.get("shape")
+        if isinstance(shape, list) and shape:
+            try:
+                if int(shape[-1]) <= 0:
+                    continue
+            except (TypeError, ValueError):
+                return True
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -182,9 +206,11 @@ class DatasetFilterService:
         if on_progress is not None:
             def load_progress(completed: int, _total: int) -> None:
                 on_progress(completed, total_units)
-        states_by_episode, actions_by_episode, integrity_by_episode = self._episode_arrays(
-            on_progress=load_progress,
-            episode_indexes=episode_indexes,
+        states_by_episode, actions_by_episode, integrity_by_episode, signal_free = (
+            self._episode_arrays(
+                on_progress=load_progress,
+                episode_indexes=episode_indexes,
+            )
         )
         reference = self._reference_arrays(states_by_episode, actions_by_episode)
         reference_stats = {
@@ -196,7 +222,7 @@ class DatasetFilterService:
             "action": self._extreme_bounds(reference["action"]),
         }
         metadata_result = None
-        if self._is_stage_enabled("metadata_completeness"):
+        if self._is_stage_enabled("metadata_completeness") and not signal_free:
             metadata_result = analyze_metadata_completeness(
                 self.reader,
                 self.config.metadata_completeness,
@@ -224,13 +250,15 @@ class DatasetFilterService:
                         reference,
                         reference_stats,
                         extreme_bounds,
+                        signal_free=signal_free,
                     )
                 )
-                status["metadata_completeness"] = (
-                    self._metadata_completeness_status(metadata_result, episode.episode_index)
-                    if metadata_result is not None
-                    else self._disabled_stage_status()
-                )
+                if metadata_result is not None:
+                    status["metadata_completeness"] = self._metadata_completeness_status(
+                        metadata_result, episode.episode_index
+                    )
+                elif not signal_free:
+                    status["metadata_completeness"] = self._disabled_stage_status()
                 for stage_id, item in status.items():
                     totals[stage_id] += item.count
                 episode_summaries.append(
@@ -263,13 +291,7 @@ class DatasetFilterService:
         finally:
             self._shutdown_visual_sampling_jobs()
         stages = [
-            FilterStageSummary(
-                id=stage_id,
-                label=label,
-                count=totals[stage_id],
-                status="review" if totals[stage_id] else self._default_stage_status(stage_id),
-                skipped_reason=self._default_skipped_reason(stage_id),
-            )
+            self._stage_summary(stage_id, label, totals[stage_id], signal_free=signal_free)
             for stage_id, label in STAGE_LABELS.items()
         ]
         return FilterSummary(
@@ -281,16 +303,55 @@ class DatasetFilterService:
             checks=checks,
         )
 
+    def _stage_summary(
+        self,
+        stage_id: FilterStageId,
+        label: str,
+        count: int,
+        *,
+        signal_free: bool,
+    ) -> FilterStageSummary:
+        skipped_reason = self._default_skipped_reason(stage_id)
+        if signal_free and stage_id != "visual_quality" and self._is_stage_enabled(stage_id):
+            skipped_reason = NO_SIGNAL_SKIP_REASON
+        if count:
+            status = "review"
+        elif skipped_reason:
+            status = "skipped"
+        else:
+            status = self._default_stage_status(stage_id)
+        return FilterStageSummary(
+            id=stage_id,
+            label=label,
+            count=count,
+            status=status,
+            skipped_reason=skipped_reason,
+        )
+
     def detail(self, stage_id: FilterStageId, episode_index: int) -> FilterDetail:
         frames = self._read_episode_frames(episode_index)
         states = np.asarray([frame.observation_state for frame in frames], dtype=np.float64)
         actions = np.asarray([frame.action for frame in frames], dtype=np.float64)
-        states_by_episode, actions_by_episode, _integrity_by_episode = self._episode_arrays()
+        states_by_episode, actions_by_episode, _integrity_by_episode, signal_free = (
+            self._episode_arrays()
+        )
+        if signal_free and stage_id != "visual_quality":
+            return self._skipped_detail(
+                stage_id,
+                episode_index,
+                NO_SIGNAL_SKIP_REASON,
+                "Stage requires robot state/action signals; the dataset declares none.",
+            )
         reference = self._reference_arrays(states_by_episode, actions_by_episode)
         normalized_states = self._normalize(states, reference["state"])
         normalized_actions = self._normalize(actions, reference["action"])
         if stage_id == "visual_quality":
-            return self._visual_quality_detail(episode_index, states, actions)
+            return self._visual_quality_detail(
+                episode_index,
+                states,
+                actions,
+                signal_free=signal_free,
+            )
         if stage_id == "sudden_change":
             return self._sudden_change_detail(
                 episode_index,
@@ -324,6 +385,7 @@ class DatasetFilterService:
         dict[int, np.ndarray],
         dict[int, np.ndarray],
         dict[int, list[FilterFinding]],
+        bool,
     ]:
         states_by_episode = {}
         actions_by_episode = {}
@@ -332,10 +394,20 @@ class DatasetFilterService:
         if episode_indexes is not None:
             selected = set(episode_indexes)
             episodes = [episode for episode in episodes if episode.episode_index in selected]
+        metadata = self.reader.metadata()
+        signal_free_candidate = not _declares_state_action_signals(metadata.features)
+        saw_frames = False
+        all_signals_empty = True
         total = len(episodes)
         for completed, episode in enumerate(episodes, start=1):
             frames = self._read_episode_frames(episode.episode_index)
             integrity_by_episode[episode.episode_index] = self._integrity_findings(frames)
+            if frames:
+                saw_frames = True
+                if all_signals_empty and any(
+                    frame.observation_state or frame.action for frame in frames
+                ):
+                    all_signals_empty = False
             state_rows = [frame.observation_state for frame in frames]
             action_rows = [frame.action for frame in frames]
             states_by_episode[episode.episode_index] = (
@@ -350,12 +422,21 @@ class DatasetFilterService:
             )
             if on_progress is not None:
                 on_progress(completed, total)
-        self._mark_cross_episode_dimension_mismatches(
-            states_by_episode,
-            actions_by_episode,
-            integrity_by_episode,
-        )
-        return states_by_episode, actions_by_episode, integrity_by_episode
+        signal_free = signal_free_candidate and saw_frames and all_signals_empty
+        if signal_free:
+            for findings in integrity_by_episode.values():
+                findings[:] = [
+                    finding
+                    for finding in findings
+                    if finding.code != "dimension_mismatch"
+                ]
+        else:
+            self._mark_cross_episode_dimension_mismatches(
+                states_by_episode,
+                actions_by_episode,
+                integrity_by_episode,
+            )
+        return states_by_episode, actions_by_episode, integrity_by_episode, signal_free
 
     @staticmethod
     def _mark_cross_episode_dimension_mismatches(
@@ -486,12 +567,34 @@ class DatasetFilterService:
         reference: dict[str, np.ndarray],
         reference_stats: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
         extreme_bounds: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
+        *,
+        signal_free: bool = False,
     ) -> dict[FilterStageId, EpisodeFilterStageStatus]:
         statuses: dict[FilterStageId, EpisodeFilterStageStatus] = {
             stage_id: self._disabled_stage_status()
             for stage_id in STAGE_LABELS
             if not self._is_stage_enabled(stage_id)
         }
+        if signal_free:
+            for stage_id in STAGE_LABELS:
+                if stage_id == "visual_quality":
+                    if self._is_stage_enabled("visual_quality"):
+                        statuses["visual_quality"] = self._visual_quality_status(
+                            episode,
+                            states,
+                            actions,
+                            signal_free=signal_free,
+                        )
+                    continue
+                if self._is_stage_enabled(stage_id):
+                    statuses[stage_id] = EpisodeFilterStageStatus(
+                        count=0,
+                        status="skipped",
+                        score=None,
+                        severity="none",
+                        skipped_reason=NO_SIGNAL_SKIP_REASON,
+                    )
+            return statuses
         if extreme_bounds is None:
             extreme_bounds = {
                 "state": self._extreme_bounds(reference["state"]),
@@ -576,8 +679,15 @@ class DatasetFilterService:
         episode,
         states: np.ndarray,
         actions: np.ndarray,
+        *,
+        signal_free: bool = False,
     ) -> EpisodeFilterStageStatus:
-        result, skipped_reason = self._visual_quality_result(episode, states, actions)
+        result, skipped_reason = self._visual_quality_result(
+            episode,
+            states,
+            actions,
+            signal_free=signal_free,
+        )
         if skipped_reason:
             return EpisodeFilterStageStatus(
                 count=0,
@@ -714,10 +824,21 @@ class DatasetFilterService:
         episode,
         states: np.ndarray,
         actions: np.ndarray,
+        *,
+        signal_free: bool = False,
     ) -> tuple[VisualQualityResult, str | None]:
         video_files = getattr(episode, "video_files", {}) or {}
         if not video_files:
-            return VisualQualityResult(frame_count=0, issue_count=0, score=0.0), "video_missing"
+            limitations = [NO_MOTION_LIMITATION] if signal_free else []
+            return (
+                VisualQualityResult(
+                    frame_count=0,
+                    issue_count=0,
+                    score=0.0,
+                    limitations=limitations,
+                ),
+                "video_missing",
+            )
         config = self.config.visual_quality
         metadata = self.reader.metadata()
         has_motion = has_signal_motion(states, actions)
@@ -779,6 +900,8 @@ class DatasetFilterService:
                 combined.series[key] = values
             for issue, count in result.issue_counts.items():
                 combined.issue_counts[issue] = combined.issue_counts.get(issue, 0) + count
+        if signal_free:
+            combined.limitations.append(NO_MOTION_LIMITATION)
         if existing_videos == 0:
             return combined, "video_missing"
         combined.camera_count = existing_videos
@@ -908,7 +1031,7 @@ class DatasetFilterService:
             )
         try:
             result = _pinocchio_fk_detail(states, config)
-        except Exception:
+        except Exception:  # noqa: BLE001
             return EpisodeFilterStageStatus(
                 count=0,
                 status="skipped",
@@ -1180,7 +1303,7 @@ class DatasetFilterService:
         states = np.asarray([frame.observation_state for frame in frames], dtype=np.float64)
         try:
             result = _pinocchio_fk_detail(states, config)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             return self._skipped_detail(
                 "kinematic_consistency",
                 episode_index,
@@ -1286,7 +1409,7 @@ class DatasetFilterService:
                 sensor_streams.append(
                     SensorStream(name=cam_key, timestamps=video_ts, modality="vision")
                 )
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass
 
         temporal_config = TemporalAlignmentConfig(
@@ -1318,7 +1441,7 @@ class DatasetFilterService:
                     if aligner.clip_encoder.is_ready:
                         # 在实际数据上运行对齐（此处是占位 - 需要真实的视频帧数据）
                         pass
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 cross_modal_issues.append(
                     FilterFinding(
                         code="model_not_available",
@@ -1414,9 +1537,16 @@ class DatasetFilterService:
         episode_index: int,
         states: np.ndarray,
         actions: np.ndarray,
+        *,
+        signal_free: bool = False,
     ) -> FilterDetail:
         episode = self.reader.episode(episode_index)
-        result, skipped_reason = self._visual_quality_result(episode, states, actions)
+        result, skipped_reason = self._visual_quality_result(
+            episode,
+            states,
+            actions,
+            signal_free=signal_free,
+        )
         if skipped_reason:
             skipped = self._skipped_detail(
                 "visual_quality",
@@ -1443,6 +1573,7 @@ class DatasetFilterService:
                         affected_camera_count=0,
                         episode_frame_count=episode.length,
                         episode_duration_seconds=episode.duration_seconds,
+                        limitations=result.limitations,
                     ),
                 }
             )
@@ -1491,6 +1622,7 @@ class DatasetFilterService:
             affected_camera_count=len({incident.camera for incident in incidents}),
             episode_frame_count=episode.length,
             episode_duration_seconds=episode.duration_seconds,
+            limitations=result.limitations,
             incidents=[
                 VisualQualityIncident(
                     id=(
