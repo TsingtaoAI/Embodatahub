@@ -4,6 +4,7 @@
 // @ts-ignore
 import { defineConfig } from '#q-app/wrappers';
 
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 
@@ -180,7 +181,9 @@ export default defineConfig((/* ctx */) => {
             },
             proxy: {
                 '^/rds-api/': {
-                    target: process.env.RDS_BACKEND_PROXY_TARGET ?? 'http://localhost:8005',
+                    target:
+                        process.env.RDS_BACKEND_PROXY_TARGET ??
+                        'http://localhost:8005',
                     changeOrigin: false,
                     rewrite: (path: string) => path.replace(/^\/rds-api/, ''),
                 },
@@ -188,19 +191,24 @@ export default defineConfig((/* ctx */) => {
                 // 覆盖所有后端 NestJS 路由
                 // bypass: 浏览器页面导航（Accept: text/html）返回 index.html，
                 //         避免刷新页面时缺少版本头导致 426 错误
-                '^/(api|auth|graphql|swagger|\.well-known|user|files|projects|oldProject|mission|missions|topic|tag|category|actions|worker|templates|hooks|triggers|integrations|access|rds|metrics)(/|\\?|$)': {
-                    target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000',
-                    changeOrigin: false,
-                    bypass(req) {
-                        const accept = req.headers.accept || '';
-                        if (accept.includes('text/html')) {
-                            return '/index.html';
-                        }
+                '^/(api|auth|graphql|swagger|\.well-known|user|files|projects|oldProject|mission|missions|topic|tag|category|actions|worker|templates|hooks|triggers|integrations|access|rds|metrics)(/|\\?|$)':
+                    {
+                        target:
+                            process.env.API_PROXY_TARGET ??
+                            'http://localhost:3000',
+                        changeOrigin: false,
+                        bypass(req: IncomingMessage) {
+                            const accept = req.headers.accept || '';
+                            if (accept.includes('text/html')) {
+                                return '/index.html';
+                            }
+                        },
                     },
-                },
                 // 将 Fake OAuth 代理转发（仅 oauth 路径，login 由前端路由处理）
                 '^/oauth': {
-                    target: process.env.OAUTH_PROXY_TARGET ?? 'http://localhost:5000',
+                    target:
+                        process.env.OAUTH_PROXY_TARGET ??
+                        'http://localhost:5000',
                     changeOrigin: true,
                 },
             },
