@@ -62,12 +62,26 @@ adapter = registry.open_dataset("/path/to/dataset", format_hint="my_dataset@1.0"
   - 轨迹文件：`recordings/<recording_id>/trajectory.json`，包含匹配的 `recording_id`、等长非空的 `timestamps_seconds`、`observation_state` 与 `actions` 数组。
 - 能力：可导入、不可导出、支持帧、不支持视频与子任务。
 
-运行两个示范适配器及其共享契约测试：
+### RoboDojo 真机 HDF5 适配器
+
+- 格式身份：`robodojo_hdf5@v1.0`，与 HDF5 内的 `data_format_version = v1.0` 对齐。
+- fixture：`tests/formats/fixtures/robodojo_hdf5/`（两集小型确定性 HDF5，可用 `tests/formats/robodojo_hdf5_fixture.py` 重建）。
+- 布局：
+  - 根目录可包含一个或多个 episode HDF5（`.hdf5`/`.h5`，按自然序编号）；也支持直接传单个 HDF5 文件，此时其父目录作为相对路径根。
+  - 每个文件必须包含标量数据集 `data_format_version`（仅 `v1.0`）、`instruction`、`additional_info/frequency`。
+  - `state` 与 `action` 组各自必须恰好包含六个双机械臂字段：`left_arm_joint_states`（6）、`left_ee_joint_states`（1）、`left_ee_poses`（7）、`right_arm_joint_states`（6）、`right_ee_joint_states`（1）、`right_ee_poses`（7）；帧数一致且宽度固定。规范状态/动作向量按该固定顺序拼接为 28 维，并在 `features` 中声明字段名与来源路径。
+  - `vision/<camera>` 组必须只包含 `colors`（每帧 JPEG 字节串，长度等于帧数）与 `shape`（`[height, width, 3]`）；相机键规范化为 `observation.images.<camera>`。
+- 能力：可导入、不可导出、支持帧与视频、不支持子任务。无必填 sidecar。
+- 视频缓存：首次访问 episode/读取帧时，按需把 `vision/<camera>/colors` 的 JPEG 序列以原子方式编码为 `<root>/.robodojo_hdf5_cache/<hash>/<camera>.mp4`，供现有视觉质检、多模态对齐、montage 与媒体 URL 路由使用；不修改原始 HDF5 文件。缓存键包含源文件大小与修改时间，源文件变化会生成新缓存。
+- 失败关闭：`data_format_version` 不是 `v1.0` 抛 `UnsupportedAdapterVersionError`；缺少/多余顶层字段或 state/action 字段、宽度或帧数不一致、相机布局或频率跨集不一致、非有限状态/动作、损坏 JPEG 均抛 `CorruptDatasetError` 并指出文件与字段；显式 hint 指向非 HDF5 输入也会失败而不是回退到其他适配器。
+
+运行新增适配器测试及示范适配器测试：
 
 ```bash
 cd robot-data-studio
 pytest -q tests/formats/test_adapter_contract.py \
   tests/formats/test_robodojo_adapter.py \
+  tests/formats/test_robodojo_hdf5_adapter.py \
   tests/formats/test_droid_adapter.py \
   tests/formats/test_adapter_fail_closed.py \
   tests/formats/test_new_adapter_onboarding.py

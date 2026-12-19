@@ -29,6 +29,7 @@ from robot_data_studio.formats.models import (
     conversion_report,
 )
 from robot_data_studio.formats.robodojo import RoboDojoDemoDatasetAdapter
+from robot_data_studio.formats.robodojo_hdf5 import RoboDojoHDF5DatasetAdapter
 from robot_data_studio.formats.rosbag2_reader import (
     ROSBAG2_AVAILABLE,
     Rosbag2DatasetAdapter,
@@ -76,7 +77,11 @@ class FormatRegistry:
         self._contracts: dict[tuple[str, str], DatasetAdapterContract] = {}
         self._contract_adapters: dict[tuple[str, str], type] = {}
         self._contract_order: list[tuple[str, str]] = []
-        for adapter_cls in (RoboDojoDemoDatasetAdapter, DroidDemoDatasetAdapter):
+        for adapter_cls in (
+            RoboDojoDemoDatasetAdapter,
+            DroidDemoDatasetAdapter,
+            RoboDojoHDF5DatasetAdapter,
+        ):
             self.register_adapter(adapter_cls)
         for adapter_cls in adapters or ():
             self.register_adapter(adapter_cls)

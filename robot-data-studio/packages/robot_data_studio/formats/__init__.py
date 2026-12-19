@@ -35,6 +35,7 @@ from .mcap_reader import McapDatasetAdapter, McapFieldMapping
 from .models import ExportResult, FormatInfo
 from .registry import FormatRegistry, UnsupportedDatasetFormat
 from .robodojo import RoboDojoDemoDatasetAdapter
+from .robodojo_hdf5 import RoboDojoHDF5DatasetAdapter
 from .rosbag2_reader import (
     Rosbag2DatasetAdapter,
     Rosbag2FieldMapping,
@@ -69,6 +70,7 @@ __all__ = [
     "MissingSidecarError",
     "NormalizedMetadataDeclaration",
     "RoboDojoDemoDatasetAdapter",
+    "RoboDojoHDF5DatasetAdapter",
     "Rosbag2DatasetAdapter",
     "Rosbag2FieldMapping",
     "SidecarRequirement",
