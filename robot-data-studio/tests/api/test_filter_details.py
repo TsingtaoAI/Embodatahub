@@ -243,3 +243,73 @@ def _write_robomimic_panda_fk_dataset(path: Path) -> Path:
         obs.create_dataset("robot0_joint_pos", data=joints)
         obs.create_dataset("robot0_eef_pos", data=eef)
     return path
+
+
+def test_filter_config_persists_and_merges_multimodal_alignment(tmp_path: Path) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+    endpoint = f"/api/projects/{project['id']}/filters/config"
+
+    initial = client.get(f"/api/projects/{project['id']}").json()["filter_config"]
+    assert initial["multimodal_alignment"]["target_fps"] == 30.0
+    assert initial["multimodal_alignment"]["similarity_threshold"] == 0.6
+    assert initial["multimodal_alignment"]["enable_cross_modal"] is True
+
+    partial = client.patch(
+        endpoint,
+        json={"multimodal_alignment": {"similarity_threshold": 0.75, "enable_vision_tactile": False}},
+    )
+    assert partial.status_code == 200
+    body = partial.json()["multimodal_alignment"]
+    assert body["similarity_threshold"] == 0.75
+    assert body["enable_vision_tactile"] is False
+    assert body["enable_action_vision"] is True
+    assert body["target_fps"] == 30.0
+    assert body["dtw_radius"] == 10
+    assert body["device"] == "cpu"
+
+    full = client.patch(
+        endpoint,
+        json={
+            "multimodal_alignment": {
+                "target_fps": 24.0,
+                "interpolation": "nearest",
+                "max_gap_fill_ms": 50.0,
+                "timestamp_jitter_threshold_ms": 2.0,
+                "enable_cross_modal": False,
+                "enable_vision_tactile": False,
+                "enable_action_vision": True,
+                "enable_audio_text": True,
+                "similarity_threshold": 0.4,
+                "dtw_radius": 4,
+                "device": "cuda",
+            }
+        },
+    )
+    assert full.status_code == 200
+    stored = client.get(f"/api/projects/{project['id']}").json()["filter_config"]
+    assert stored["multimodal_alignment"] == full.json()["multimodal_alignment"]
+    assert stored["multimodal_alignment"]["target_fps"] == 24.0
+    assert stored["multimodal_alignment"]["interpolation"] == "nearest"
+    assert stored["multimodal_alignment"]["enable_audio_text"] is True
+    assert stored["multimodal_alignment"]["device"] == "cuda"
+
+
+def test_filter_config_rejects_invalid_multimodal_alignment_without_saving(tmp_path: Path) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+    endpoint = f"/api/projects/{project['id']}/filters/config"
+
+    before = client.get(f"/api/projects/{project['id']}").json()["filter_config"]
+    invalid_payloads = [
+        {"target_fps": 0},
+        {"similarity_threshold": 1.5},
+        {"dtw_radius": 0},
+        {"device": "tpu"},
+        {"interpolation": "spline"},
+    ]
+    for payload in invalid_payloads:
+        response = client.patch(endpoint, json={"multimodal_alignment": payload})
+        assert response.status_code == 422, payload
+    after = client.get(f"/api/projects/{project['id']}").json()["filter_config"]
+    assert after["multimodal_alignment"] == before["multimodal_alignment"]

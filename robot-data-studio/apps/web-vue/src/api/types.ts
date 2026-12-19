@@ -351,6 +351,8 @@ export interface FilterDetail {
   parameters: Record<string, unknown>;
   findings: FilterFinding[];
   skipped_reason: string | null;
+  limitation_reason?: string | null;
+  limitations?: string[];
   visual_quality?: VisualQualityDetail | null;
 }
 
@@ -388,6 +390,7 @@ export interface FilterSummary {
     count: number;
     status: FilterStatus;
     skipped_reason: string | null;
+    limitation_reason?: string | null;
   }[];
   episodes: {
     episode_index: number;
@@ -399,6 +402,8 @@ export interface FilterSummary {
         score: number | null;
         severity: "none" | "warning" | "critical";
         skipped_reason: string | null;
+        limitation_reason?: string | null;
+        semantics_version?: string | null;
       }
     >;
     critical_findings: FilterFinding[];
@@ -446,6 +451,19 @@ export interface FilterConfig {
     timestamp_jitter_ratio: number;
     duration_tolerance_seconds: number;
     video_boundary_tolerance_seconds: number;
+  };
+  multimodal_alignment?: {
+    target_fps: number;
+    interpolation: "nearest" | "linear" | "cubic";
+    max_gap_fill_ms: number;
+    timestamp_jitter_threshold_ms: number;
+    enable_cross_modal: boolean;
+    enable_vision_tactile: boolean;
+    enable_action_vision: boolean;
+    enable_audio_text: boolean;
+    similarity_threshold: number;
+    dtw_radius: number;
+    device: "cpu" | "cuda";
   };
 }
 

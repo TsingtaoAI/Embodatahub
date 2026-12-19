@@ -11,7 +11,6 @@ from uuid import uuid4
 
 import numpy as np
 
-from robot_data_studio.audit.taxonomy import canonical_code_for_temporal_issue
 from robot_data_studio.formats.models import DatasetAdapter
 from robot_data_studio.lerobot.features import feature_dim_names
 from robot_data_studio.quality.audit_adapter import EventContext
@@ -20,10 +19,6 @@ from robot_data_studio.quality.checks import (
     CameraFrameSample,
     CameraIdentityReference,
     FreezeCondition,
-)
-from robot_data_studio.quality.cross_modal_alignment import (
-    CrossModalAligner,
-    CrossModalConfig,
 )
 from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
 from robot_data_studio.quality.field_dictionary import (
@@ -54,16 +49,24 @@ from robot_data_studio.quality.metadata_completeness import (
     build_metadata_inspection,
     inspection_summary,
 )
+from robot_data_studio.quality.multimodal_alignment import (
+    REASON_DECODE_FAILED,
+    REASON_VIDEO_MISSING,
+    REASON_VIDEO_TIMING_UNAVAILABLE,
+    SEMANTICS_VERSION,
+    MultimodalAlignmentEvaluation,
+    MultimodalAlignmentEvidence,
+    VideoEvidence,
+    build_joint_positions,
+    build_video_alignment_timestamps,
+    evaluate_multimodal_alignment,
+    read_tactile_alignment_evidence,
+)
 from robot_data_studio.quality.qwen_filters import (
     ExtremeValueConfig,
     SuddenChangeConfig,
     detect_extreme_values,
     detect_sudden_changes,
-)
-from robot_data_studio.quality.temporal_alignment import (
-    SensorStream,
-    TemporalAlignmentConfig,
-    align_timeline,
 )
 from robot_data_studio.quality.time_sync import analyze_time_sync
 from robot_data_studio.quality.visual_quality import (
@@ -236,6 +239,9 @@ class DatasetFilterService:
             )
         episode_summaries = []
         totals = {stage_id: 0 for stage_id in STAGE_LABELS}
+        episode_stage_statuses: dict[FilterStageId, list[EpisodeFilterStageStatus]] = {
+            stage_id: [] for stage_id in STAGE_LABELS
+        }
         check_profile = self.config.field_rules
         check_data: list[EpisodeCheckData] = []
         check_errors: dict[int, str] = {}
@@ -267,6 +273,7 @@ class DatasetFilterService:
                     status["metadata_completeness"] = self._disabled_stage_status()
                 for stage_id, item in status.items():
                     totals[stage_id] += item.count
+                    episode_stage_statuses[stage_id].append(item)
                 episode_summaries.append(
                     EpisodeFilterSummary(
                         episode_index=episode.episode_index,
@@ -309,7 +316,13 @@ class DatasetFilterService:
         finally:
             self._shutdown_visual_sampling_jobs()
         stages = [
-            self._stage_summary(stage_id, label, totals[stage_id], signal_free=signal_free)
+            self._stage_summary(
+                stage_id,
+                label,
+                totals[stage_id],
+                signal_free=signal_free,
+                episode_statuses=episode_stage_statuses[stage_id],
+            )
             for stage_id, label in STAGE_LABELS.items()
         ]
         return FilterSummary(
@@ -328,7 +341,14 @@ class DatasetFilterService:
         count: int,
         *,
         signal_free: bool,
+        episode_statuses: list[EpisodeFilterStageStatus] | None = None,
     ) -> FilterStageSummary:
+        if stage_id == "multimodal_alignment" and self._is_stage_enabled(stage_id):
+            return self._multimodal_alignment_stage_summary(
+                label,
+                count,
+                episode_statuses or [],
+            )
         skipped_reason = self._default_skipped_reason(stage_id)
         if signal_free and stage_id != "visual_quality" and self._is_stage_enabled(stage_id):
             skipped_reason = NO_SIGNAL_SKIP_REASON
@@ -344,6 +364,59 @@ class DatasetFilterService:
             count=count,
             status=status,
             skipped_reason=skipped_reason,
+        )
+
+    @staticmethod
+    def _multimodal_alignment_stage_summary(
+        label: str,
+        count: int,
+        episode_statuses: list[EpisodeFilterStageStatus],
+    ) -> FilterStageSummary:
+        if not episode_statuses:
+            return FilterStageSummary(
+                id="multimodal_alignment",
+                label=label,
+                count=count,
+                status="skipped",
+                skipped_reason="no_alignment_evidence",
+            )
+        statuses = {item.status for item in episode_statuses}
+        skipped_reason: str | None = None
+        limitation_reason: str | None = None
+        if statuses == {"passed"}:
+            status: FilterStatus = "passed"
+        elif statuses == {"skipped"}:
+            status = "skipped"
+            skipped_reason = next(
+                (item.skipped_reason for item in episode_statuses if item.skipped_reason),
+                None,
+            )
+        else:
+            status = "review"
+            limitation_reason = next(
+                (
+                    item.limitation_reason
+                    for item in episode_statuses
+                    if item.limitation_reason
+                ),
+                None,
+            )
+            if limitation_reason is None:
+                limitation_reason = next(
+                    (
+                        item.skipped_reason
+                        for item in episode_statuses
+                        if item.skipped_reason
+                    ),
+                    None,
+                )
+        return FilterStageSummary(
+            id="multimodal_alignment",
+            label=label,
+            count=count,
+            status=status,
+            skipped_reason=skipped_reason,
+            limitation_reason=limitation_reason,
         )
 
     def detail(self, stage_id: FilterStageId, episode_index: int) -> FilterDetail:
@@ -690,6 +763,8 @@ class DatasetFilterService:
                 score=None,
                 skipped_reason="not_configured",
             )
+        if self._is_stage_enabled("multimodal_alignment"):
+            statuses["multimodal_alignment"] = self._multimodal_alignment_status(episode)
         return statuses
 
     def _visual_quality_status(
@@ -1392,140 +1467,158 @@ class DatasetFilterService:
             findings=findings,
         )
 
+    def _multimodal_alignment_evidence(
+        self,
+        episode,
+        frames: list,
+    ) -> MultimodalAlignmentEvidence:
+        frame_timestamps = tuple(float(frame.timestamp) for frame in frames)
+        joint_positions, joint_issue = build_joint_positions(
+            [frame.observation_state for frame in frames]
+        )
+        video_files = getattr(episode, "video_files", {}) or {}
+        declared_video_cameras = tuple(video_files)
+        video_streams: list[VideoEvidence] = []
+        video_issues: list[tuple[str, str]] = []
+        start_map = getattr(episode, "video_start_seconds", {}) or {}
+        end_map = getattr(episode, "video_end_seconds", {}) or {}
+        sample_fps = float(self.config.visual_quality.sample_fps)
+        for camera in sorted(video_files):
+            relative_path = video_files[camera]
+            if not relative_path:
+                video_issues.append((camera, REASON_VIDEO_MISSING))
+                continue
+            path = self.reader.root / relative_path
+            if not path.is_file():
+                video_issues.append((camera, REASON_VIDEO_MISSING))
+                continue
+            if camera not in start_map or camera not in end_map:
+                video_issues.append((camera, REASON_VIDEO_TIMING_UNAVAILABLE))
+                continue
+            try:
+                start_seconds = float(start_map[camera])
+                end_seconds = float(end_map[camera])
+            except (TypeError, ValueError):
+                video_issues.append((camera, REASON_VIDEO_TIMING_UNAVAILABLE))
+                continue
+            if (
+                not np.isfinite(start_seconds)
+                or not np.isfinite(end_seconds)
+                or end_seconds <= start_seconds
+            ):
+                video_issues.append((camera, REASON_VIDEO_TIMING_UNAVAILABLE))
+                continue
+            try:
+                cache_key, cached_start, cached_duration = self._visual_sample_bounds(
+                    episode,
+                    camera,
+                    path,
+                )
+                sampled = self._sample_video_frames_cached(
+                    cache_key,
+                    path,
+                    cached_start,
+                    cached_duration,
+                )
+            except Exception:  # noqa: BLE001
+                video_issues.append((camera, REASON_DECODE_FAILED))
+                continue
+            if not sampled:
+                video_issues.append((camera, REASON_DECODE_FAILED))
+                continue
+            timestamps, timing_issue = build_video_alignment_timestamps(
+                start_seconds=start_seconds,
+                end_seconds=end_seconds,
+                frame_count=len(sampled),
+                sample_fps=sample_fps,
+            )
+            if timing_issue is not None or timestamps is None:
+                video_issues.append(
+                    (camera, timing_issue or REASON_VIDEO_TIMING_UNAVAILABLE)
+                )
+                continue
+            try:
+                frames_array = np.asarray(sampled)
+            except (TypeError, ValueError):
+                video_issues.append((camera, REASON_DECODE_FAILED))
+                continue
+            video_streams.append(
+                VideoEvidence(
+                    camera=camera,
+                    frames=frames_array,
+                    timestamps=timestamps,
+                )
+            )
+        tactile, tactile_issue = read_tactile_alignment_evidence(
+            self.reader,
+            episode.episode_index,
+        )
+        return MultimodalAlignmentEvidence(
+            episode_index=episode.episode_index,
+            frame_timestamps=frame_timestamps,
+            joint_positions=joint_positions,
+            joint_issue=joint_issue,
+            video_streams=tuple(video_streams),
+            declared_video_cameras=declared_video_cameras,
+            video_issues=tuple(video_issues),
+            tactile=tactile,
+            tactile_issue=tactile_issue,
+        )
+
+    def _multimodal_alignment_evaluation(
+        self,
+        episode,
+        frames: list,
+        config: MultiModalAlignmentConfig | None = None,
+    ) -> MultimodalAlignmentEvaluation:
+        evidence = self._multimodal_alignment_evidence(episode, frames)
+        return evaluate_multimodal_alignment(
+            evidence,
+            config or self.config.multimodal_alignment,
+        )
+
+    def evaluate_multimodal_alignment(
+        self,
+        episode_index: int,
+        config: MultiModalAlignmentConfig | None = None,
+    ) -> MultimodalAlignmentEvaluation:
+        """Evaluate one episode using declared real evidence and an optional config."""
+
+        episode = self.reader.episode(episode_index)
+        frames = self._read_episode_frames(episode_index)
+        return self._multimodal_alignment_evaluation(episode, frames, config)
+
+    def _multimodal_alignment_status(self, episode) -> EpisodeFilterStageStatus:
+        frames = self._read_episode_frames(episode.episode_index)
+        evaluation = self._multimodal_alignment_evaluation(episode, frames)
+        return EpisodeFilterStageStatus(
+            count=evaluation.count,
+            status=evaluation.status,
+            score=evaluation.score,
+            severity=evaluation.severity,
+            skipped_reason=evaluation.skipped_reason,
+            limitation_reason=evaluation.limitation_reason,
+            semantics_version=SEMANTICS_VERSION,
+        )
+
     def _multimodal_alignment_detail(
         self, episode_index: int, frames: list
     ) -> FilterDetail:
-        """多模态对齐过滤阶段
-
-        根据配置决定使用本地 CPU 或远程 GPU 推理:
-        - device="cpu": 使用本地 ONNX Runtime CPU 推理
-        - device="cuda": 使用本地 GPU 推理
-        - 未来可扩展: device="remote" → POST 到 GPU 算力服务器
-        """
-        cfg = getattr(self.config, "multimodal_alignment", None)
-        if cfg is None:
-            cfg = MultiModalAlignmentConfig()
-
-        # ── 1. 时序对齐 (无模型，纯算法) ──
-        timestamps = [f.timestamp for f in frames]
-        sensor_streams = [
-            SensorStream(
-                name="robot_state",
-                timestamps=timestamps,
-                modality="joint",
-            ),
-        ]
-
-        # 如果 episode 有视频文件，添加视频流
-        try:
-            episode = self.reader.episode(episode_index)
-            for cam_key in getattr(episode, "video_files", {}) or {}:
-                start = getattr(episode, "video_start_seconds", {}).get(cam_key, timestamps[0] if timestamps else 0)
-                end = getattr(episode, "video_end_seconds", {}).get(cam_key, timestamps[-1] if timestamps else 0)
-                n_frames = max(1, int((end - start) * cfg.target_fps))
-                video_ts = [start + i / cfg.target_fps for i in range(n_frames)]
-                sensor_streams.append(
-                    SensorStream(name=cam_key, timestamps=video_ts, modality="vision")
-                )
-        except Exception:  # noqa: BLE001, S110
-            pass
-
-        temporal_config = TemporalAlignmentConfig(
-            target_fps=cfg.target_fps,
-            interpolation=cfg.interpolation,
-            max_gap_fill_ms=cfg.max_gap_fill_ms,
-            timestamp_jitter_threshold_ms=cfg.timestamp_jitter_threshold_ms,
-        )
-        temporal_result = align_timeline(sensor_streams, temporal_config)
-
-        # ── 2. 跨模态对齐 (需要 CLIP 模型) ──
-        cross_modal_issues: list[FilterFinding] = []
-        cross_modal_score = 1.0
-
-        if cfg.enable_cross_modal:
-            try:
-                aligner = CrossModalAligner(
-                    CrossModalConfig(
-                        enable_vision_tactile=cfg.enable_vision_tactile,
-                        enable_action_vision=cfg.enable_action_vision,
-                        similarity_threshold=cfg.similarity_threshold,
-                        dtw_radius=cfg.dtw_radius,
-                        device=cfg.device,
-                    )
-                )
-                # 尝试加载 CLIP 模型
-                if cfg.enable_vision_tactile or cfg.enable_action_vision:
-                    aligner.clip_encoder.load()
-                    if aligner.clip_encoder.is_ready:
-                        # 在实际数据上运行对齐（此处是占位 - 需要真实的视频帧数据）
-                        pass
-            except Exception as exc:  # noqa: BLE001
-                cross_modal_issues.append(
-                    FilterFinding(
-                        code="model_not_available",
-                        severity="warn",
-                        message=f"跨模态模型未就绪: {exc}。请在「多模态对齐」页面下载模型。",
-                    )
-                )
-                cross_modal_score = 0.0
-
-        # ── 3. 综合评估 ──
-        alignment_score = (
-            0.6 * temporal_result.alignment_score
-            + 0.4 * cross_modal_score
-        )
-
-        status: FilterStatus
-        if alignment_score >= 0.9:
-            status = "passed"
-        elif alignment_score >= 0.6:
-            status = "review"
-        else:
-            status = "review"
-
+        episode = self.reader.episode(episode_index)
+        evaluation = self._multimodal_alignment_evaluation(episode, frames)
         return FilterDetail(
             stage_id="multimodal_alignment",
             episode_index=episode_index,
             title=STAGE_LABELS["multimodal_alignment"],
-            status=status,
-            series={
-                "temporal_score": [temporal_result.alignment_score],
-                "cross_modal_score": [cross_modal_score],
-            },
-            thresholds={
-                "alignment_score": {"pass": 0.9, "review": 0.6},
-                "temporal_jitter_ms": {
-                    "max": cfg.timestamp_jitter_threshold_ms,
-                },
-            },
-            table_rows=[
-                {
-                    "sensor": name,
-                    "native_fps": stat.native_fps,
-                    "coverage": f"{stat.coverage_ratio:.1%}",
-                    "jitter_ms": stat.avg_jitter_ms,
-                    "resample": f"{stat.resample_ratio:.1f}x",
-                }
-                for name, stat in temporal_result.sensor_stats.items()
-            ],
-            parameters={
-                "target_fps": cfg.target_fps,
-                "interpolation": cfg.interpolation,
-                "cross_modal_enabled": cfg.enable_cross_modal,
-                "device": cfg.device,
-                "model_ready": len(cross_modal_issues) == 0,
-            },
-            findings=[
-                *[
-                    FilterFinding(
-                        code=canonical_code_for_temporal_issue(issue.issue_type),
-                        severity=issue.severity,
-                        message=f"[{issue.sensor_name}] {issue.detail}",
-                    )
-                    for issue in temporal_result.issues
-                ],
-                *cross_modal_issues,
-            ],
+            status=evaluation.status,
+            series=evaluation.series,
+            thresholds=evaluation.thresholds,
+            table_rows=evaluation.table_rows,
+            parameters=evaluation.parameters,
+            findings=evaluation.findings,
+            skipped_reason=evaluation.skipped_reason,
+            limitation_reason=evaluation.limitation_reason,
+            limitations=evaluation.limitations,
         )
 
     def _orientation_detail(self, episode_index: int, states: np.ndarray) -> FilterDetail:

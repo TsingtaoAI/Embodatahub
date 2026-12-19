@@ -44,6 +44,7 @@ class FilterStageSummary(BaseModel):
     count: int
     status: FilterStatus
     skipped_reason: str | None = None
+    limitation_reason: str | None = None
 
 
 FilterCheckStatus = Literal["passed", "finding", "unconfigured", "unavailable", "indeterminate"]
@@ -123,6 +124,8 @@ class EpisodeFilterStageStatus(BaseModel):
     score: float | None = Field(default=None, ge=0, le=1)
     severity: FilterSeverity = "none"
     skipped_reason: str | None = None
+    limitation_reason: str | None = None
+    semantics_version: str | None = None
 
 
 class EpisodeFilterSummary(BaseModel):
@@ -196,6 +199,8 @@ class FilterDetail(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=dict)
     findings: list[FilterFinding] = Field(default_factory=list)
     skipped_reason: str | None = None
+    limitation_reason: str | None = None
+    limitations: list[str] = Field(default_factory=list)
     visual_quality: VisualQualityDetail | None = None
 
 
@@ -240,20 +245,6 @@ class FilterTimeSyncConfig(BaseModel):
     video_boundary_tolerance_seconds: float = Field(default=0.1, ge=0)
 
 
-class FilterConfig(BaseModel):
-    gripper_indices: list[int] = Field(default_factory=list)
-    enabled_filter_stages: list[FilterStageId] = Field(
-        default_factory=lambda: ALL_FILTER_STAGE_IDS.copy()
-    )
-    kinematics: FilterKinematicsConfig = Field(default_factory=FilterKinematicsConfig)
-    visual_quality: FilterVisualQualityConfig = Field(default_factory=FilterVisualQualityConfig)
-    time_sync: FilterTimeSyncConfig = Field(default_factory=FilterTimeSyncConfig)
-    metadata_completeness: MetadataCompletenessConfig = Field(
-        default_factory=MetadataCompletenessConfig
-    )
-    field_rules: FieldRuleProfile | None = None
-
-
 class MultiModalAlignmentConfig(BaseModel):
     """多模态对齐配置"""
     target_fps: float = Field(default=30.0, gt=0)
@@ -278,6 +269,23 @@ class MultiModalAlignmentConfig(BaseModel):
     """DTW 搜索半径"""
     device: Literal["cpu", "cuda"] = "cpu"
     """推理设备"""
+
+
+class FilterConfig(BaseModel):
+    gripper_indices: list[int] = Field(default_factory=list)
+    enabled_filter_stages: list[FilterStageId] = Field(
+        default_factory=lambda: ALL_FILTER_STAGE_IDS.copy()
+    )
+    kinematics: FilterKinematicsConfig = Field(default_factory=FilterKinematicsConfig)
+    visual_quality: FilterVisualQualityConfig = Field(default_factory=FilterVisualQualityConfig)
+    time_sync: FilterTimeSyncConfig = Field(default_factory=FilterTimeSyncConfig)
+    metadata_completeness: MetadataCompletenessConfig = Field(
+        default_factory=MetadataCompletenessConfig
+    )
+    multimodal_alignment: MultiModalAlignmentConfig = Field(
+        default_factory=MultiModalAlignmentConfig
+    )
+    field_rules: FieldRuleProfile | None = None
 
 
 class FilterConfigPatch(BaseModel):

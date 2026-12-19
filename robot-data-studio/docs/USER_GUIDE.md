@@ -438,6 +438,40 @@ node --experimental-strip-types --test backend/tests/provenance/validate-fixture
 
 黄金集评估模块 `quality.golden_set.evaluate_golden_set` 只在提供显式人工排序黄金集且至少有两个可比 episode 时计算统一评分与人工排序的 Spearman 相关，并以 `>= 0.7` 作为通过目标；无黄金集时返回 `available=false`、`value=null`、`status=unavailable`、`verification=unverified` 及缺失黄金集原因。构造夹具测试以 `fixture_only=true` 标注为契约/计算验证，不宣称生产准确率。当前无人工黄金集，验收报告 `docs/EXECUTION_SCORING_ACCEPTANCE.md` 记录该目标尚未验证。完整契约见 `docs/EXECUTION_SCORING.md`。
 
+## 10.5 多模态对齐证据与跨模态接口
+
+`multimodal_alignment` 过滤阶段只使用真实可读证据：episode 帧时间戳、按 episode `video_start_seconds`/`video_end_seconds` 声明时序实际解码出的视频帧及其采样时间戳、真实 `observation_state` 关节向量，以及显式可选的触觉证据提供者协议（`read_alignment_tactile_evidence` 返回触觉帧与时间戳）。当前数据集 adapter 均未实现该触觉协议，因此默认配置下视觉-触觉对报告 `tactile_evidence_unavailable`，阶段不会判 `passed`。缺失证据、非有限数值、长度不匹配、非单调时间戳、声明时序缺失或视频解码失败都按不可用处理，不合成帧、时间戳或默认 `cross_modal_score` 分数。
+
+阶段详情、episode 阶段状态与数据集阶段汇总使用同一评估结果并保持一致：
+
+- 全部启用的对齐检查都基于真实证据取得分数并通过阈值时为 `passed`；
+- 没有任何启用的对齐检查能运行时为 `skipped`，原因写在 `skipped_reason`（如 `no_alignment_evidence`、`no_state_action_signals`、`integrity_failure`、`disabled`）；
+- 部分启用的检查可用或结果低于阈值时为 `review`；部分不可用时阶段 `score` 为空，缺失原因写在独立的 `limitation_reason` 并在 `FilterDetail.limitations` 提供说明，低分时保留真实分数和阈值 finding；`review` 不复用 `skipped_reason`。
+
+过滤配置通过 `GET/PATCH /api/projects/{project_id}/filters/config` 持久化 `multimodal_alignment` 配置节，部分更新仅修改显式提供的字段，非法值在保存前以 422 拒绝。默认值为 `target_fps=30`、`interpolation="linear"`、`max_gap_fill_ms=100`、`timestamp_jitter_threshold_ms=5`、`enable_cross_modal=true`、`enable_vision_tactile=true`、`enable_action_vision=true`、`enable_audio_text=false`、`similarity_threshold=0.6`、`dtw_radius=10`、`device="cpu"`；缺少该节的旧配置按这些默认值读取。`enable_audio_text=true` 始终明确报告 `audio_text_unsupported`（即使同时设置 `enable_cross_modal=false`，也不会被静默忽略或判 `passed`）；`enable_cross_modal=false` 时其余跨模态配对不参与评估，仅评估时序对齐。视觉-触觉对齐只在 CLIP ONNX 模型已缓存到 `ModelCache` 且 `onnxruntime` 可用时运行，否则分别报告 `model_not_available` 或 `missing_dependency`；已缓存模型的对齐计算或返回无效分数报告 `alignment_failed`，不再误报为模型未缓存。过滤阶段和 API 都不会自动下载模型，动作-视觉对齐不加载 CLIP。动作-视觉需要 `scipy`，缺失时同样报告 `missing_dependency`。可通过对齐模型页或 `/api/alignment/models/{id}/download` 显式下载模型。
+
+`POST /api/alignment/cross-modal` 使用结构化校验请求，只读取项目内声明的 episode 证据，不接受文件路径：
+
+```json
+{
+  "project_id": "<project id>",
+  "episode_index": 0,
+  "config": {
+    "enable_cross_modal": true,
+    "enable_vision_tactile": false,
+    "enable_action_vision": true
+  }
+}
+```
+
+缺少 `project_id`/`episode_index`、空白引用、非法配置、未知字段或未声明路径在评估前返回 422；不存在的项目或 episode 返回 404。响应保留 `modality_pairs`、`results`、`issues`、`recommendations` 字段，并显式包含 `status`（`success` / `partial` / `unavailable`）、`enabled_pairs`、`unavailable_pairs`、`limitations`、`reasons`、`available_checks`、`unavailable_checks` 与 `parameters`：
+
+- `success`：所有启用的跨模态检查都有足够真实证据并完成计算，`overall_score` 为已计算配对分数的平均值；
+- `partial`：部分启用配对已计算并返回真实 `results`，其余配对不可用的原因写在 `unavailable_pairs`、`reasons`、`limitations` 与 `issues`，`overall_score` 为 `null`；
+- `unavailable`：全部启用配对不可用、`enable_cross_modal=false` 或未启用任何跨模态配对，`results` 为空且 `overall_score` 为 `null`，不返回固定空报告或占位成功。
+
+工作台对齐页的跨模态控件仅维护本地选择，不保存也不提交服务端过滤配置；页面说明不宣称 CLIP/DTW 已执行、模型已就绪或已产生对齐结果。新的真实证据评估结果在 episode 阶段状态标记 `semantics_version="multimodal_alignment.v2"`；历史存储的过滤摘要、详情字段和旧占位结果保持可读且不被改写，但新评分器仅接纳 v2 标记的跨模态分数，未标记的旧占位分数不参与 `steadiness` 计算，并在因子限制中记录 `legacy_unverified_score`。
+
 ## 11. 验证整个流程
 
 如果你想确认本地状态是健康的，执行：

@@ -19,6 +19,7 @@ from .models import (
     ExecutionFactors,
     ExecutionFactorValue,
 )
+from .multimodal_alignment import SEMANTICS_VERSION
 
 FACTOR_STAGE_GROUPS: dict[ExecutionFactorName, tuple[str, ...]] = {
     "cleanliness": (
@@ -34,6 +35,8 @@ FACTOR_STAGE_GROUPS: dict[ExecutionFactorName, tuple[str, ...]] = {
         "multimodal_alignment",
     ),
 }
+
+LEGACY_MULTIMODAL_SCORE_REASON = "legacy_unverified_score"
 
 
 def _weighted_average(values: list[tuple[float, float]]) -> float | None:
@@ -60,6 +63,13 @@ def _stage_missing_reason(
         return "not evaluated"
     if status.skipped_reason:
         return status.skipped_reason
+    if status.limitation_reason:
+        return status.limitation_reason
+    if (
+        stage_id == "multimodal_alignment"
+        and status.semantics_version != SEMANTICS_VERSION
+    ):
+        return LEGACY_MULTIMODAL_SCORE_REASON
     if status.score is None:
         return "score unavailable"
     return "not enabled"
@@ -75,6 +85,16 @@ def _derive_stage_factor(
     missing: list[str] = []
     for stage_id in FACTOR_STAGE_GROUPS[factor]:
         score = per_attribute_scores.get(stage_id)
+        status = stage_status.get(stage_id) if stage_status is not None else None
+        if (
+            stage_id == "multimodal_alignment"
+            and score is not None
+            and (status is None or status.semantics_version != SEMANTICS_VERSION)
+        ):
+            missing.append(
+                f"{stage_id} ({LEGACY_MULTIMODAL_SCORE_REASON})"
+            )
+            continue
         if score is None:
             missing.append(f"{stage_id} ({_stage_missing_reason(stage_id, stage_status)})")
             continue

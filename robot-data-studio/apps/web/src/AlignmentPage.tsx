@@ -3,7 +3,7 @@
  *
  * 提供三层对齐能力:
  *   1. 时序对齐 — 统一传感器时间戳到公共时间网格
- *   2. 跨模态对齐 — 使用 CLIP + DTW 进行语义对齐
+ *   2. 跨模态对齐 — 仅本地维护预览选项，不保存/提交；真实评估由清洗流水线按声明证据执行
  *   3. 模型管理 — 下载/管理 ONNX 模型
  */
 
@@ -236,12 +236,12 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Propertie
                 在数据集质检页面点击<strong>「开始清洗」</strong>时，如果启用了 <code style={{
                   background: "#DBEAFE", padding: "0.1rem 0.3rem", borderRadius: "3px",
                   fontSize: "0.82rem", fontWeight: 600,
-                }}>multimodal_alignment</code> 过滤阶段，系统将自动：
+                }}>multimodal_alignment</code> 过滤阶段，系统将：
               </p>
               <ol style={{ margin: "0.4rem 0 0", paddingLeft: "1.3rem", color: "#334155" }}>
-                <li><strong>时序对齐</strong> → 统一所有传感器到 {targetFps}Hz 网格</li>
-                <li><strong>跨模态对齐</strong> → CLIP 编码 + DTW 匹配视觉-触觉帧</li>
-                <li>结果纳入<strong>质检报告</strong> (passed / review / excluded)</li>
+                <li><strong>时序对齐</strong> → 基于真实 episode 时间戳与声明的视频时序评估，不按目标帧率伪造视频流</li>
+                <li><strong>跨模态对齐</strong> → 仅在声明的真实视频、触觉或关节证据可用时评估；证据或模型不可用时显式报告不可用，不会默认通过</li>
+                <li>结果纳入<strong>质检报告</strong> (passed / review / skipped)，并保留跳过或限制原因</li>
               </ol>
             </div>
 
@@ -339,14 +339,15 @@ export default function AlignmentPage({ copy, projectId: _projectId }: Propertie
               {alignmentLabel.crossModalDesc}
             </p>
             <p style={{ fontSize: "0.8rem", color: "#94A3B8" }}>
-              Requires CLIP ONNX model. Go to <strong>Models</strong> tab to download.
+              {alignmentLabel.crossModalLocalOnly}
             </p>
           </div>
           <div>
             <h3 style={{ fontSize: "1.1rem", margin: "0 0 0.75rem" }}>{alignmentLabel.results}</h3>
             <p style={{ color: "#94A3B8", fontSize: "0.9rem" }}>
-              Cross-modal alignment runs as part of the Dataset QC pipeline.<br />
-              Enable <strong>multimodal_alignment</strong> in filter stages and run cleaning to see results.
+              These controls only maintain a local selection and are not saved or submitted.
+              Cross-modal evaluation runs only when the cleaning pipeline reads declared real
+              evidence and required models are cached; unavailable evidence is reported explicitly.
             </p>
           </div>
         </div>

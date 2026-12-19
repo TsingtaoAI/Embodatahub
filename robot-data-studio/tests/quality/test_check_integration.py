@@ -38,7 +38,7 @@ _SUMMARY_FIELDS = {
     "episodes",
     "checks",
 }
-_STAGE_FIELDS = {"id", "label", "count", "status", "skipped_reason"}
+_STAGE_FIELDS = {"id", "label", "count", "status", "skipped_reason", "limitation_reason"}
 _CHECK_FIELDS = {
     "check_id",
     "status",

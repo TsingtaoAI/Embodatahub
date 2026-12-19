@@ -118,9 +118,12 @@ export const translations = {
       temporal: "Temporal Alignment",
       temporalDesc: "Unify sensor timestamps to a common time grid (rule-based, no model required).",
       crossModal: "Cross-Modal Alignment",
-      crossModalDesc: "Semantically align vision, tactile, and joint data using CLIP embeddings + DTW.",
+      crossModalDesc: "Cross-modal alignment options for local preview only.",
+      crossModalLocalOnly:
+        "These controls only maintain a local selection. They are not saved or submitted, no alignment is run from this page, and results require declared real evidence and cached models in the cleaning pipeline.",
       models: "Alignment Models",
-      modelsDesc: "Download and manage ONNX models for cross-modal alignment.",
+      modelsDesc:
+        "Download and manage ONNX models for cross-modal alignment. Models are only used when cached and when real episode evidence is available.",
       targetFps: "Target FPS",
       interpolation: "Interpolation",
       maxGapFill: "Max Gap Fill (ms)",
@@ -1062,9 +1065,12 @@ export const translations = {
       temporal: "时序对齐",
       temporalDesc: "将传感器时间戳统一到公共时间网格（纯规则，无需模型）。",
       crossModal: "跨模态对齐",
-      crossModalDesc: "使用 CLIP 嵌入 + DTW 对视觉、触觉、关节数据进行语义对齐。",
+      crossModalDesc: "跨模态对齐选项仅供本地预览。",
+      crossModalLocalOnly:
+        "这些控件仅维护本地选择，不会保存或提交，此页面不会运行对齐；实际结果需要清洗流水线读取声明的真实证据并使用已缓存的模型。",
       models: "对齐模型",
-      modelsDesc: "下载和管理跨模态对齐所需的 ONNX 模型。",
+      modelsDesc:
+        "下载和管理跨模态对齐所需的 ONNX 模型。模型仅在已缓存且存在真实 episode 证据时才会被使用。",
       targetFps: "目标帧率",
       interpolation: "插值方法",
       maxGapFill: "最大插值间隙 (ms)",

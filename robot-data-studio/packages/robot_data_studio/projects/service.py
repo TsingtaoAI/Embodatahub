@@ -61,7 +61,11 @@ from robot_data_studio.quality.field_dictionary import (
     FieldDictionaryStore,
     resolve_dictionary_reference,
 )
-from robot_data_studio.quality.filter_models import FilterCheckReport, not_run_check_results
+from robot_data_studio.quality.filter_models import (
+    FilterCheckReport,
+    MultiModalAlignmentConfig,
+    not_run_check_results,
+)
 from robot_data_studio.quality.filter_service import (
     DatasetFilterService,
     ProgressCallback,
@@ -73,6 +77,7 @@ from robot_data_studio.quality.models import (
     ReviewAction,
     utc_now,
 )
+from robot_data_studio.quality.multimodal_alignment import MultimodalAlignmentEvaluation
 from robot_data_studio.quality.review_trace import (
     ReviewTraceParts,
     build_review_trace_parts,
@@ -2037,6 +2042,20 @@ class ProjectService:
             raise KeyError(f"Filter stage {stage_id!r} not found")
         return self._filter_service(project_id).detail(stage_id, episode_index)  # type: ignore[arg-type]
 
+    def evaluate_multimodal_alignment(
+        self,
+        project_id: str,
+        episode_index: int,
+        config: MultiModalAlignmentConfig,
+    ) -> MultimodalAlignmentEvaluation:
+        """Evaluate cross-modal alignment from declared project evidence only."""
+        self.project(project_id)
+        self.reader(project_id).episode(episode_index)
+        return self._filter_service(project_id).evaluate_multimodal_alignment(
+            episode_index,
+            config=config,
+        )
+
     def visual_quality_frame(
         self,
         project_id: str,
@@ -2122,6 +2141,10 @@ class ProjectService:
         if patch.metadata_completeness is not None:
             update["metadata_completeness"] = config.metadata_completeness.model_copy(
                 update=patch.metadata_completeness.model_dump(exclude_unset=True)
+            )
+        if patch.multimodal_alignment is not None:
+            update["multimodal_alignment"] = config.multimodal_alignment.model_copy(
+                update=patch.multimodal_alignment.model_dump(exclude_unset=True)
             )
         if patch.field_rules is not None:
             update["field_rules"] = patch.field_rules

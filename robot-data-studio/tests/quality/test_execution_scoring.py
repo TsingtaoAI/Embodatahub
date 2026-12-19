@@ -32,6 +32,7 @@ from robot_data_studio.quality.models import (
     VlmEvaluation,
     VlmSettings,
 )
+from robot_data_studio.quality.multimodal_alignment import SEMANTICS_VERSION
 from robot_data_studio.quality.scorer import EpisodeQualityScorer
 from robot_data_studio.quality.store import (
     SCORER_VERSION as STORE_SCORER_VERSION,
@@ -133,6 +134,7 @@ def _stage(
     *,
     status: str = "passed",
     skipped_reason: str | None = None,
+    semantics_version: str | None = None,
 ) -> EpisodeFilterStageStatus:
     return EpisodeFilterStageStatus(
         count=0,
@@ -140,6 +142,7 @@ def _stage(
         score=score,
         severity="none",
         skipped_reason=skipped_reason,
+        semantics_version=semantics_version,
     )
 
 
@@ -149,7 +152,15 @@ def _filter_episode(
     critical_findings: list[dict[str, str]] | None = None,
 ) -> EpisodeFilterSummary:
     stage_status = {
-        stage: _stage(scores.get(stage), skipped_reason="disabled" if scores.get(stage) is None else None)
+        stage: _stage(
+            scores.get(stage),
+            skipped_reason="disabled" if scores.get(stage) is None else None,
+            semantics_version=(
+                SEMANTICS_VERSION
+                if stage == "multimodal_alignment" and scores.get(stage) is not None
+                else None
+            ),
+        )
         for stage in ALL_STAGES
     }
     return EpisodeFilterSummary(
@@ -207,7 +218,12 @@ def test_derive_execution_factors_from_recorded_evidence_and_explicit_missing() 
             "state_action_alignment": 0.8,
             "multimodal_alignment": 1.0,
         },
-        stage_status={},
+        stage_status={
+            "multimodal_alignment": _stage(
+                1.0,
+                semantics_version=SEMANTICS_VERSION,
+            ),
+        },
         quality_weights=CleaningConfig().quality_weights,
         frames=_frames([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]),
         trajectory_error=None,
@@ -557,3 +573,79 @@ def test_new_result_records_factor_breakdown_and_shared_version() -> None:
     ).model_dump(mode="json")
     assert serialized["scorer_version"] == "quality-rules-v3"
     assert serialized["results"][0]["execution_factors"]["cleanliness"]["value"] == pytest.approx(1.0)
+
+
+def test_legacy_multimodal_placeholder_score_is_not_propagated_to_new_scoring() -> None:
+    scores: dict[str, float | None] = {
+        "sudden_change": 0.5,
+        "state_action_alignment": 0.6,
+        "multimodal_alignment": 1.0,
+    }
+    legacy_stage_status = {
+        "sudden_change": _stage(0.5),
+        "state_action_alignment": _stage(0.6),
+        "multimodal_alignment": _stage(1.0),
+    }
+    frames = _frames([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]])
+    factors = derive_execution_factors(
+        per_attribute_scores={
+            "sudden_change": 0.5,
+            "state_action_alignment": 0.6,
+            "multimodal_alignment": 1.0,
+        },
+        stage_status=legacy_stage_status,
+        quality_weights=CleaningConfig().quality_weights,
+        frames=frames,
+        trajectory_error=None,
+        duration_seconds=1.0,
+        nominal_duration=1.0,
+    )
+
+    assert factors.steadiness.value == pytest.approx(0.55)
+    assert "multimodal_alignment (legacy_unverified_score)" in (
+        factors.steadiness.limitation or ""
+    )
+
+    legacy_episode = _filter_episode(scores)
+    legacy_stage = legacy_episode.stage_status["multimodal_alignment"].model_copy(
+        update={"semantics_version": None}
+    )
+    legacy_episode = legacy_episode.model_copy(
+        update={
+            "stage_status": {
+                **legacy_episode.stage_status,
+                "multimodal_alignment": legacy_stage,
+            }
+        }
+    )
+    reader = StubReader(frames)
+    legacy_result = EpisodeQualityScorer().score_episode(
+        reader,
+        0,
+        1.0,
+        1.0,
+        CleaningConfig(),
+        legacy_episode,
+    )
+
+    assert "multimodal_alignment" not in legacy_result.per_attribute_scores
+    assert legacy_result.execution_factors is not None
+    assert legacy_result.execution_factors.steadiness.value == pytest.approx(0.55)
+    assert "multimodal_alignment (legacy_unverified_score)" in (
+        legacy_result.execution_factors.steadiness.limitation or ""
+    )
+
+    verified_result = EpisodeQualityScorer().score_episode(
+        reader,
+        0,
+        1.0,
+        1.0,
+        CleaningConfig(),
+        _filter_episode(scores),
+    )
+    assert verified_result.per_attribute_scores["multimodal_alignment"] == 1.0
+    assert verified_result.execution_factors is not None
+    assert verified_result.execution_factors.steadiness.value == pytest.approx(
+        (0.5 * 1.5 + 0.6 * 1.5 + 1.0) / 4.0
+    )
+    assert verified_result.execution_factors.steadiness.limitation is None

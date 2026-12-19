@@ -1,4 +1,6 @@
 import { createApp, nextTick } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { VueQueryPlugin } from '@tanstack/vue-query'
 import AlignmentPage from '../src/pages/AlignmentPage.vue'
 import { translations } from '../src/i18n'
@@ -114,4 +116,50 @@ test('removes an installed model and refreshes the model list', async () => {
   app.unmount()
   host.remove()
   vi.unstubAllGlobals()
+})
+
+test('describes cross-modal controls as local-only without execution claims', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(AlignmentPage, { copy: translations.en })
+  app.use(VueQueryPlugin)
+  app.mount(host)
+  const crossModalTab = [...host.querySelectorAll('[role="tab"]')].find(
+    (tab) => tab.textContent?.trim() === translations.en.alignment.crossModal,
+  )! as HTMLElement
+  crossModalTab.click()
+  await waitForUpdates()
+
+  const text = host.textContent ?? ''
+  expect(text).toContain(translations.en.alignment.crossModalLocalOnly)
+  expect(text).toContain('not saved or submitted')
+  expect(text).not.toContain('CLIP embeddings + DTW')
+  expect(text).not.toContain('Requires CLIP ONNX model')
+  expect(text).not.toContain('Cross-modal alignment runs as part of')
+
+  expect(translations.zh.alignment.crossModalLocalOnly).toContain('不会保存或提交')
+  expect(translations.zh.alignment.crossModalLocalOnly).toContain('不会运行对齐')
+
+  const sources = [
+    resolve(process.cwd(), 'src/pages/AlignmentPage.vue'),
+    resolve(process.cwd(), 'src/i18n/index.ts'),
+    resolve(process.cwd(), '../web/src/AlignmentPage.tsx'),
+    resolve(process.cwd(), '../web/src/i18n.ts'),
+  ]
+    .map((path) => readFileSync(path, 'utf8'))
+    .join('\n')
+  for (const claim of [
+    'CLIP 嵌入 + DTW',
+    'CLIP embeddings + DTW',
+    'CLIP 编码 + DTW',
+    'Requires CLIP ONNX model',
+    'Cross-modal alignment runs as part of',
+    '系统将自动',
+  ]) {
+    expect(sources).not.toContain(claim)
+  }
+  expect(sources).toContain('crossModalLocalOnly')
+  expect(sources).toContain('not saved or submitted')
+  app.unmount()
+  host.remove()
 })

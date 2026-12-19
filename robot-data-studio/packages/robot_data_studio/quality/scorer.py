@@ -34,6 +34,7 @@ from .models import (
     VlmEvaluation,
     utc_now,
 )
+from .multimodal_alignment import SEMANTICS_VERSION
 from .vlm import VlmEvaluationError, VlmTaskSuccessEvaluator
 
 ProgressCallback = Callable[[int, int], None]
@@ -527,7 +528,12 @@ class EpisodeQualityScorer:
         per_attribute_scores = {
             stage_id: stage.score
             for stage_id, stage in filter_episode.stage_status.items()
-            if stage_id in config.enabled_filter_stages and stage.score is not None
+            if stage_id in config.enabled_filter_stages
+            and stage.score is not None
+            and (
+                stage_id != "multimodal_alignment"
+                or stage.semantics_version == SEMANTICS_VERSION
+            )
         }
         vlm_evaluation = None
         vlm_error = None

@@ -15,7 +15,17 @@ and `limitation` (a reason that is always present when `value` is `null`).
   `orientation_alignment`, using existing per-stage `quality_weights`.
 - **steadiness**: weighted average of available stage scores `sudden_change`,
   `state_action_alignment` and `multimodal_alignment`, using existing
-  per-stage `quality_weights`.
+  per-stage `quality_weights`. The `multimodal_alignment` stage only
+  contributes when its score comes from real evidence-backed checks with no
+  unavailable/partial results; an unavailable or partial `review` stage keeps
+  `score=null`, is excluded from this weighted average, and records its
+  `skipped_reason` or `limitation_reason` in the factor `limitation` (for
+  example `multimodal_alignment (tactile_evidence_unavailable)`). New
+  evidence-backed stage statuses carry
+  `semantics_version="multimodal_alignment.v2"`; legacy stored placeholder
+  cross-modal scores remain readable and are not rewritten, but the scorer
+  ignores unmarked or older-version `multimodal_alignment` scores and records
+  `multimodal_alignment (legacy_unverified_score)` in the factor limitation.
 - **efficiency**: average of available deterministic path efficiency (trajectory
   `observation.state` path) and runtime efficiency (episode duration against the
   dataset nominal/median duration). Zero or missing nominal duration is

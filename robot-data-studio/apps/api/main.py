@@ -29,7 +29,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from robot_data_studio import episode_media, identity
 from robot_data_studio.api_auth import (
     build_admin_guard,
@@ -71,7 +71,6 @@ from robot_data_studio.quality import (
     CleaningRun,
     CleaningSummary,
     CostSettings,
-    CrossModalAligner,
     CrossModalConfig,
     EpisodeDecisionRequest,
     EpisodeDecisionResponse,
@@ -81,7 +80,6 @@ from robot_data_studio.quality import (
     FilterRun,
     FilterSummary,
     MultiModalAlignmentConfig,
-    MultiModalAlignmentReport,
     ReviewTransitionError,
     SensorStream,
     TemporalAlignmentConfig,
@@ -89,6 +87,7 @@ from robot_data_studio.quality import (
     align_timeline,
 )
 from robot_data_studio.quality.audit_adapter import converted_finding_to_dict
+from robot_data_studio.quality.multimodal_alignment import MultimodalAlignmentEvaluation
 from robot_data_studio.reports import MontageError, ReportSignals, create_episode_montage
 from robot_data_studio.retention import sweep_expired_recordings
 from robot_data_studio.training.gpu import GpuUnavailableError
@@ -131,6 +130,159 @@ class OwnershipRequest(BaseModel):
     owner_uuid: str | None = None
     owner_email: str | None = None
     visibility: str = "shared"
+
+
+class CrossModalAlignmentRequestConfig(MultiModalAlignmentConfig):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CrossModalAlignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str = Field(min_length=1)
+    episode_index: int = Field(ge=0, strict=True)
+    config: CrossModalAlignmentRequestConfig = Field(
+        default_factory=CrossModalAlignmentRequestConfig
+    )
+
+    @field_validator("project_id")
+    @classmethod
+    def validate_project_id(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("project_id must not be blank")
+        return normalized
+
+
+def _cross_modal_alignment_response(
+    request: CrossModalAlignmentRequest,
+    config: MultiModalAlignmentConfig,
+    evaluation: MultimodalAlignmentEvaluation,
+) -> dict:
+    enabled_supported: list[str] = []
+    if config.enable_cross_modal:
+        if config.enable_action_vision:
+            enabled_supported.append("action_vision")
+        if config.enable_vision_tactile:
+            enabled_supported.append("vision_tactile")
+    enabled_checks = list(enabled_supported)
+    if config.enable_cross_modal and config.enable_audio_text:
+        enabled_checks.append("audio_text")
+
+    available_pairs = [
+        pair
+        for pair in enabled_supported
+        if (outcome := evaluation.pair_outcomes.get(pair)) is not None
+        and outcome.available
+    ]
+    results: dict[str, dict] = {}
+    for pair in available_pairs:
+        outcome = evaluation.pair_outcomes[pair]
+        result = outcome.result
+        if result is None:
+            continue
+        results[pair] = {
+            "source_count": result.source_count,
+            "target_count": result.target_count,
+            "mean_similarity": outcome.mean_similarity,
+            "alignment_score": outcome.score,
+            "matched_pairs": result.matched_pairs[:20],
+            "video_camera": outcome.video_camera,
+        }
+    modality_pairs = [pair for pair in available_pairs if pair in results]
+    unavailable_pairs = [pair for pair in enabled_checks if pair not in modality_pairs]
+
+    if not config.enable_cross_modal or not enabled_checks:
+        status = "unavailable"
+    elif not unavailable_pairs:
+        status = "success"
+    elif modality_pairs:
+        status = "partial"
+    else:
+        status = "unavailable"
+
+    overall_score: float | None = None
+    if status == "success" and modality_pairs:
+        scores = [
+            evaluation.pair_outcomes[pair].score
+            for pair in modality_pairs
+            if evaluation.pair_outcomes[pair].score is not None
+        ]
+        if len(scores) == len(modality_pairs):
+            overall_score = round(sum(scores) / len(scores), 4)
+
+    reasons = list(dict.fromkeys(evaluation.reasons))
+    limitations = list(evaluation.limitations)
+    issues = list(dict.fromkeys(finding.message for finding in evaluation.findings))
+    if not config.enable_cross_modal:
+        if "cross_modal_disabled" not in reasons:
+            reasons.append("cross_modal_disabled")
+        message = "Cross-modal alignment is disabled in the request config."
+        if message not in issues:
+            issues.append(message)
+        if message not in limitations:
+            limitations.append(message)
+    elif not enabled_checks and "no_cross_modal_pairs" not in reasons:
+        reasons.append("no_cross_modal_pairs")
+
+    recommendations: list[str] = []
+    if not config.enable_cross_modal:
+        recommendations.append(
+            "Enable enable_cross_modal and at least one supported modality pair "
+            "to evaluate cross-modal alignment."
+        )
+    if config.enable_audio_text and "audio_text_unsupported" in reasons:
+        recommendations.append(
+            "Audio-text alignment is not implemented; disable enable_audio_text."
+        )
+    if "model_not_available" in reasons:
+        recommendations.append(
+            "Download and cache the CLIP ONNX model from the alignment models page; "
+            "uncached models are never downloaded automatically."
+        )
+    if "missing_dependency" in reasons:
+        recommendations.append(
+            "Install the missing runtime dependency (onnxruntime for vision-tactile "
+            "or scipy for action-vision) before rerunning."
+        )
+    if "tactile_evidence_unavailable" in reasons:
+        recommendations.append(
+            "Provide real tactile frames and timestamps through a dataset adapter "
+            "implementing read_alignment_tactile_evidence."
+        )
+    if any(
+        reason
+        in {
+            "video_evidence_unavailable",
+            "video_missing",
+            "video_timing_unavailable",
+            "decode_failed",
+            "invalid_alignment_evidence",
+        }
+        for reason in reasons
+    ):
+        recommendations.append(
+            "Declare decodable video files with video_start_seconds/video_end_seconds "
+            "and provide finite, monotonic real evidence."
+        )
+
+    return {
+        "status": status,
+        "project_id": request.project_id,
+        "episode_index": request.episode_index,
+        "modality_pairs": modality_pairs,
+        "enabled_pairs": enabled_checks,
+        "unavailable_pairs": unavailable_pairs,
+        "results": results,
+        "overall_score": overall_score,
+        "issues": issues,
+        "recommendations": recommendations,
+        "limitations": list(dict.fromkeys(limitations)),
+        "reasons": reasons,
+        "available_checks": evaluation.available_checks,
+        "unavailable_checks": evaluation.unavailable_checks,
+        "parameters": evaluation.parameters,
+    }
 
 
 class StartOpenDatasetRequest(BaseModel):
@@ -1811,14 +1963,6 @@ def create_app(
 
     # ── 多模态对齐 API ─────────────────────────────────────────────────
 
-    _aligner: CrossModalAligner | None = None
-
-    def _get_aligner() -> CrossModalAligner:
-        nonlocal _aligner
-        if _aligner is None:
-            _aligner = CrossModalAligner()
-        return _aligner
-
     @app.get("/api/alignment/models")
     def list_alignment_models() -> dict:
         """列出所有可用的对齐模型及其安装状态"""
@@ -1908,48 +2052,34 @@ def create_app(
         }
 
     @app.post("/api/alignment/cross-modal")
-    def run_cross_modal_alignment(request: dict) -> dict:
-        """运行跨模态对齐
+    def run_cross_modal_alignment(request: CrossModalAlignmentRequest) -> dict:
+        """Evaluate cross-modal alignment from a project's declared real evidence.
 
         请求体:
         {
+            "project_id": "<project id>",
             "episode_index": 0,
             "config": { "enable_vision_tactile": true, ... }
         }
-        注意: 实际的视频帧和触觉帧通过文件路径传递
+
+        Unknown fields, undeclared paths and invalid config values are rejected
+        with validation errors before evaluation. The response has an explicit
+        ``status`` of ``"success"`` (all enabled checks computed from real
+        evidence), ``"partial"`` (some enabled pairs computed and reported with
+        limitations/reasons for the rest) or ``"unavailable"`` (no enabled check
+        could run, cross-modal alignment is disabled, or no pair is enabled).
+        ``overall_score`` is only present when ``status`` is ``"success"``.
         """
-        config_dict = request.get("config", {})
-        config = CrossModalConfig(**config_dict)
-        aligner = _get_aligner()
-        aligner.config = config
-
-        # 模拟结果（实际使用时需要传入真实帧数据）
-        report = MultiModalAlignmentReport(
-            episode_index=request.get("episode_index", 0),
-            modality_pairs=[],
-            results={},
-            overall_score=0.0,
-            issues=["请通过清洗流水线运行完整的多模态对齐"],
-            recommendations=["在清洗配置中启用 multimodal_alignment 阶段"],
-        )
-
-        return {
-            "episode_index": report.episode_index,
-            "modality_pairs": report.modality_pairs,
-            "overall_score": report.overall_score,
-            "issues": report.issues,
-            "recommendations": report.recommendations,
-            "results": {
-                key: {
-                    "source_count": r.source_count,
-                    "target_count": r.target_count,
-                    "mean_similarity": r.mean_similarity,
-                    "alignment_score": r.alignment_score,
-                    "matched_pairs": r.matched_pairs[:20],
-                }
-                for key, r in report.results.items()
-            },
-        }
+        config = MultiModalAlignmentConfig(**request.config.model_dump())
+        try:
+            evaluation = service.evaluate_multimodal_alignment(
+                request.project_id,
+                request.episode_index,
+                config,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return _cross_modal_alignment_response(request, config, evaluation)
 
     @app.get("/api/alignment/config")
     def get_alignment_config() -> dict:

@@ -121,7 +121,7 @@
         </Row>
       </Form>
       <Alert type="info" show-icon :title="copy.alignment.crossModalDesc" />
-      <p>Cross-modal alignment runs as part of the Dataset QC pipeline.</p>
+      <p>{{ copy.alignment.crossModalLocalOnly }}</p>
     </Card>
     <section v-else>
       <p>{{ copy.alignment.modelsDesc }}</p>
