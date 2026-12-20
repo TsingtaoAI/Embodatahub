@@ -48,3 +48,5 @@ class EpisodeFrame(BaseModel):
     timestamp: float
     observation_state: list[float]
     action: list[float]
+    # 传感器观测(如 IMU/Odometry)不能冒充 observation.state 或 action, 单独承载。
+    sensor_observations: dict[str, list[float]] = Field(default_factory=dict)

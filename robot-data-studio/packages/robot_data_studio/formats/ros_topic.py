@@ -56,8 +56,45 @@ def float_multi_array_vector(message: Any) -> list[float]:
     return _as_float_list(getattr(message, "data", None) or [])
 
 
+def _xyz_vector(message: Any, attribute: str) -> list[float]:
+    vector = getattr(message, attribute, None)
+    if vector is None:
+        return []
+    return _as_float_list([vector.x, vector.y, vector.z])
+
+
+def imu_vector(message: Any) -> list[float]:
+    """IMU 的完整运动学向量: 姿态四元数、角速度、线加速度。"""
+    orientation = getattr(message, "orientation", None)
+    if orientation is None:
+        return []
+    values = _as_float_list(
+        [orientation.x, orientation.y, orientation.z, orientation.w]
+    )
+    values.extend(_xyz_vector(message, "angular_velocity"))
+    values.extend(_xyz_vector(message, "linear_acceleration"))
+    return values if len(values) == 10 else []
+
+
+def odometry_vector(message: Any) -> list[float]:
+    """Odometry 的完整运动学向量: 位置、姿态四元数、线速度、角速度。"""
+    pose_with_covariance = getattr(message, "pose", None)
+    twist_with_covariance = getattr(message, "twist", None)
+    pose = getattr(pose_with_covariance, "pose", None) if pose_with_covariance else None
+    twist = getattr(twist_with_covariance, "twist", None) if twist_with_covariance else None
+    position = getattr(pose, "position", None) if pose else None
+    orientation = getattr(pose, "orientation", None) if pose else None
+    if position is None or orientation is None or twist is None:
+        return []
+    values = _as_float_list([position.x, position.y, position.z])
+    values.extend(_as_float_list([orientation.x, orientation.y, orientation.z, orientation.w]))
+    values.extend(_xyz_vector(twist, "linear"))
+    values.extend(_xyz_vector(twist, "angular"))
+    return values if len(values) == 13 else []
+
+
 # 键是 schema 短名。只收这一组「本身就是定长向量」的消息类型: 别的类型要么需要专门的
-# 语义解读(轨迹、位姿), 要么根本没有动作含义, 硬套只会产出垃圾帧。
+# 语义解读, 要么根本没有动作含义, 硬套只会产出垃圾帧。
 VECTOR_EXTRACTORS: dict[str, Callable[[Any], list[float]]] = {
     "JointState": joint_state_vector,
     "JointTrajectory": joint_trajectory_vector,
@@ -66,9 +103,38 @@ VECTOR_EXTRACTORS: dict[str, Callable[[Any], list[float]]] = {
     "Float32MultiArray": float_multi_array_vector,
 }
 
+# rosbag2 额外支持传感器观测。这里单独列出, 避免 MCAP 等共享 VECTOR_EXTRACTORS 的
+# 适配器把 IMU/Odometry 自动当成指令动作。
+ROSBAG2_VECTOR_EXTRACTORS: dict[str, Callable[[Any], list[float]]] = {
+    **VECTOR_EXTRACTORS,
+    "Imu": imu_vector,
+    "Odometry": odometry_vector,
+}
+
+# 向量布局必须随元数据一起暴露: 传感器观测没有通用动作语义, 不写清分量顺序就无法复用。
+VECTOR_LAYOUTS: dict[str, tuple[str, ...]] = {
+    "Imu": (
+        "orientation.x", "orientation.y", "orientation.z", "orientation.w",
+        "angular_velocity.x", "angular_velocity.y", "angular_velocity.z",
+        "linear_acceleration.x", "linear_acceleration.y", "linear_acceleration.z",
+    ),
+    "Odometry": (
+        "pose.pose.position.x", "pose.pose.position.y", "pose.pose.position.z",
+        "pose.pose.orientation.x", "pose.pose.orientation.y", "pose.pose.orientation.z",
+        "pose.pose.orientation.w", "twist.twist.linear.x", "twist.twist.linear.y",
+        "twist.twist.linear.z", "twist.twist.angular.x", "twist.twist.angular.y",
+        "twist.twist.angular.z",
+    ),
+}
+
+# 这些 schema 是传感器观测, 即使单独出现也不能把同一路数据当成指令动作。
+OBSERVATION_ONLY_SCHEMAS = frozenset({"Imu", "Odometry"})
+
 IMAGE_SCHEMAS = frozenset({"Image", "CompressedImage"})
 
-STATE_TOPIC_HINTS = re.compile(r"joint_state|/state|observation|proprio|feedback", re.IGNORECASE)
+STATE_TOPIC_HINTS = re.compile(
+    r"joint_state|/state|observation|proprio|feedback|imu|odom", re.IGNORECASE
+)
 ACTION_TOPIC_HINTS = re.compile(r"cmd|command|action|target|traj|jog|setpoint", re.IGNORECASE)
 
 

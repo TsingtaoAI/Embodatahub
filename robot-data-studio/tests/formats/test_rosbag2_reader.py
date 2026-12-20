@@ -21,6 +21,10 @@ JOINT_STATE_TOPIC = "/joint_states"
 JOINT_STATE_TYPE = "sensor_msgs/msg/JointState"
 TWIST_TOPIC = "/arm_controller/command"
 TWIST_TYPE = "geometry_msgs/msg/Twist"
+IMU_TOPIC = "/device_0/sensor_2/Gyro_0/imu/data"
+IMU_TYPE = "sensor_msgs/msg/Imu"
+ODOM_TOPIC = "/odom"
+ODOM_TYPE = "nav_msgs/msg/Odometry"
 
 JOINT_STATE_DEF = """std_msgs/Header header
 string[] name
@@ -38,6 +42,68 @@ MSG: builtin_interfaces/Time
 int32 sec
 uint32 nanosec
 """
+
+
+def imu_payload(
+    *,
+    orientation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0),
+    angular: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    linear: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> bytes:
+    out = io.BytesIO()
+    writer = CdrWriter(out)
+    writer.write_int32(0)
+    writer.write_uint32(0)
+    writer.write_string("imu")
+    for value in orientation:
+        writer.write_float64(value)
+    writer.write_float64_array([0.0] * 9)
+    for value in angular:
+        writer.write_float64(value)
+    writer.write_float64_array([0.0] * 9)
+    for value in linear:
+        writer.write_float64(value)
+    writer.write_float64_array([0.0] * 9)
+    return out.getvalue()
+
+
+def odometry_payload(
+    *,
+    position: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    linear: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    angular: tuple[float, float, float] = (0.0, 0.0, 0.0),
+) -> bytes:
+    out = io.BytesIO()
+    writer = CdrWriter(out)
+    writer.write_int32(0)
+    writer.write_uint32(0)
+    writer.write_string("map")
+    writer.write_string("base_link")
+    for value in position:
+        writer.write_float64(value)
+    writer.write_float64_array([0.1, 0.2, 0.3, 0.4])
+    writer.write_float64_array([0.0] * 36)
+    for value in linear:
+        writer.write_float64(value)
+    for value in angular:
+        writer.write_float64(value)
+    writer.write_float64_array([0.0] * 36)
+    return out.getvalue()
+
+
+def imu_series(
+    frames: int, *, start_ns: int = 1_000_000_000, period_ns: int = 100_000_000
+) -> list[tuple[int, bytes]]:
+    return [
+        (
+            start_ns + index * period_ns,
+            imu_payload(
+                angular=(float(index), float(index) * 2, 0.0),
+                linear=(0.0, 0.0, float(index)),
+            ),
+        )
+        for index in range(frames)
+    ]
 
 
 def joint_state_payload(positions: list[float]) -> bytes:
@@ -291,6 +357,167 @@ def test_action_falls_back_to_the_state_topic(tmp_path: Path) -> None:
     assert adapter.metadata().features["action"]["topic"] == JOINT_STATE_TOPIC
 
 
+def test_imu_only_bag_exposes_sensor_observations_without_fabricating_action(
+    tmp_path: Path,
+) -> None:
+    bag = write_bag(
+        tmp_path / "imu_only.db3",
+        topics=[(IMU_TOPIC, IMU_TYPE)],
+        series={IMU_TOPIC: imu_series(6)},
+    )
+    adapter = Rosbag2DatasetAdapter(bag)
+
+    metadata = adapter.metadata()
+    assert metadata.scalar_keys == []
+    semantics = metadata.features["rosbag2.signal_semantics"]
+    assert semantics["resolved_mode"] == "observation_only"
+    assert semantics["action_topic"] is None
+    assert semantics["action_source"] == "none"
+    sensor = metadata.features["rosbag2.sensor_observations"]
+    assert sensor["topic"] == IMU_TOPIC
+    assert sensor["shape"] == [10]
+    assert sensor["components"][:4] == [
+        "orientation.x",
+        "orientation.y",
+        "orientation.z",
+        "orientation.w",
+    ]
+    assert sensor["components"][4:] == [
+        "angular_velocity.x",
+        "angular_velocity.y",
+        "angular_velocity.z",
+        "linear_acceleration.x",
+        "linear_acceleration.y",
+        "linear_acceleration.z",
+    ]
+    assert "observation.state" not in metadata.features
+    assert "action" not in metadata.features
+
+    frames = adapter.read_episode_frames(0)
+    assert len(frames) == 6
+    assert frames[2].observation_state == []
+    assert frames[2].action == []
+    assert frames[2].sensor_observations[IMU_TOPIC][4:7] == [2.0, 4.0, 0.0]
+
+
+def test_odometry_only_bag_decodes_full_kinematic_vector(tmp_path: Path) -> None:
+    bag = write_bag(
+        tmp_path / "odom_only.db3",
+        topics=[(ODOM_TOPIC, ODOM_TYPE)],
+        series={
+            ODOM_TOPIC: [
+                (
+                    1_000_000_000 + index * 100_000_000,
+                    odometry_payload(
+                        position=(float(index), 0.0, 0.0),
+                        linear=(float(index) * 2, 0.0, 0.0),
+                    ),
+                )
+                for index in range(4)
+            ]
+        },
+    )
+    adapter = Rosbag2DatasetAdapter(bag)
+
+    metadata = adapter.metadata()
+    assert metadata.scalar_keys == []
+    assert metadata.features["rosbag2.signal_semantics"]["resolved_mode"] == "observation_only"
+    sensor = metadata.features["rosbag2.sensor_observations"]
+    assert sensor["shape"] == [13]
+    assert sensor["components"][0] == "pose.pose.position.x"
+    assert sensor["components"][-1] == "twist.twist.angular.z"
+
+    frames = adapter.read_episode_frames(0)
+    vector = frames[2].sensor_observations[ODOM_TOPIC]
+    assert vector[:3] == [2.0, 0.0, 0.0]
+    assert vector[7:10] == [4.0, 0.0, 0.0]
+
+
+def test_explicit_signal_mode_overrides_schema_inference(tmp_path: Path) -> None:
+    imu_bag = write_bag(
+        tmp_path / "imu_as_state.db3",
+        topics=[(IMU_TOPIC, IMU_TYPE)],
+        series={IMU_TOPIC: imu_series(3)},
+    )
+    save_rosbag2_field_mapping(
+        imu_bag, Rosbag2FieldMapping(state_topic=IMU_TOPIC, signal_mode="state_action")
+    )
+    adapter = Rosbag2DatasetAdapter(imu_bag)
+
+    assert adapter.metadata().scalar_keys == ["observation.state", "action"]
+    assert adapter.metadata().features["rosbag2.signal_semantics"]["resolved_mode"] == (
+        "state_action"
+    )
+    frames = adapter.read_episode_frames(0)
+    assert frames[1].action == frames[1].observation_state
+    assert frames[1].sensor_observations == {}
+
+    joint_bag = write_bag(
+        tmp_path / "joint_as_sensor.db3",
+        topics=[(JOINT_STATE_TOPIC, JOINT_STATE_TYPE)],
+        series={JOINT_STATE_TOPIC: joint_series(3)},
+    )
+    save_rosbag2_field_mapping(
+        joint_bag,
+        Rosbag2FieldMapping(
+            state_topic=JOINT_STATE_TOPIC, signal_mode="observation_only"
+        ),
+    )
+    joint_adapter = Rosbag2DatasetAdapter(joint_bag)
+    assert joint_adapter.metadata().scalar_keys == []
+    joint_frames = joint_adapter.read_episode_frames(0)
+    assert joint_frames[1].observation_state == []
+    assert joint_frames[1].action == []
+    assert joint_frames[1].sensor_observations[JOINT_STATE_TOPIC] == [1.0, 2.0]
+
+
+def test_mixed_bag_prefers_joint_state_unless_observation_only_is_explicit(
+    tmp_path: Path,
+) -> None:
+    bag = write_bag(
+        tmp_path / "mixed.db3",
+        topics=[(IMU_TOPIC, IMU_TYPE), (JOINT_STATE_TOPIC, JOINT_STATE_TYPE)],
+        series={IMU_TOPIC: imu_series(3), JOINT_STATE_TOPIC: joint_series(3)},
+    )
+    adapter = Rosbag2DatasetAdapter(bag)
+
+    semantics = adapter.metadata().features["rosbag2.signal_semantics"]
+    assert semantics["state_topic"] == JOINT_STATE_TOPIC
+    assert semantics["resolved_mode"] == "state_action"
+    frames = adapter.read_episode_frames(0)
+    assert frames[1].observation_state == [1.0, 2.0]
+    assert frames[1].action == [1.0, 2.0]
+    assert frames[1].sensor_observations == {}
+
+    save_rosbag2_field_mapping(
+        bag, Rosbag2FieldMapping(signal_mode="observation_only")
+    )
+    sensor_adapter = Rosbag2DatasetAdapter(bag)
+    sensor_semantics = sensor_adapter.metadata().features["rosbag2.signal_semantics"]
+    assert sensor_semantics["state_topic"] == IMU_TOPIC
+    assert sensor_semantics["resolved_mode"] == "observation_only"
+    assert sensor_adapter.read_episode_frames(0)[1].sensor_observations[IMU_TOPIC]
+
+
+def test_action_topic_conflicts_with_observation_only_mode(tmp_path: Path) -> None:
+    bag = write_bag(
+        tmp_path / "conflict.db3",
+        topics=[(IMU_TOPIC, IMU_TYPE), (TWIST_TOPIC, TWIST_TYPE)],
+        series={IMU_TOPIC: imu_series(3)},
+    )
+    save_rosbag2_field_mapping(
+        bag,
+        Rosbag2FieldMapping(
+            state_topic=IMU_TOPIC,
+            action_topic=TWIST_TOPIC,
+            signal_mode="observation_only",
+        ),
+    )
+
+    with pytest.raises(NotRosbag2Profile, match="action_topic"):
+        Rosbag2DatasetAdapter(bag)
+
+
 def test_topics_are_matched_by_name_hints(tmp_path: Path) -> None:
     bag = write_bag(
         tmp_path / "run_0.db3",
@@ -451,6 +678,8 @@ def test_float_multi_array_action_decodes_data(tmp_path: Path) -> None:
         "geometry_msgs/msg/Twist",
         "std_msgs/msg/Float64MultiArray",
         "std_msgs/msg/Float32MultiArray",
+        "sensor_msgs/msg/Imu",
+        "nav_msgs/msg/Odometry",
     ],
 )
 def test_builtin_standard_definitions_build_decoders(tmp_path: Path, type_name: str) -> None:

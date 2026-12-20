@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 import yaml
@@ -24,8 +24,10 @@ from robot_data_studio.formats.ros_topic import (
     ACTION_TOPIC_HINTS,
     DEFAULT_MAX_FRAMES,
     IMAGE_SCHEMAS,
+    OBSERVATION_ONLY_SCHEMAS,
+    ROSBAG2_VECTOR_EXTRACTORS,
     STATE_TOPIC_HINTS,
-    VECTOR_EXTRACTORS,
+    VECTOR_LAYOUTS,
     EpisodeTimeline,
     build_episode_timeline,
     episode_bounds,
@@ -94,6 +96,62 @@ uint32 size
 uint32 stride
 """
 
+_GEOMETRY_DEFINITION = """
+================================================================================
+MSG: geometry_msgs/Quaternion
+float64 x
+float64 y
+float64 z
+float64 w
+
+================================================================================
+MSG: geometry_msgs/Vector3
+float64 x
+float64 y
+float64 z
+
+================================================================================
+MSG: geometry_msgs/Point
+float64 x
+float64 y
+float64 z
+"""
+
+_IMU_DEFINITION = f"""std_msgs/Header header
+geometry_msgs/Quaternion orientation
+float64[9] orientation_covariance
+geometry_msgs/Vector3 angular_velocity
+float64[9] angular_velocity_covariance
+geometry_msgs/Vector3 linear_acceleration
+float64[9] linear_acceleration_covariance
+{_HEADER_DEFINITION}{_GEOMETRY_DEFINITION}"""
+
+_ODOMETRY_DEFINITION = f"""std_msgs/Header header
+string child_frame_id
+geometry_msgs/PoseWithCovariance pose
+geometry_msgs/TwistWithCovariance twist
+{_HEADER_DEFINITION}{_GEOMETRY_DEFINITION}
+================================================================================
+MSG: geometry_msgs/PoseWithCovariance
+geometry_msgs/Pose pose
+float64[36] covariance
+
+================================================================================
+MSG: geometry_msgs/Pose
+geometry_msgs/Point position
+geometry_msgs/Quaternion orientation
+
+================================================================================
+MSG: geometry_msgs/TwistWithCovariance
+geometry_msgs/Twist twist
+float64[36] covariance
+
+================================================================================
+MSG: geometry_msgs/Twist
+geometry_msgs/Vector3 linear
+geometry_msgs/Vector3 angular
+"""
+
 STANDARD_ROS2_DEFINITIONS: dict[str, str] = {
     "sensor_msgs/msg/JointState": f"""std_msgs/Header header
 string[] name
@@ -145,6 +203,10 @@ float32[] data
     "std_msgs/Float32MultiArray": f"""std_msgs/MultiArrayLayout layout
 float32[] data
 {_MULTI_ARRAY_DEFINITION}""",
+    "sensor_msgs/msg/Imu": _IMU_DEFINITION,
+    "sensor_msgs/Imu": _IMU_DEFINITION,
+    "nav_msgs/msg/Odometry": _ODOMETRY_DEFINITION,
+    "nav_msgs/Odometry": _ODOMETRY_DEFINITION,
 }
 
 
@@ -161,12 +223,18 @@ def rosbag2_fieldmap_path(root: str | Path) -> Path:
 
 
 class Rosbag2FieldMapping(BaseModel):
-    """rosbag2 的字段映射, 以 sidecar 存放, 绝不改动原始录包。"""
+    """rosbag2 的字段映射, 以 sidecar 存放, 绝不改动原始录包。
+
+    ``signal_mode`` 决定数值话题的语义: ``infer`` 按 schema 推断(传感器观测不会
+    被当成指令), ``state_action`` 强制旧式的 state/action 配对,
+    ``observation_only`` 明确声明只有传感器观测、没有动作。
+    """
 
     version: int = 1
     episode_glob: str = DEFAULT_EPISODE_GLOB
     state_topic: str | None = None
     action_topic: str | None = None
+    signal_mode: Literal["infer", "state_action", "observation_only"] = "infer"
     fps: float | None = Field(default=None, gt=0)
     robot_type: str = "unknown"
     max_frames: int = Field(default=DEFAULT_MAX_FRAMES, gt=0)
@@ -799,12 +867,29 @@ class Rosbag2DatasetAdapter:
                     f"{declared['type']!r} but SQLite has {actual.type!r} in {context}"
                 )
 
-    def _resolve_topics(self, unit: _EpisodeUnit, info: _UnitInfo) -> tuple[_Topic, _Topic]:
+    def _observation_only_topics(self, state: _Topic) -> bool:
+        mapping = self.mapping
+        if mapping and mapping.action_topic:
+            if mapping.signal_mode == "observation_only":
+                raise NotRosbag2Profile(
+                    "action_topic cannot be combined with signal_mode='observation_only'"
+                )
+            return False
+        mode = mapping.signal_mode if mapping else "infer"
+        if mode == "observation_only":
+            return True
+        if mode == "state_action":
+            return False
+        return short_schema_name(state.type) in OBSERVATION_ONLY_SCHEMAS
+
+    def _resolve_topics(
+        self, unit: _EpisodeUnit, info: _UnitInfo
+    ) -> tuple[_Topic, _Topic | None]:
         candidates = sorted(
             (
                 topic
                 for topic in info.topics.values()
-                if short_schema_name(topic.type) in VECTOR_EXTRACTORS
+                if short_schema_name(topic.type) in ROSBAG2_VECTOR_EXTRACTORS
                 and topic.message_count > 0
             ),
             key=lambda topic: topic.name,
@@ -844,16 +929,54 @@ class Rosbag2DatasetAdapter:
             )
             return by_name or next((item for item in candidates if item is not exclude), None)
 
-        state = resolve(mapping.state_topic if mapping else None, STATE_TOPIC_HINTS, None)
+        def resolve_state() -> _Topic | None:
+            configured = mapping.state_topic if mapping else None
+            if configured:
+                return resolve(configured, STATE_TOPIC_HINTS, None)
+            prefer_observation = bool(
+                mapping and mapping.signal_mode == "observation_only"
+            )
+            preferred = [
+                item
+                for item in candidates
+                if STATE_TOPIC_HINTS.search(item.name)
+                and (
+                    short_schema_name(item.type) in OBSERVATION_ONLY_SCHEMAS
+                    if prefer_observation
+                    else short_schema_name(item.type) not in OBSERVATION_ONLY_SCHEMAS
+                )
+            ]
+            return preferred[0] if preferred else resolve(None, STATE_TOPIC_HINTS, None)
+
+        state = resolve_state()
         if state is None:
             raise NotRosbag2Profile(f"No state topic found in {path}")
-        if mapping and mapping.action_topic:
+        if self._observation_only_topics(state):
+            action = None
+        elif mapping and mapping.action_topic:
             action = resolve(mapping.action_topic, ACTION_TOPIC_HINTS, None)
         else:
-            action = resolve(None, ACTION_TOPIC_HINTS, state) or state
-        assert action is not None
+            action = next(
+                (
+                    item
+                    for item in candidates
+                    if item is not state
+                    and ACTION_TOPIC_HINTS.search(item.name)
+                    and short_schema_name(item.type) not in OBSERVATION_ONLY_SCHEMAS
+                ),
+                None,
+            ) or next(
+                (
+                    item
+                    for item in candidates
+                    if item is not state
+                    and short_schema_name(item.type) not in OBSERVATION_ONLY_SCHEMAS
+                ),
+                state,
+            )
         for topic in (state, action):
-            self._decoder_for(unit, topic)
+            if topic is not None:
+                self._decoder_for(unit, topic)
         return state, action
 
     def _count_in_window(
@@ -891,16 +1014,20 @@ class Rosbag2DatasetAdapter:
             raise NotRosbag2Profile(
                 f"Topic {state.name!r} carries no messages in {unit.segments[0]}"
             )
-        if action.first_ns is None or action.last_ns is None:
+        if action is not None and (action.first_ns is None or action.last_ns is None):
             raise NotRosbag2Profile(
                 f"Topic {action.name!r} carries no messages in {unit.segments[0]}"
             )
+        action_bounds = (
+            (action.first_ns, action.last_ns) if action is not None
+            else (state.first_ns, state.last_ns)
+        )
         start_ns, end_ns = episode_bounds(
             (state.first_ns, state.last_ns),
-            (action.first_ns, action.last_ns),
+            action_bounds,
         )
         state_count = self._count_in_window(unit, state, start_ns, end_ns)
-        if action.name == state.name and action.type == state.type:
+        if action is None or (action.name == state.name and action.type == state.type):
             action_count = state_count
         else:
             action_count = self._count_in_window(unit, action, start_ns, end_ns)
@@ -1005,7 +1132,7 @@ class Rosbag2DatasetAdapter:
             ) from error
 
     def _read_series(self, unit: _EpisodeUnit, topic: _Topic) -> tuple[list[int], list[list[float]]]:
-        extractor = VECTOR_EXTRACTORS[short_schema_name(topic.type)]
+        extractor = ROSBAG2_VECTOR_EXTRACTORS[short_schema_name(topic.type)]
         decoder = self._decoder_for(unit, topic)
         samples: list[tuple[int, list[float]]] = []
         for segment in unit.segments:
@@ -1098,16 +1225,45 @@ class Rosbag2DatasetAdapter:
         first_unit = self._units[0]
         info = self._unit_info(first_unit)
         state, action = self._resolve_topics(first_unit, info)
-        features["observation.state"] = {
-            "dtype": "float32",
-            "topic": state.name,
-            "schema": state.type,
+        declared_mode = self.mapping.signal_mode if self.mapping else "infer"
+        features["rosbag2.signal_semantics"] = {
+            "declared_mode": declared_mode,
+            "resolved_mode": "observation_only" if action is None else "state_action",
+            "state_topic": state.name,
+            "state_schema": state.type,
+            "action_topic": action.name if action is not None else None,
+            "action_source": (
+                "none" if action is None
+                else "state_topic" if action.name == state.name
+                else "topic"
+            ),
         }
-        features["action"] = {
-            "dtype": "float32",
-            "topic": action.name,
-            "schema": action.type,
-        }
+        if action is None:
+            components = VECTOR_LAYOUTS.get(short_schema_name(state.type), ())
+            features["rosbag2.sensor_observations"] = {
+                "dtype": "float32",
+                "topic": state.name,
+                "schema": state.type,
+                "semantics": "sensor_observation",
+                "shape": [len(components)] if components else [],
+                "components": list(components),
+            }
+        else:
+            features["observation.state"] = {
+                "dtype": "float32",
+                "topic": state.name,
+                "schema": state.type,
+            }
+            features["action"] = {
+                "dtype": "float32",
+                "topic": action.name,
+                "schema": action.type,
+            }
+            for key, topic in (("observation.state", state), ("action", action)):
+                components = VECTOR_LAYOUTS.get(short_schema_name(topic.type), ())
+                if components:
+                    features[key]["shape"] = [len(components)]
+                    features[key]["components"] = list(components)
         images: set[str] = set()
         for unit in self._units:
             unit_info = self._unit_info(unit)
@@ -1124,6 +1280,10 @@ class Rosbag2DatasetAdapter:
     def metadata(self) -> DatasetMetadata:
         episodes = self.list_episodes()
         fps = self._episode_shape(self._units[0])[1]
+        features = self._features()
+        scalar_keys = [
+            key for key in ("observation.state", "action") if key in features
+        ]
         return DatasetMetadata(
             path=str(self.root),
             format=self.format_id,
@@ -1133,8 +1293,8 @@ class Rosbag2DatasetAdapter:
             total_frames=sum(episode.length for episode in episodes),
             fps=fps,
             video_keys=[],
-            scalar_keys=["observation.state", "action"],
-            features=self._features(),
+            scalar_keys=scalar_keys,
+            features=features,
         )
 
     def list_episodes(self, limit: int | None = None) -> list[EpisodeSummary]:
@@ -1169,21 +1329,28 @@ class Rosbag2DatasetAdapter:
         info = self._unit_info(unit)
         state, action = self._resolve_topics(unit, info)
         state_times, state_values = self._read_series(unit, state)
-        if action.name == state.name and action.type == state.type:
+        if action is None:
+            action_times, action_values = [], []
+        elif action.name == state.name and action.type == state.type:
             action_times, action_values = state_times, state_values
         else:
             action_times, action_values = self._read_series(unit, action)
         step_ns = 1e9 / timeline.fps
-        return [
-            EpisodeFrame(
-                frame_index=index,
-                timestamp=round(index / timeline.fps, 6),
-                observation_state=hold(
-                    state_times, state_values, timeline.start_ns + index * step_ns
-                ),
-                action=hold(
-                    action_times, action_values, timeline.start_ns + index * step_ns
-                ),
+        frames: list[EpisodeFrame] = []
+        for index in range(timeline.length):
+            at_ns = timeline.start_ns + index * step_ns
+            sensor_observations: dict[str, list[float]] = {}
+            if action is None:
+                sensor_observations[state.name] = hold(state_times, state_values, at_ns)
+            frames.append(
+                EpisodeFrame(
+                    frame_index=index,
+                    timestamp=round(index / timeline.fps, 6),
+                    observation_state=[] if action is None else hold(
+                        state_times, state_values, at_ns
+                    ),
+                    action=[] if action is None else hold(action_times, action_values, at_ns),
+                    sensor_observations=sensor_observations,
+                )
             )
-            for index in range(timeline.length)
-        ]
+        return frames
