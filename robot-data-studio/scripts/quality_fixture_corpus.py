@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from robot_data_studio.quality.check_runner import EpisodeCheckData
+from robot_data_studio.quality.check_runner import EpisodeCheckData, SignalDeclaration
 from robot_data_studio.quality.checks import (
     CameraFrameSample,
     CameraIdentityReference,
@@ -1112,6 +1112,16 @@ def episode_check_data(episode: FixtureEpisode) -> EpisodeCheckData:
         },
         camera_spans={camera: episode.video_span_seconds for camera in episode.camera_frames},
         freeze=None,
+        signal_declarations={
+            "observation.state": SignalDeclaration(
+                unit=episode.unit,
+                axis=episode.axis,
+                extrinsic=episode.extrinsic,
+            ),
+            "action": SignalDeclaration(),
+        },
+        instruction_language=episode.language,
+        instruction_task_type=episode.task_type,
     )
 
 
@@ -1347,23 +1357,6 @@ UNVERIFIED_NOTES: tuple[dict[str, str], ...] = (
         "reason": (
             "The eight-dimension standard text and thresholds are not verified here; this "
             "report makes no conformity claim."
-        ),
-    },
-    {
-        "target": "instruction language and task type in the service path",
-        "reason": (
-            "Declared language and task type are supplied by the fixtures only. The dataset "
-            "model exposes no such declared metadata, so DatasetFilterService reports these "
-            "checks indeterminate or unavailable instead of inferring them."
-        ),
-    },
-    {
-        "target": "unit, axis and extrinsic declarations in the service path",
-        "reason": (
-            "Declared unit, axis and extrinsic values are supplied by the fixtures only. "
-            "The dataset model exposes no per-field declaration source, so the service "
-            "compares no declarations and reports indeterminate or field_metadata_missing "
-            "instead of inventing them."
         ),
     },
     {

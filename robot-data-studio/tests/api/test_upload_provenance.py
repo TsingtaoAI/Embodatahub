@@ -141,6 +141,7 @@ def test_v2_sidecar_is_not_read_as_v1_provenance(tmp_path: Path) -> None:
         json.dumps(
             {
                 "schema_version": "2.0",
+                "profile": "rds-repo-owned-v2",
                 "asset_type": "dataset",
                 "asset_id": "dataset",
                 "source": "synthetic",
@@ -157,13 +158,47 @@ def test_v2_sidecar_is_not_read_as_v1_provenance(tmp_path: Path) -> None:
     assert all(record["signal_derivations"] == {} for record in records)
 
 
-def test_v2_upload_rejected_with_contract_gap_and_rejection_audit(tmp_path: Path) -> None:
+def test_registered_v2_upload_is_bound_and_persisted(tmp_path: Path) -> None:
+    artifacts = tmp_path / "artifacts"
+    samples = tmp_path / "samples"
+    client = TestClient(create_app(artifact_root=artifacts, samples_dir=samples))
+    payload = _write_act_episode(tmp_path / "incoming-v2.hdf5").read_bytes()
+    document = {
+        "schema_version": "2.0",
+        "profile": "rds-repo-owned-v2",
+        "asset_type": "dataset",
+        "asset_id": "incoming-v2.hdf5",
+        "source": "synthetic",
+        "generators": [{"name": "g", "version": "1", "asset_refs": ["ds"]}],
+        "signals": [{"signal": "action", "derivation": "estimated"}],
+    }
+
+    response = client.post(
+        "/api/datasets/upload",
+        files={"file": ("incoming-v2.hdf5", payload, "application/octet-stream")},
+        data={"origin": "synthetic", "provenance_json": json.dumps(document)},
+    )
+
+    assert response.status_code == 200, response.text
+    service = ProjectService(artifacts)
+    project = service.create(response.json()["path"], format_hint="act_hdf5")
+    records = service.provenance_index(project.id)
+    assert [record["origin"] for record in records] == ["synthetic"]
+    assert records[0]["provenance_document"]["schema_version"] == "2.0"
+    assert records[0]["provenance_document"]["profile"] == "rds-repo-owned-v2"
+    assert list((artifacts / "uploads" / "provenance" / "profile-rejections").glob("*.json")) == []
+
+
+def test_unregistered_v2_upload_rejected_with_contract_gap_and_rejection_audit(
+    tmp_path: Path,
+) -> None:
     artifacts = tmp_path / "artifacts"
     samples = tmp_path / "samples"
     client = TestClient(create_app(artifact_root=artifacts, samples_dir=samples))
     payload = _write_act_episode(tmp_path / "incoming.hdf5").read_bytes()
     document = {
         "schema_version": "2.0",
+        "profile": "v2-appendix-c",
         "asset_type": "dataset",
         "asset_id": "incoming.hdf5",
         "source": "synthetic",
@@ -179,8 +214,8 @@ def test_v2_upload_rejected_with_contract_gap_and_rejection_audit(tmp_path: Path
 
     assert response.status_code == 400
     detail = response.json()["detail"]
-    assert "v2 provenance contract unavailable" in detail
-    assert "not registered" in detail
+    assert "v2 provenance profile is not registered" in detail
+    assert "rds-repo-owned-v2" in detail
     upload_provenance = artifacts / "uploads" / "provenance"
     assert list(upload_provenance.glob("*.json")) == []
     rejections = list((upload_provenance / "profile-rejections").glob("*.json"))

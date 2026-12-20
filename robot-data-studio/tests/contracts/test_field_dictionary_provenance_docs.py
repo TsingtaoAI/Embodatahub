@@ -57,9 +57,12 @@ def test_documented_v2_rejection_record_is_valid_and_states_contract_gap() -> No
     assert len(blocks) == 1
     typed = provenance.validate_provenance_profile_rejection(blocks[0])
     assert typed.profile == "v2"
-    assert typed.declaration == {"schema_version": "2.0"}
-    assert "v2 provenance contract unavailable" in typed.reason
-    assert "not registered" in typed.reason
+    assert typed.declaration == {
+        "schema_version": "2.0",
+        "profile": "v2-appendix-c",
+    }
+    assert "v2 provenance profile is not registered" in typed.reason
+    assert "rds-repo-owned-v2" in typed.reason
 
 
 def test_documented_action_source_view_matches_public_contract() -> None:

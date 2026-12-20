@@ -208,13 +208,57 @@ test('validateRdsOriginDeclaration rejects unclassified on new writes', async ()
     const validation = validateRdsOriginDeclaration({ origin: 'unclassified' });
     assert.equal(validation.valid, false);
     assert.ok(
-        validation.errors.some(
-            (error: string) => error.includes('origin'),
-        ),
+        validation.errors.some((error: string) => error.includes('origin')),
     );
 });
 
-test('v2 provenance profiles fail closed with an explicit contract gap', async () => {
+test('registered repo-owned v2 profile is accepted', async () => {
+    const { validateProvenanceDocument, validateMixedExportAudit } =
+        await validator;
+    const registeredDocument = {
+        schema_version: '2.0',
+        profile: 'rds-repo-owned-v2',
+        asset_type: 'dataset',
+        asset_id: 'v2-ds',
+        source: 'synthetic',
+        generators: [{ name: 'g', version: '1', asset_refs: ['v2-ds'] }],
+        signals: [{ signal: 'action', derivation: 'estimated' }],
+    };
+    const document = validateProvenanceDocument(registeredDocument);
+    assert.equal(document.valid, true, document.errors.join('; '));
+
+    const unknownField = validateProvenanceDocument({
+        ...registeredDocument,
+        appendix_c: { timestamp_basis: 'unverified' },
+    });
+    assert.equal(unknownField.valid, false);
+    assert.ok(
+        unknownField.errors.some((error: string) =>
+            error.includes('unknown field'),
+        ),
+    );
+
+    const audit = validateMixedExportAudit({
+        profile: 'rds-repo-owned-v2',
+        audit_id: 'audit-v2',
+        export_id: 'export-v2',
+        actor_id: 'user-42',
+        confirmed_at: '2026-12-20T10:30:00+08:00',
+        destination: 's3://exports/v2',
+        total_episodes: 1,
+        origin_counts: { real: 1, synthetic: 0, mixed: 0, unclassified: 0 },
+        selection_digest: 'd'.repeat(64),
+        origin_proportions: {
+            real: 1,
+            synthetic: 0,
+            mixed: 0,
+            unclassified: 0,
+        },
+    });
+    assert.equal(audit.valid, true, audit.errors.join('; '));
+});
+
+test('unregistered v2 profiles fail closed with an explicit contract gap', async () => {
     const { validateProvenanceDocument, validateMixedExportAudit } =
         await validator;
     const schemaDeclared = validateProvenanceDocument({
@@ -229,8 +273,8 @@ test('v2 provenance profiles fail closed with an explicit contract gap', async (
     assert.ok(
         schemaDeclared.errors.some(
             (error: string) =>
-                error.includes('v2 provenance contract unavailable') &&
-                error.includes('not registered'),
+                error.includes('v2 provenance profile is not registered') &&
+                error.includes('rds-repo-owned-v2'),
         ),
         schemaDeclared.errors.join('; '),
     );
@@ -246,15 +290,15 @@ test('v2 provenance profiles fail closed with an explicit contract gap', async (
     assert.equal(profileDeclared.valid, false);
     assert.ok(
         profileDeclared.errors.some((error: string) =>
-            error.includes('v2 provenance contract unavailable'),
+            error.includes('v2 provenance profile is not registered'),
         ),
     );
 
-    const audit = validateMixedExportAudit({ schema_version: '2.0' });
+    const audit = validateMixedExportAudit({ profile: 'v2-appendix-c' });
     assert.equal(audit.valid, false);
     assert.ok(
         audit.errors.some((error: string) =>
-            error.includes('v2 provenance contract unavailable'),
+            error.includes('v2 provenance profile is not registered'),
         ),
     );
 });
@@ -267,8 +311,8 @@ test('validateRdsOriginDeclaration rejects malformed provenanceSha256', async ()
     });
     assert.equal(invalid.valid, false);
     assert.ok(
-        invalid.errors.some(
-            (error: string) => error.includes('provenanceSha256'),
+        invalid.errors.some((error: string) =>
+            error.includes('provenanceSha256'),
         ),
     );
 

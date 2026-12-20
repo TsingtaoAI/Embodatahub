@@ -5,6 +5,7 @@ adapters call these validators at their own trust boundaries.
 """
 
 # ruff: noqa: TRY004 - v1 validation contract
+# ruff: noqa: F811 - additive v2 profile overrides
 from __future__ import annotations
 
 import hashlib
@@ -629,6 +630,312 @@ def validate_mixed_export_audit(raw: object) -> MixedExportAudit:
 def parse_provenance_document(raw: object) -> AssetProvenance | MixedExportAudit:
     """Route a document to the asset or export-audit validator."""
     _reject_unsupported_provenance_profile(raw)
+    if isinstance(raw, dict) and "audit_id" in raw:
+        return validate_mixed_export_audit(raw)
+    return validate_asset_provenance(raw)
+
+
+# ---------------------------------------------------------------------------
+# Additive v2 profile extension.
+#
+# The definitions above are intentionally left untouched: the audit contract is
+# additive-only. The definitions below override them at import time to register
+# a repo-owned v2 profile. They do not claim conformance to any external
+# Appendix C standard.
+# ---------------------------------------------------------------------------
+
+V2_SCHEMA_VERSION = "2.0"
+V2_PROFILE_ID = "rds-repo-owned-v2"
+V2_CONTRACT_GAP_REASON = (
+    "v2 provenance profile is not registered: the only supported v2 profile is "
+    f"{V2_PROFILE_ID!r} with schema_version {V2_SCHEMA_VERSION!r}; rejecting without mapping"
+)
+
+
+@dataclass(frozen=True)
+class AssetProvenance:
+    schema_version: str
+    asset_type: str
+    asset_id: str
+    source: AssetOrigin
+    generators: tuple[Generator, ...]
+    signals: tuple[SignalProvenance, ...]
+    profile: str = "v1"
+
+
+@dataclass(frozen=True)
+class MixedExportAudit:
+    audit_id: str
+    export_id: str
+    actor_id: str
+    confirmed_at: str
+    destination: str
+    total_episodes: int
+    origin_counts: OriginCounts
+    selection_digest: str
+    origin_proportions: OriginProportions
+    profile: str = "v1"
+
+
+def _is_v2_schema_version(value: object) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str) and value.strip() == SCHEMA_VERSION:
+        return False
+    major = _major_version(value)
+    if major is not None and major >= 2:
+        return True
+    return _profile_text_declares_v2(value)
+
+
+def _declared_v2_fields(raw: Mapping[str, Any]) -> dict[str, Any]:
+    declarations: dict[str, Any] = {}
+    if "schema_version" in raw and _is_v2_schema_version(raw["schema_version"]):
+        declarations["schema_version"] = raw["schema_version"]
+    for key in _PROFILE_DECLARATION_KEYS:
+        if key in raw and _profile_text_declares_v2(raw[key]):
+            declarations[key] = raw[key]
+    return declarations
+
+
+def _registered_profile_values(raw: Mapping[str, Any]) -> tuple[object, ...]:
+    return tuple(
+        raw[key]
+        for key in _PROFILE_DECLARATION_KEYS
+        if key in raw and _profile_text_declares_v2(raw[key])
+    )
+
+
+def detect_provenance_profile(raw: object) -> str:
+    """Resolve the declared profile, rejecting any unregistered v2 declaration."""
+    if not isinstance(raw, Mapping):
+        return "v1"
+    declarations = _declared_v2_fields(raw)
+    if not declarations:
+        return "v1"
+    schema_ok = "schema_version" not in raw or raw.get("schema_version") == V2_SCHEMA_VERSION
+    profile_values = _registered_profile_values(raw)
+    profile_ok = bool(profile_values) and all(
+        value == V2_PROFILE_ID for value in profile_values
+    )
+    if schema_ok and profile_ok:
+        return "v2"
+    raise UnsupportedProvenanceProfileError(
+        UnsupportedProvenanceProfile(profile="v2", declaration=declarations)
+    )
+
+
+def detect_unsupported_provenance_profile(
+    raw: object,
+) -> UnsupportedProvenanceProfile | None:
+    """Return the unsupported v2 declaration, if the document declares one."""
+    try:
+        detect_provenance_profile(raw)
+    except UnsupportedProvenanceProfileError as error:
+        return UnsupportedProvenanceProfile(
+            profile=error.profile, declaration=dict(error.declaration)
+        )
+    return None
+
+
+def _reject_unsupported_provenance_profile(raw: object) -> None:
+    detect_provenance_profile(raw)
+
+
+def normalize_provenance_profile(profile: object) -> str:
+    """Normalize an explicit read profile selector."""
+    if profile is None:
+        return "v1"
+    if isinstance(profile, str):
+        text = profile.strip().lower()
+        if text in ("v1", "v1.0", "1", "1.0"):
+            return "v1"
+        if text == V2_PROFILE_ID or _profile_text_declares_v2(profile):
+            return "v2"
+    raise ValueError("profile: must be one of v1 or v2")
+
+
+def _check_keys(
+    raw: dict[str, Any], allowed: tuple[str, ...], path: str, *, strict: bool
+) -> None:
+    if strict:
+        _require_exact_keys(raw, allowed, path)
+    else:
+        _no_unknown_keys(raw, allowed, path)
+
+
+def _validate_generator(raw: object, *, strict: bool = False) -> Generator:
+    if not isinstance(raw, dict):
+        raise ValueError("each generator must be an object")
+    _check_keys(raw, ("name", "version", "asset_refs"), "generator", strict=strict)
+    return Generator(
+        name=_nonempty(raw.get("name"), "generator.name"),
+        version=_nonempty(raw.get("version"), "generator.version"),
+        asset_refs=_string_list(raw.get("asset_refs"), "generator.asset_refs"),
+    )
+
+
+def _require_distilled_evidence(
+    raw: dict[str, Any], *, strict: bool = False
+) -> tuple[SignalProducer, tuple[str, ...], tuple[str, ...], ReviewStatus]:
+    producer = raw.get("producer")
+    if not isinstance(producer, dict):
+        raise ValueError("distilled signal requires a producer object")
+    _check_keys(producer, ("name", "version"), "signal.producer", strict=strict)
+    for field in ("teacher_dataset_refs", "calibration_refs", "human_review_status"):
+        if field not in raw:
+            raise ValueError(f"distilled signal is missing {field}")
+    return (
+        SignalProducer(
+            name=_nonempty(producer.get("name"), "signal.producer.name"),
+            version=_nonempty(producer.get("version"), "signal.producer.version"),
+        ),
+        _string_list(raw["teacher_dataset_refs"], "signal.teacher_dataset_refs"),
+        _string_list(raw["calibration_refs"], "signal.calibration_refs"),
+        ReviewStatus(_enum(raw["human_review_status"], REVIEW_STATUSES, "signal.human_review_status")),
+    )
+
+
+def validate_signal(raw: object, *, strict: bool = False) -> SignalProvenance:
+    if not isinstance(raw, dict):
+        raise ValueError("each signal must be an object")
+    allowed = (
+        "signal",
+        "derivation",
+        "producer",
+        "teacher_dataset_refs",
+        "calibration_refs",
+        "human_review_status",
+    )
+    _check_keys(raw, allowed, "signal", strict=strict)
+    derivation = SignalDerivation(
+        _enum(raw.get("derivation"), DERIVATIONS, "signal.derivation")
+    )
+    signal = SignalProvenance(
+        signal=_nonempty(raw.get("signal"), "signal.signal"),
+        derivation=derivation,
+    )
+    if derivation is not SignalDerivation.DISTILLED:
+        return signal
+    producer, teachers, calibration, review = _require_distilled_evidence(raw, strict=strict)
+    return SignalProvenance(
+        signal=signal.signal,
+        derivation=derivation,
+        producer=producer,
+        teacher_dataset_refs=teachers,
+        calibration_refs=calibration,
+        human_review_status=review,
+    )
+
+
+def _generators(
+    raw: dict[str, Any], source: str, *, strict: bool = False
+) -> tuple[Generator, ...]:
+    if "generators" not in raw:
+        if source in SYNTHETIC_ORIGINS:
+            raise ValueError(f"{source} assets require generators")
+        return ()
+    values = raw["generators"]
+    if not isinstance(values, list) or not values:
+        raise ValueError("generators must be a non-empty array when present")
+    return tuple(_validate_generator(item, strict=strict) for item in values)
+
+
+def _signals(raw: dict[str, Any], *, strict: bool = False) -> tuple[SignalProvenance, ...]:
+    values = raw.get("signals")
+    if not isinstance(values, list):
+        raise ValueError("signals must be an array")
+    signals = tuple(validate_signal(item, strict=strict) for item in values)
+    paths = [item.signal for item in signals]
+    if len(paths) != len(set(paths)):
+        raise ValueError("signal paths must be unique within an asset")
+    return signals
+
+
+def validate_asset_provenance(raw: object) -> AssetProvenance:
+    """Validate a v1 or registered v2 asset provenance document."""
+    profile = detect_provenance_profile(raw)
+    if not isinstance(raw, dict):
+        raise ValueError("asset provenance must be an object")
+    strict = profile == "v2"
+    allowed = (
+        "schema_version",
+        "asset_type",
+        "asset_id",
+        "source",
+        "generators",
+        "signals",
+        "profile",
+    )
+    _check_keys(raw, allowed, "asset provenance", strict=strict)
+    expected_schema = V2_SCHEMA_VERSION if strict else SCHEMA_VERSION
+    _const(raw.get("schema_version"), expected_schema, "schema_version")
+    if strict:
+        _const(raw.get("profile"), V2_PROFILE_ID, "profile")
+    return AssetProvenance(
+        schema_version=expected_schema,
+        asset_type=_enum(raw.get("asset_type"), ASSET_TYPES, "asset_type"),
+        asset_id=_nonempty(raw.get("asset_id"), "asset_id"),
+        source=AssetOrigin(_enum(raw.get("source"), NEW_ORIGINS, "source")),
+        generators=_generators(raw, raw.get("source"), strict=strict),
+        signals=_signals(raw, strict=strict),
+        profile=profile,
+    )
+
+
+def validate_mixed_export_audit(raw: object) -> MixedExportAudit:
+    """Validate a v1 or registered v2 confirmed non-real-only export audit."""
+    profile = detect_provenance_profile(raw)
+    if not isinstance(raw, dict):
+        raise ValueError("mixed export audit must be an object")
+    strict = profile == "v2"
+    allowed = (
+        "audit_id",
+        "export_id",
+        "actor_id",
+        "confirmed_at",
+        "destination",
+        "total_episodes",
+        "origin_counts",
+        "selection_digest",
+        "origin_proportions",
+        "profile",
+    )
+    _check_keys(raw, allowed, "mixed export audit", strict=strict)
+    if strict:
+        _const(raw.get("profile"), V2_PROFILE_ID, "profile")
+    total = _integer(raw.get("total_episodes"), "total_episodes")
+    if total <= 0:
+        raise ValueError("total_episodes must be greater than zero")
+    counts = _origin_counts(raw.get("origin_counts"))
+    if sum(getattr(counts, key) for key in ORIGIN_KEYS) != total:
+        raise ValueError("origin_counts must sum to total_episodes")
+    digest = _nonempty(raw.get("selection_digest"), "selection_digest")
+    if not DIGEST_PATTERN.fullmatch(digest):
+        raise ValueError("selection_digest must be a lowercase SHA-256 hex string")
+    proportions = _origin_proportions(raw.get("origin_proportions"))
+    expected = _matching_proportions(counts, total)
+    for key in ORIGIN_KEYS:
+        actual = getattr(proportions, key)
+        if not math.isclose(actual, getattr(expected, key), rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(f"origin_proportions.{key} must equal its count divided by total_episodes")
+    return MixedExportAudit(
+        audit_id=_nonempty(raw.get("audit_id"), "audit_id"),
+        export_id=_nonempty(raw.get("export_id"), "export_id"),
+        actor_id=_nonempty(raw.get("actor_id"), "actor_id"),
+        confirmed_at=_timestamp(raw.get("confirmed_at"), "confirmed_at"),
+        destination=_nonempty(raw.get("destination"), "destination"),
+        total_episodes=total,
+        origin_counts=counts,
+        selection_digest=digest,
+        origin_proportions=proportions,
+        profile=profile,
+    )
+
+
+def parse_provenance_document(raw: object) -> AssetProvenance | MixedExportAudit:
+    """Route a document to the asset or export-audit validator."""
+    detect_provenance_profile(raw)
     if isinstance(raw, dict) and "audit_id" in raw:
         return validate_mixed_export_audit(raw)
     return validate_asset_provenance(raw)

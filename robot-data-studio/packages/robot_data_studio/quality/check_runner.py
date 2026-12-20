@@ -56,6 +56,15 @@ _ACTION_PATHS = frozenset({"action", "actions"})
 
 
 @dataclass(frozen=True)
+class SignalDeclaration:
+    """Observed field declarations carried alongside episode samples."""
+
+    unit: str | None = None
+    axis: str | None = None
+    extrinsic: dict[str, float] | None = None
+
+
+@dataclass(frozen=True)
 class EpisodeCheckData:
     """Normalized per-episode inputs shared by the deterministic checks."""
 
@@ -69,6 +78,9 @@ class EpisodeCheckData:
     camera_identities: Mapping[str, CameraIdentityReference | None] | None = None
     camera_spans: Mapping[str, float] | None = None
     freeze: FreezeCondition | None = None
+    signal_declarations: Mapping[str, SignalDeclaration] | None = None
+    instruction_language: str | None = None
+    instruction_task_type: str | None = None
 
 
 @dataclass(frozen=True)
@@ -234,11 +246,18 @@ def _series_for(
     if any(current <= previous for previous, current in pairwise(timestamps)):
         return None
     values = tuple(tuple(float(component) for component in row) for row in array)
-    return SignalSeries(
-        path=path,
-        timestamps=timestamps,
-        values=values,
-    )
+    declaration = (data.signal_declarations or {}).get(path)
+    try:
+        return SignalSeries(
+            path=path,
+            timestamps=timestamps,
+            values=values,
+            unit=declaration.unit if declaration is not None else None,
+            axis=declaration.axis if declaration is not None else None,
+            extrinsic=dict(declaration.extrinsic) if declaration and declaration.extrinsic else None,
+        )
+    except ValueError:
+        return None
 
 
 def _signal_paths(profile: FieldRuleProfile) -> list[str]:
@@ -407,6 +426,8 @@ def _instruction_episodes(episodes: Iterable[EpisodeCheckData]) -> list[Instruct
             InstructionDeclaration(
                 text=task,
                 reference=f"episodes/{data.episode_index}/tasks/{position}",
+                language=data.instruction_language,
+                task_type=data.instruction_task_type,
             )
             for position, task in enumerate(task.strip() for task in data.tasks)
             if task
@@ -415,6 +436,8 @@ def _instruction_episodes(episodes: Iterable[EpisodeCheckData]) -> list[Instruct
             InstructionEpisode(
                 episode_id=str(data.episode_index),
                 instructions=declarations,
+                language=data.instruction_language,
+                task_type=data.instruction_task_type,
             )
         )
     return items

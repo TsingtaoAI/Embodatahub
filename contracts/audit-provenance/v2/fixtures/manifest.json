@@ -1,0 +1,32 @@
+{
+    "fixtures": {
+        "asset_provenance_valid_synthetic.json": {
+            "schema": "asset-provenance.schema.json",
+            "expected": "accept"
+        },
+        "asset_provenance_valid_distilled.json": {
+            "schema": "asset-provenance.schema.json",
+            "expected": "accept"
+        },
+        "asset_provenance_invalid_unknown_field.json": {
+            "schema": "asset-provenance.schema.json",
+            "expected": "reject"
+        },
+        "asset_provenance_invalid_wrong_profile.json": {
+            "schema": "asset-provenance.schema.json",
+            "expected": "reject"
+        },
+        "asset_provenance_invalid_missing_generators.json": {
+            "schema": "asset-provenance.schema.json",
+            "expected": "reject"
+        },
+        "mixed_export_audit_valid.json": {
+            "schema": "mixed-export-audit.schema.json",
+            "expected": "accept"
+        },
+        "mixed_export_audit_invalid_unknown_field.json": {
+            "schema": "mixed-export-audit.schema.json",
+            "expected": "reject"
+        }
+    }
+}

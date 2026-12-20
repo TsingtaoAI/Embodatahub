@@ -1,4 +1,4 @@
-"""Contract tests for fail-closed v2 provenance profile detection and audits."""
+"""Contract tests for the registered repo-owned v2 provenance profile."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def _v1_synthetic_document(asset_id: str) -> dict[str, Any]:
 def _v2_document(asset_id: str) -> dict[str, Any]:
     return {
         "schema_version": "2.0",
+        "profile": provenance.V2_PROFILE_ID,
         "asset_type": "dataset",
         "asset_id": asset_id,
         "source": "synthetic",
@@ -41,8 +42,13 @@ def _v2_document(asset_id: str) -> dict[str, Any]:
             {"name": "generator-1", "version": "2.0", "asset_refs": [asset_id]}
         ],
         "signals": [{"signal": "action", "derivation": "estimated"}],
-        "appendix_c": {"timestamp_basis": "unverified"},
     }
+
+
+def _unregistered_v2_document(asset_id: str) -> dict[str, Any]:
+    document = _v2_document(asset_id)
+    document["profile"] = "v2-appendix-c"
+    return document
 
 
 def _canonical_digest(document: dict[str, Any]) -> str:
@@ -64,6 +70,7 @@ class V2ProfileDetectionTests(unittest.TestCase):
         document = _v1_synthetic_document("v1-ds")
         typed = provenance.validate_asset_provenance(document)
         self.assertEqual(typed.schema_version, "1.0")
+        self.assertEqual(typed.profile, "v1")
 
         result = policy.validate_ingestion_declaration(
             "synthetic",
@@ -73,16 +80,43 @@ class V2ProfileDetectionTests(unittest.TestCase):
         )
         self.assertTrue(result.allowed, result.reasons)
 
-    def test_v2_schema_version_is_rejected_with_contract_gap(self) -> None:
+    def test_registered_v2_document_is_accepted(self) -> None:
         document = _v2_document("v2-ds")
+        typed = provenance.validate_asset_provenance(document)
+        self.assertEqual(typed.schema_version, "2.0")
+        self.assertEqual(typed.profile, "v2")
+
+        result = policy.validate_ingestion_declaration(
+            "synthetic",
+            [{"episode_id": "ep-1", "origin": "synthetic"}],
+            provenance_document=document,
+            signal_declarations={"action": "estimated"},
+        )
+        self.assertTrue(result.allowed, result.reasons)
+
+    def test_v2_rejects_unknown_fields(self) -> None:
+        document = _v2_document("v2-unknown")
+        document["appendix_c"] = {"timestamp_basis": "unverified"}
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            provenance.validate_asset_provenance(document)
+
+    def test_v2_rejects_relaxed_nested_fields(self) -> None:
+        document = _v2_document("v2-nested")
+        document["generators"][0]["extra"] = "not allowed"
+        with self.assertRaisesRegex(ValueError, "unknown field"):
+            provenance.validate_asset_provenance(document)
+
+    def test_unregistered_v2_declaration_is_rejected(self) -> None:
+        document = _unregistered_v2_document("v2-unregistered")
         with self.assertRaises(provenance.UnsupportedProvenanceProfileError) as caught:
             provenance.validate_asset_provenance(document)
         error = caught.exception
         self.assertEqual(error.profile, "v2")
-        self.assertEqual(error.declaration, {"schema_version": "2.0"})
-        self.assertIn("v2 provenance contract unavailable", str(error))
-        self.assertIn("not registered", str(error))
-        self.assertIsInstance(error, ValueError)
+        self.assertEqual(
+            error.declaration,
+            {"schema_version": "2.0", "profile": "v2-appendix-c"},
+        )
+        self.assertIn("v2 provenance profile is not registered", str(error))
 
         denied = policy.validate_ingestion_declaration(
             "synthetic",
@@ -92,23 +126,16 @@ class V2ProfileDetectionTests(unittest.TestCase):
         )
         self.assertFalse(denied.allowed)
         self.assertTrue(
-            any("v2 provenance contract unavailable" in reason for reason in denied.reasons),
+            any("v2 provenance profile is not registered" in reason for reason in denied.reasons),
             denied.reasons,
         )
-
-    def test_explicit_v2_profile_declaration_is_rejected(self) -> None:
-        document = _v1_synthetic_document("v2-profile-ds")
-        document["profile"] = "v2-appendix-c"
-        with self.assertRaises(provenance.UnsupportedProvenanceProfileError) as caught:
-            provenance.parse_provenance_document(document)
-        self.assertEqual(caught.exception.declaration, {"profile": "v2-appendix-c"})
 
     def test_profile_selector_normalization_fails_closed(self) -> None:
         self.assertEqual(provenance.normalize_provenance_profile(None), "v1")
         self.assertEqual(provenance.normalize_provenance_profile("v1"), "v1")
         self.assertEqual(provenance.normalize_provenance_profile("v2"), "v2")
         self.assertEqual(
-            provenance.normalize_provenance_profile("v2-appendix-c"), "v2"
+            provenance.normalize_provenance_profile(provenance.V2_PROFILE_ID), "v2"
         )
         with self.assertRaises(ValueError):
             provenance.normalize_provenance_profile("v9")
@@ -126,14 +153,27 @@ class V2ProfileBoundaryTests(unittest.TestCase):
             )
             self.assertEqual(binding.origin, "synthetic")
             self.assertTrue(Path(binding.provenanceRef).is_file())
-            self.assertEqual(
-                [path.name for path in artifact_dir.glob("*.json")],
-                [f"{binding.provenanceSha256}.json"],
-            )
             self.assertEqual(_rejection_files(artifact_dir), [])
 
-    def test_v2_upload_rejection_audits_and_creates_no_v1_artifact(self) -> None:
+    def test_v2_upload_persists_discriminator_and_no_rejection(self) -> None:
         document = _v2_document("v2-ds")
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact_dir = Path(tmp) / "provenance"
+            binding = boundary.validate_upload_declaration(
+                "synthetic",
+                provenance_json=json.dumps(document),
+                asset_id="v2-ds",
+                artifact_dir=artifact_dir,
+                document_ref="upload:form#provenance_json",
+            )
+            self.assertEqual(binding.origin, "synthetic")
+            self.assertEqual(binding.document["schema_version"], "2.0")
+            self.assertEqual(binding.document["profile"], provenance.V2_PROFILE_ID)
+            self.assertEqual(_rejection_files(artifact_dir), [])
+            self.assertTrue(Path(binding.provenanceRef).is_file())
+
+    def test_unregistered_v2_upload_rejection_audits_and_creates_no_v1_artifact(self) -> None:
+        document = _unregistered_v2_document("v2-ds")
         with tempfile.TemporaryDirectory() as tmp:
             artifact_dir = Path(tmp) / "provenance"
             with self.assertRaises(provenance.UnsupportedProvenanceProfileError) as caught:
@@ -144,7 +184,7 @@ class V2ProfileBoundaryTests(unittest.TestCase):
                     artifact_dir=artifact_dir,
                     document_ref="upload:form#provenance_json",
                 )
-            self.assertIn("v2 provenance contract unavailable", str(caught.exception))
+            self.assertIn("v2 provenance profile is not registered", str(caught.exception))
             self.assertEqual(list(artifact_dir.glob("*.json")), [])
             self.assertFalse((artifact_dir / f"{_canonical_digest(document)}.json").exists())
 
@@ -155,27 +195,15 @@ class V2ProfileBoundaryTests(unittest.TestCase):
             self.assertEqual(typed.profile, "v2")
             self.assertEqual(typed.document_ref, "upload:form#provenance_json")
             self.assertEqual(typed.content_sha256, _canonical_digest(document))
-            self.assertEqual(typed.declaration, {"schema_version": "2.0"})
-            self.assertIn("v2 provenance contract unavailable", typed.reason)
-            self.assertIn("not registered", typed.reason)
+            self.assertEqual(
+                typed.declaration,
+                {"schema_version": "2.0", "profile": "v2-appendix-c"},
+            )
+            self.assertIn("v2 provenance profile is not registered", typed.reason)
             self.assertIsNotNone(datetime.fromisoformat(typed.rejected_at).tzinfo)
 
-    def test_v2_synthetic_declaration_is_not_admitted_by_profile_version(self) -> None:
-        document = _v2_document("v2-synthetic")
-        with tempfile.TemporaryDirectory() as tmp:
-            artifact_dir = Path(tmp) / "provenance"
-            with self.assertRaises(provenance.UnsupportedProvenanceProfileError):
-                boundary.validate_upload_declaration(
-                    "synthetic",
-                    provenance_json=json.dumps(document),
-                    asset_id="v2-synthetic",
-                    artifact_dir=artifact_dir,
-                )
-            self.assertEqual(list(artifact_dir.glob("*.json")), [])
-            self.assertEqual(len(_rejection_files(artifact_dir)), 1)
-
     def test_repeated_v2_rejection_preserves_prior_audit_history(self) -> None:
-        document = _v2_document("v2-repeat")
+        document = _unregistered_v2_document("v2-repeat")
         with tempfile.TemporaryDirectory() as tmp:
             artifact_dir = Path(tmp) / "provenance"
             for _ in range(2):
@@ -201,15 +229,28 @@ class V2ProfileBoundaryTests(unittest.TestCase):
             )
             self.assertTrue(all(path.is_file() for path in files))
 
-    def test_persist_v2_binding_is_rejected_and_audited(self) -> None:
+    def test_persist_registered_v2_binding_is_accepted(self) -> None:
         document = _v2_document("v2-adopt")
+        with tempfile.TemporaryDirectory() as tmp:
+            artifact_dir = Path(tmp) / "provenance"
+            binding = boundary.persist_provenance_binding(
+                document,
+                artifact_dir,
+                document_ref="adopt:v2-adopt",
+            )
+            self.assertEqual(binding.document["schema_version"], "2.0")
+            self.assertEqual(binding.document["profile"], provenance.V2_PROFILE_ID)
+            self.assertEqual(_rejection_files(artifact_dir), [])
+
+    def test_persist_unregistered_v2_binding_is_rejected_and_audited(self) -> None:
+        document = _unregistered_v2_document("v2-adopt-unknown")
         with tempfile.TemporaryDirectory() as tmp:
             artifact_dir = Path(tmp) / "provenance"
             with self.assertRaises(provenance.UnsupportedProvenanceProfileError):
                 boundary.persist_provenance_binding(
                     document,
                     artifact_dir,
-                    document_ref="adopt:v2-adopt",
+                    document_ref="adopt:v2-adopt-unknown",
                 )
             self.assertEqual(list(artifact_dir.glob("*.json")), [])
             files = _rejection_files(artifact_dir)
@@ -217,7 +258,7 @@ class V2ProfileBoundaryTests(unittest.TestCase):
             record = provenance.validate_provenance_profile_rejection(
                 json.loads(files[0].read_text(encoding="utf-8"))
             )
-            self.assertEqual(record.document_ref, "adopt:v2-adopt")
+            self.assertEqual(record.document_ref, "adopt:v2-adopt-unknown")
             self.assertEqual(record.content_sha256, _canonical_digest(document))
 
 

@@ -4,7 +4,7 @@ import importlib.util
 from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -14,7 +14,11 @@ import numpy as np
 from robot_data_studio.formats.models import DatasetAdapter
 from robot_data_studio.lerobot.features import feature_dim_names
 from robot_data_studio.quality.audit_adapter import EventContext
-from robot_data_studio.quality.check_runner import EpisodeCheckData, run_deterministic_checks
+from robot_data_studio.quality.check_runner import (
+    EpisodeCheckData,
+    SignalDeclaration,
+    run_deterministic_checks,
+)
 from robot_data_studio.quality.checks import (
     CameraFrameSample,
     CameraIdentityReference,
@@ -77,6 +81,7 @@ from robot_data_studio.quality.visual_quality import (
     has_signal_motion,
     sample_video_frames,
 )
+from robot_data_studio.sidecar_notes import load_sidecar_notes
 
 STAGE_LABELS: dict[FilterStageId, str] = {
     "visual_quality": "Visual quality",
@@ -125,6 +130,79 @@ class _VisualSampleJob:
     duration_seconds: float
 
 
+@dataclass(frozen=True)
+class CameraDeclaration:
+    """Dataset-declared camera identity used by deterministic checks."""
+
+    reference_frame: int | None = None
+    semantic_anchor: str | None = None
+
+
+@dataclass(frozen=True)
+class DatasetDeclarations:
+    """Observed declarations resolved from dataset metadata and sidecars."""
+
+    signals: Mapping[str, SignalDeclaration] = field(default_factory=dict)
+    instruction_language: str | None = None
+    instruction_task_type: str | None = None
+    cameras: Mapping[str, CameraDeclaration] = field(default_factory=dict)
+
+
+def _declared_text(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _first_declared_text(mapping: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        text = _declared_text(mapping.get(key))
+        if text is not None:
+            return text
+    return None
+
+
+def _declared_extrinsic(value: object) -> dict[str, float] | None:
+    if not isinstance(value, Mapping):
+        return None
+    result: dict[str, float] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key.strip():
+            continue
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            continue
+        number = float(item)
+        if not np.isfinite(number):
+            continue
+        result[key.strip()] = number
+    return result or None
+
+
+def _declared_signal(value: object) -> SignalDeclaration | None:
+    if not isinstance(value, Mapping):
+        return None
+    declaration = SignalDeclaration(
+        unit=_declared_text(value.get("unit")),
+        axis=_declared_text(value.get("axis")),
+        extrinsic=_declared_extrinsic(value.get("extrinsic")),
+    )
+    if declaration.unit is None and declaration.axis is None and declaration.extrinsic is None:
+        return None
+    return declaration
+
+
+def _declared_camera(value: object) -> CameraDeclaration:
+    if not isinstance(value, Mapping):
+        return CameraDeclaration()
+    reference = value.get("reference_frame")
+    if isinstance(reference, bool) or not isinstance(reference, int) or reference < 0:
+        reference = None
+    return CameraDeclaration(
+        reference_frame=reference,
+        semantic_anchor=_declared_text(value.get("semantic_anchor")),
+    )
+
+
 def infer_gripper_indices(reader: DatasetAdapter) -> list[int]:
     """夹爪在 state 向量里的下标(要拿去索引 state,所以是全量位置)。"""
     names = feature_dim_names(reader.metadata().features, "observation.state")
@@ -147,6 +225,7 @@ class DatasetFilterService:
         self._check_store_root = check_store_root
         self._field_dictionary_store = field_dictionary_store
         self._last_check_events: tuple[dict[str, Any], ...] = ()
+        self._resolved_dataset_declarations: DatasetDeclarations | None = None
         self._sampled_video_cache: dict[VisualSampleCacheKey, list[np.ndarray]] = {}
         self._episode_frame_cache: dict[int, list] = {}
         self._visual_sample_executor: ThreadPoolExecutor | None = None
@@ -1004,6 +1083,51 @@ class DatasetFilterService:
             combined.critical_issue = True
         return combined, None
 
+    def _dataset_declarations(self) -> DatasetDeclarations:
+        """Resolve observed declarations once from dataset metadata and sidecars."""
+        if self._resolved_dataset_declarations is not None:
+            return self._resolved_dataset_declarations
+
+        signals: dict[str, SignalDeclaration] = {}
+        for path, feature in (self.reader.metadata().features or {}).items():
+            if not isinstance(path, str) or not path:
+                continue
+            declaration = _declared_signal(feature)
+            if declaration is not None:
+                signals[path] = declaration
+
+        language: str | None = None
+        task_type: str | None = None
+        cameras: dict[str, CameraDeclaration] = {}
+        notes = load_sidecar_notes(self.reader.root)
+        for note in notes.notes:
+            extra = note.extra_fields
+            language = _first_declared_text(
+                extra, ("instruction_language", "language")
+            ) or language
+            task_type = _first_declared_text(
+                extra, ("instruction_task_type", "task_type")
+            ) or task_type
+            declared_signals = extra.get("signals")
+            if isinstance(declared_signals, Mapping):
+                for path, value in declared_signals.items():
+                    if isinstance(path, str) and path:
+                        signals[path] = _declared_signal(value) or SignalDeclaration()
+            declared_cameras = extra.get("cameras")
+            if isinstance(declared_cameras, Mapping):
+                for camera, value in declared_cameras.items():
+                    if isinstance(camera, str) and camera:
+                        cameras[camera] = _declared_camera(value)
+
+        result = DatasetDeclarations(
+            signals=signals,
+            instruction_language=language,
+            instruction_task_type=task_type,
+            cameras=cameras,
+        )
+        self._resolved_dataset_declarations = result
+        return result
+
     def _check_episode_data(
         self,
         episode,
@@ -1013,6 +1137,7 @@ class DatasetFilterService:
     ) -> EpisodeCheckData:
         """Prepare the normalized inputs the pure detectors consume."""
         metadata = self.reader.metadata()
+        declarations = self._dataset_declarations()
         fps = float(metadata.fps) if metadata.fps else 30.0
         frames = self._read_episode_frames(episode.episode_index)
         timestamps = tuple(float(frame.timestamp) for frame in frames)
@@ -1050,8 +1175,18 @@ class DatasetFilterService:
                 for index, image in enumerate(images)
             )
             camera_spans[camera] = duration_seconds
+            declared_camera = declarations.cameras.get(camera)
             rule = configured.get(camera)
-            if rule is not None:
+            if declared_camera is not None:
+                camera_identities[camera] = self._camera_identity(
+                    rule,
+                    path,
+                    start_seconds,
+                    fps,
+                    declared_reference=declared_camera.reference_frame,
+                    declared_anchor=declared_camera.semantic_anchor,
+                )
+            elif rule is not None:
                 camera_identities[camera] = self._camera_identity(
                     rule, path, start_seconds, fps
                 )
@@ -1073,6 +1208,9 @@ class DatasetFilterService:
             camera_identities=camera_identities,
             camera_spans=camera_spans,
             freeze=freeze,
+            signal_declarations=declarations.signals,
+            instruction_language=declarations.instruction_language,
+            instruction_task_type=declarations.instruction_task_type,
         )
 
     def _camera_identity(
@@ -1081,11 +1219,18 @@ class DatasetFilterService:
         path: Path,
         start_seconds: float,
         fps: float,
+        *,
+        declared_reference: int | None = None,
+        declared_anchor: str | None = None,
     ) -> CameraIdentityReference | None:
-        """Decode a configured reference frame independently of the compared interval."""
-        reference = getattr(rule, "reference_frame", None)
+        """Decode a declared or configured reference frame independently of the interval."""
+        reference = (
+            declared_reference
+            if declared_reference is not None
+            else getattr(rule, "reference_frame", None)
+        )
         if reference is None:
-            anchor = getattr(rule, "semantic_anchor", None)
+            anchor = declared_anchor or getattr(rule, "semantic_anchor", None)
             if anchor:
                 return CameraIdentityReference(semantic_anchor=anchor)
             return None

@@ -1,0 +1,11 @@
+{
+    "schema_version": "2.0",
+    "profile": "rds-repo-owned-v2",
+    "asset_type": "dataset",
+    "asset_id": "v2-ds-unknown",
+    "source": "real",
+    "signals": [],
+    "appendix_c": {
+        "timestamp_basis": "unverified"
+    }
+}

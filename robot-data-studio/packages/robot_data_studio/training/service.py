@@ -7,9 +7,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import uuid4
+
+from robot_data_studio.audit import provenance as provenance_module
 
 from . import gpu as gpu_module
 from . import manifest as manifest_module
@@ -18,6 +23,7 @@ from .configs import (
     config_root as default_config_root,
 )
 from .configs import list_configs, resolve_config_id, resolve_config_path, validate_run_name
+from .launcher import TrainingLauncher
 from .models import (
     ConfigInfo,
     CreateTrainingJobRequest,
@@ -34,6 +40,57 @@ MAX_GPUS_PER_JOB = 4
 MAX_STEPS_LIMIT = 200_000
 DEFAULT_OUT_ROOT = "/data/mashideng/lbvla_out"
 LOG_READ_LIMIT = 64 * 1024
+
+
+def _dataset_provenance_records(dataset_path: str) -> list[dict[str, object]]:
+    """Read dataset-local provenance declarations when a project is not open.
+
+    A dataset root commonly contains one provenance.json per episode directory.
+    Every declaration is read in a stable order so the manifest digest does not
+    depend on directory iteration order. An invalid or non-asset declaration is
+    retained as an ``unclassified`` record instead of being dropped, so the
+    real-only gate fails closed rather than inventing a real origin.
+    """
+    root = Path(dataset_path).expanduser().resolve()
+    paths = (
+        sorted(root.rglob("provenance.json"), key=lambda item: item.relative_to(root).as_posix())
+        if root.is_dir()
+        else []
+    )
+    records: list[dict[str, object]] = []
+    for path in paths:
+        relative_path = path.relative_to(root).as_posix()
+        typed: provenance_module.AssetProvenance | provenance_module.MixedExportAudit | None
+        try:
+            raw_bytes = path.read_bytes()
+            typed = provenance_module.parse_provenance_document(
+                json.loads(raw_bytes.decode("utf-8"))
+            )
+        except (OSError, UnicodeDecodeError, ValueError, TypeError):
+            typed = None
+        if not isinstance(typed, provenance_module.AssetProvenance):
+            records.append(
+                {
+                    "episode_id": relative_path,
+                    "origin": "unclassified",
+                    "provenance_sha256": "",
+                    "signal_derivations": {
+                        signal: "unknown" for signal in manifest_module.DEFAULT_REQUIRED_SIGNALS
+                    },
+                }
+            )
+            continue
+        records.append(
+            {
+                "episode_id": typed.asset_id or relative_path,
+                "origin": typed.source.value,
+                "provenance_sha256": hashlib.sha256(raw_bytes).hexdigest(),
+                "signal_derivations": {
+                    signal.signal: signal.derivation.value for signal in typed.signals
+                },
+            }
+        )
+    return records
 
 
 class TrainingService:
@@ -88,8 +145,20 @@ class TrainingService:
             raise KeyError(f"Training job {job_id!r} not found")
         return found
 
+    def _resolve_provenance(self, dataset_path: str) -> list[dict[str, object]]:
+        records: list[dict[str, object]] = []
+        if self.provenance_resolver is not None:
+            resolved = self.provenance_resolver(dataset_path)
+            if isinstance(resolved, Mapping):
+                records = [dict(resolved)]
+            elif isinstance(resolved, (list, tuple)):
+                records = [dict(item) for item in resolved if isinstance(item, Mapping)]
+        if not records:
+            records = _dataset_provenance_records(dataset_path)
+        return records
+
     def create(self, request: CreateTrainingJobRequest) -> TrainingJob:
-        if self.launcher is not None:
+        if self.launcher is not None and not isinstance(self.launcher, TrainingLauncher):
             raise ValueError(
                 "training launch is unavailable: the trainer's data loader has no "
                 "verified input-manifest adapter"
@@ -108,7 +177,7 @@ class TrainingService:
         training_manifest = manifest_module.resolve_manifest(
             config_path,
             artifact_root=self.artifact_root,
-            provenance_resolver=self.provenance_resolver,
+            provenance_resolver=self._resolve_provenance,
             dataset_base=getattr(self.launcher, "repo", None),
         )
         decision = manifest_module.check_real_only(training_manifest)
@@ -156,7 +225,7 @@ class TrainingService:
             refreshed = manifest_module.resolve_manifest(
                 config_path,
                 artifact_root=self.artifact_root,
-                provenance_resolver=self.provenance_resolver,
+                provenance_resolver=self._resolve_provenance,
                 dataset_base=getattr(self.launcher, "repo", None),
             )
         except (OSError, ValueError) as error:

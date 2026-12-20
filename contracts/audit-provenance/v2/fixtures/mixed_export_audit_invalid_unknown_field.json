@@ -1,0 +1,23 @@
+{
+    "profile": "rds-repo-owned-v2",
+    "audit_id": "v2-audit-002",
+    "export_id": "v2-export-002",
+    "actor_id": "user-42",
+    "confirmed_at": "2026-12-14T10:30:00+08:00",
+    "destination": "s3://exports/2026-12-20",
+    "total_episodes": 1,
+    "origin_counts": {
+        "real": 1,
+        "synthetic": 0,
+        "mixed": 0,
+        "unclassified": 0
+    },
+    "selection_digest": "d28c5439e7ee5c5fa30d367ce701ccc7c4006eb97cff1ddb06e00e17b19f7ed3",
+    "origin_proportions": {
+        "real": 1.0,
+        "synthetic": 0.0,
+        "mixed": 0.0,
+        "unclassified": 0.0
+    },
+    "extra": "not allowed"
+}

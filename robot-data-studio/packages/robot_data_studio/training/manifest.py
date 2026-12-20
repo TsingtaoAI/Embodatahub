@@ -268,8 +268,12 @@ def resolve_manifest(
 
 def check_real_only(manifest: TrainingManifest) -> policy.PolicyResult:
     """Delegate the real-only gate to the shared audit policy."""
-    if not manifest.dataset_paths or any(not digest for digest in manifest.dataset_sha256):
-        return policy.PolicyResult.deny("training dataset is missing or cannot be fingerprinted")
+    if not manifest.dataset_paths:
+        return policy.PolicyResult.deny(
+            "at least one resolved input is required from the effective training config"
+        )
+    if any(not digest for digest in manifest.dataset_sha256):
+        return policy.PolicyResult.deny("training dataset cannot be fingerprinted")
     return policy.check_real_only_selection(
         manifest.episodes,
         manifest.required_signals,

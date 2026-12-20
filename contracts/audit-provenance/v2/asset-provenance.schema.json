@@ -1,0 +1,149 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://embodatahub.local/contracts/audit-provenance/v2/asset-provenance.schema.json",
+    "title": "AssetProvenance v2 (repo-owned profile)",
+    "description": "Strict repo-owned v2 profile. Normative source: dataset-provenance-governance capability. This is not an Appendix C conformance claim.",
+    "type": "object",
+    "properties": {
+        "schema_version": {
+            "const": "2.0"
+        },
+        "profile": {
+            "const": "rds-repo-owned-v2"
+        },
+        "asset_type": {
+            "type": "string",
+            "enum": ["dataset", "episode"]
+        },
+        "asset_id": {
+            "$ref": "#/$defs/NonEmptyString"
+        },
+        "source": {
+            "type": "string",
+            "enum": ["real", "synthetic", "mixed"]
+        },
+        "generators": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "#/$defs/Generator"
+            }
+        },
+        "signals": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/SignalProvenance"
+            }
+        }
+    },
+    "required": [
+        "schema_version",
+        "profile",
+        "asset_type",
+        "asset_id",
+        "source",
+        "signals"
+    ],
+    "additionalProperties": false,
+    "allOf": [
+        {
+            "if": {
+                "properties": {
+                    "source": {
+                        "enum": ["synthetic", "mixed"]
+                    }
+                },
+                "required": ["source"]
+            },
+            "then": {
+                "required": ["generators"]
+            }
+        }
+    ],
+    "$defs": {
+        "NonEmptyString": {
+            "type": "string",
+            "minLength": 1
+        },
+        "StringList": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "#/$defs/NonEmptyString"
+            }
+        },
+        "Generator": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "$ref": "#/$defs/NonEmptyString"
+                },
+                "version": {
+                    "$ref": "#/$defs/NonEmptyString"
+                },
+                "asset_refs": {
+                    "$ref": "#/$defs/StringList"
+                }
+            },
+            "required": ["name", "version", "asset_refs"],
+            "additionalProperties": false
+        },
+        "SignalProvenance": {
+            "type": "object",
+            "properties": {
+                "signal": {
+                    "$ref": "#/$defs/NonEmptyString"
+                },
+                "derivation": {
+                    "type": "string",
+                    "enum": ["recorded", "estimated", "distilled", "absent"]
+                },
+                "producer": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "$ref": "#/$defs/NonEmptyString"
+                        },
+                        "version": {
+                            "$ref": "#/$defs/NonEmptyString"
+                        }
+                    },
+                    "required": ["name", "version"],
+                    "additionalProperties": false
+                },
+                "teacher_dataset_refs": {
+                    "$ref": "#/$defs/StringList"
+                },
+                "calibration_refs": {
+                    "$ref": "#/$defs/StringList"
+                },
+                "human_review_status": {
+                    "type": "string",
+                    "enum": ["pending", "approved", "rejected", "not_reviewed"]
+                }
+            },
+            "required": ["signal", "derivation"],
+            "additionalProperties": false,
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "derivation": {
+                                "const": "distilled"
+                            }
+                        },
+                        "required": ["derivation"]
+                    },
+                    "then": {
+                        "required": [
+                            "producer",
+                            "teacher_dataset_refs",
+                            "calibration_refs",
+                            "human_review_status"
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+}

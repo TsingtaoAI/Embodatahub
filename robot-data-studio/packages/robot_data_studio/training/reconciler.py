@@ -6,13 +6,15 @@
 
 判状态只认三样东西, 顺序不能换:
 
-1. **进程还在** → 还在跑。顺手把日志增量读掉, 推进 step/loss, 扫一遍 checkpoint。
-2. **进程不在, 但有 ``exit_code``** → run.sh 走到了终点。rc=0 是 succeeded, 否则 failed。
-3. **进程不在, 也没有 ``exit_code``** → 整条 run.sh 都被杀了。若盘上有 DONE(停止是我们做
+1. **``exit_code`` 与 DONE 同时存在** → run.sh 已经走到了终点。此时组长可能还在退出中,
+   但 rc 和 DONE 都是它自己写的, 不必再等 ``/proc`` 清空。
+2. **进程还在** → 还在跑。顺手把日志增量读掉, 推进 step/loss, 扫一遍 checkpoint。
+3. **进程不在, 但有 ``exit_code``** → run.sh 走到了终点。rc=0 是 succeeded, 否则 failed。
+4. **进程不在, 也没有 ``exit_code``** → 整条 run.sh 都被杀了。若盘上有 DONE(停止是我们做
    的)就是 stopped, 否则是 lost(机器重启 / OOM / 被人 pkill)。
 
-先判进程再看文件: 一个刚被停掉的进程可能已经写了 exit_code, 而它的 worker 还在退出中;
-那时照着文件说「跑完了」就太早了。
+先看终点标记再看进程: 一个刚被停掉的进程可能只留下 DONE 而没有 exit_code, 那种情况仍按
+「进程是否还在」判断, 不会把还在退出的 worker 误报成 stopped。
 """
 
 from __future__ import annotations
@@ -73,18 +75,22 @@ class TrainingReconciler:
             # 从没被拉起过(launcher 缺失, 或者启动前就中断了) —— 没有进程可对, 保持 pending。
             return job
 
-        if self.launcher.is_alive(job):
-            return self._reconcile_running(job)
-
         exit_code = read_exit_code(job.run_dir)
-        if exit_code is not None:
+        finished = done_marker(job.run_dir).exists()
+        alive = self.launcher.is_alive(job)
+        if exit_code is not None and (finished or not alive):
+            # run.sh 写完 rc 才 touch DONE; 两个标记同时出现就是确定的终点。
+            # 这时 bash 可能还在退出中, 再等 /proc 清空只会把已完成的训练误报成 running。
             state = "succeeded" if exit_code == 0 else "failed"
             job = transition(job, state, exit_code=exit_code, **self._log_fields(job))
             if state == "failed" and not job.error:
                 job = touch(job, error=f"训练进程非零退出 (rc={exit_code})")
             return self._refresh_checkpoints(job)
 
-        if done_marker(job.run_dir).exists():
+        if alive:
+            return self._reconcile_running(job)
+
+        if finished:
             # DONE 且没有 exit_code: 停止是我们做的 —— run.sh 跟着进程组一起被 SIGTERM,
             # 没来得及记 rc。所以这是干净的中断, 不是丢失。
             return self._refresh_checkpoints(

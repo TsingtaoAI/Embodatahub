@@ -1,0 +1,20 @@
+{
+    "schema_version": "2.0",
+    "profile": "rds-repo-owned-v2",
+    "asset_type": "episode",
+    "asset_id": "v2-ep-distilled",
+    "source": "real",
+    "signals": [
+        {
+            "signal": "action",
+            "derivation": "distilled",
+            "producer": {
+                "name": "teacher",
+                "version": "3.0"
+            },
+            "teacher_dataset_refs": ["teacher-ds"],
+            "calibration_refs": ["calibration.json"],
+            "human_review_status": "approved"
+        }
+    ]
+}

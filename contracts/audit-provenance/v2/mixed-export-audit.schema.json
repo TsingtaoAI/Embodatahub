@@ -1,0 +1,83 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://embodatahub.local/contracts/audit-provenance/v2/mixed-export-audit.schema.json",
+    "title": "MixedExportAudit v2 (repo-owned profile)",
+    "description": "Strict repo-owned v2 mixed-export audit. Count-sum and proportion equality are checked by validate_fixtures.py and the Python domain validator.",
+    "type": "object",
+    "properties": {
+        "profile": {
+            "const": "rds-repo-owned-v2"
+        },
+        "audit_id": {
+            "$ref": "#/$defs/NonEmptyString"
+        },
+        "export_id": {
+            "$ref": "#/$defs/NonEmptyString"
+        },
+        "actor_id": {
+            "$ref": "#/$defs/NonEmptyString"
+        },
+        "confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+        },
+        "destination": {
+            "$ref": "#/$defs/NonEmptyString"
+        },
+        "total_episodes": {
+            "type": "integer",
+            "minimum": 1
+        },
+        "origin_counts": {
+            "$ref": "#/$defs/OriginCounts"
+        },
+        "selection_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+        },
+        "origin_proportions": {
+            "$ref": "#/$defs/OriginProportions"
+        }
+    },
+    "required": [
+        "profile",
+        "audit_id",
+        "export_id",
+        "actor_id",
+        "confirmed_at",
+        "destination",
+        "total_episodes",
+        "origin_counts",
+        "selection_digest",
+        "origin_proportions"
+    ],
+    "additionalProperties": false,
+    "$defs": {
+        "NonEmptyString": {
+            "type": "string",
+            "minLength": 1
+        },
+        "OriginCounts": {
+            "type": "object",
+            "properties": {
+                "real": { "type": "integer", "minimum": 0 },
+                "synthetic": { "type": "integer", "minimum": 0 },
+                "mixed": { "type": "integer", "minimum": 0 },
+                "unclassified": { "type": "integer", "minimum": 0 }
+            },
+            "required": ["real", "synthetic", "mixed", "unclassified"],
+            "additionalProperties": false
+        },
+        "OriginProportions": {
+            "type": "object",
+            "properties": {
+                "real": { "type": "number", "minimum": 0, "maximum": 1 },
+                "synthetic": { "type": "number", "minimum": 0, "maximum": 1 },
+                "mixed": { "type": "number", "minimum": 0, "maximum": 1 },
+                "unclassified": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "required": ["real", "synthetic", "mixed", "unclassified"],
+            "additionalProperties": false
+        }
+    }
+}

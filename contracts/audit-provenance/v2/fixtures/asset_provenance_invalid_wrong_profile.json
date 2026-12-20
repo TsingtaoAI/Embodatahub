@@ -1,0 +1,8 @@
+{
+    "schema_version": "2.0",
+    "profile": "v2-appendix-c",
+    "asset_type": "dataset",
+    "asset_id": "v2-ds-wrong-profile",
+    "source": "real",
+    "signals": []
+}

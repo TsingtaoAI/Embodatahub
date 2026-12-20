@@ -108,6 +108,52 @@ class JumpReader:
         return frames
 
 
+class DeclaredJumpReader(JumpReader):
+    """Same signal data, but with observed declarations on the dataset."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def metadata(self) -> DatasetMetadata:
+        return DatasetMetadata(
+            path=str(self.root),
+            format="lerobot",
+            version="v3.0",
+            robot_type="test",
+            total_episodes=1,
+            total_frames=101,
+            fps=50,
+            video_keys=[],
+            scalar_keys=["observation.state", "action"],
+            features={
+                "observation.state": {
+                    "dtype": "float32",
+                    "shape": [2],
+                    "unit": "rad",
+                    "axis": "joint",
+                },
+                "action": {
+                    "dtype": "float32",
+                    "shape": [2],
+                    "unit": "rad",
+                    "axis": "joint",
+                },
+            },
+        )
+
+    def episode(self, episode_index: int) -> EpisodeSummary:
+        return EpisodeSummary(
+            episode_index=episode_index,
+            length=101,
+            duration_seconds=2.02,
+            tasks=["pick up the cup"],
+            data_file="data.parquet",
+            video_files={},
+            video_start_seconds={},
+            video_end_seconds={},
+        )
+
+
 def integration_profile(**overrides: object) -> FieldRuleProfile:
     document: dict[str, object] = {
         "profile_id": "check-integration",
@@ -215,6 +261,58 @@ def test_run_reports_mixed_check_statuses(tmp_path: Path) -> None:
         "instruction_consistency": "indeterminate",
     }
     assert run.summary.episodes[0].stage_status["sudden_change"].count >= 1
+
+
+def test_service_path_uses_metadata_and_sidecar_declarations(tmp_path: Path) -> None:
+    reader = DeclaredJumpReader(tmp_path)
+    (tmp_path / "notes.json").write_text(
+        json.dumps(
+            {
+                "instruction_language": "en",
+                "instruction_task_type": "pick",
+                "signals": {
+                    "observation.state": {"unit": "rad", "axis": "joint"}
+                },
+                "cameras": {"cam_high": {"reference_frame": 3}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = DatasetFilterService(
+        reader,
+        FilterConfig(field_rules=integration_profile()),
+        check_store_root=tmp_path / "runs",
+    )
+
+    run = service.run()
+    statuses = {check.check_id: check.status for check in run.summary.checks}
+    codes = [document["code"] for document in service.check_events]
+
+    assert statuses["instruction_consistency"] == "passed"
+    assert "field_metadata_missing" not in codes
+    assert service._dataset_declarations().signals["observation.state"].unit == "rad"
+    assert service._dataset_declarations().instruction_language == "en"
+    assert service._dataset_declarations().cameras["cam_high"].reference_frame == 3
+
+
+def test_invalid_sidecar_declaration_does_not_fall_back_to_metadata(tmp_path: Path) -> None:
+    reader = DeclaredJumpReader(tmp_path)
+    (tmp_path / "notes.json").write_text(
+        json.dumps(
+            {
+                "instruction_language": 42,
+                "signals": {"observation.state": {"unit": 42}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    service = DatasetFilterService(reader, FilterConfig())
+
+    declarations = service._dataset_declarations()
+
+    assert declarations.instruction_language is None
+    assert declarations.signals["observation.state"].unit is None
+    assert declarations.signals["action"].unit == "rad"
 
 
 def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:

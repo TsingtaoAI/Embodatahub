@@ -39,6 +39,19 @@ from robot_data_studio.formats.video_directory import VideoDirectoryDatasetAdapt
 from robot_data_studio.lerobot.reader import LeRobotDatasetReader
 from robot_data_studio.quality.metadata_completeness import build_metadata_inspection_report
 
+# Formats covered by the forge cross-validation matrix. `forge_available` in the
+# conversion report describes this output coverage, not whether the optional
+# forge Python package happens to be importable in the API process.
+FORGE_READABLE_FORMATS = frozenset(
+    {
+        "act_hdf5",
+        "robomimic_hdf5",
+        "umi_zarr",
+        "lerobot_v2_1",
+        "lerobot_v3",
+    }
+)
+
 
 class UnsupportedDatasetFormat(ValueError):
     pass
@@ -348,17 +361,25 @@ class FormatRegistry:
             raise UnsupportedDatasetFormat(f"Unsupported export format: {target_format}")
         report_path = output_path if output_path.is_dir() else output_path.parent
         report_path = report_path / "conversion_report.json"
+        lerobot_module_available = importlib.util.find_spec("lerobot") is not None
         backend = {
-            "lerobot_available": importlib.util.find_spec("lerobot") is not None,
-            "forge_available": importlib.util.find_spec("forge") is not None,
+            "lerobot_available": lerobot_module_available,
+            "lerobot_module_available": lerobot_module_available,
+            "forge_available": target_format in FORGE_READABLE_FORMATS,
+            "forge_module_available": importlib.util.find_spec("forge") is not None,
             "any4lerobot_available": importlib.util.find_spec("any4lerobot") is not None,
         }
         if target_format in {"lerobot_v3", "lerobot_v2_1"}:
-            backend["writer_backend"] = (
+            writer_backend = (
                 "jsonl_fallback"
                 if output_path.is_dir() and (output_path / "frames.jsonl").is_file()
                 else "lerobot"
             )
+            backend["writer_backend"] = writer_backend
+            if writer_backend == "jsonl_fallback":
+                # The report describes the writer that actually produced the data.
+                # An importable lerobot whose writer failed is not a usable backend.
+                backend["lerobot_available"] = False
         report = conversion_report(
             source=adapter.metadata(),
             target_format=target_format,

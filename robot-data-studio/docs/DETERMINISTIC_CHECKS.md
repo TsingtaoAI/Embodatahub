@@ -239,94 +239,94 @@ dictionary identity attached to the profile.
 
 ```json
 {
-  "profile_id": "example-project",
-  "version": "2026-12-14",
-  "dictionary_id": "rds-canonical-fields",
-  "dictionary_version": "1.0.0",
-  "dictionary_digest": "a80047e92216a9d7bc09add5818544b1fe51d733e2a25533abc5d653d924c1d1",
-  "cameras": {
-    "primary_camera": "observation.images.front",
+    "profile_id": "example-project",
+    "version": "2026-12-14",
+    "dictionary_id": "rds-canonical-fields",
+    "dictionary_version": "1.0.0",
+    "dictionary_digest": "a80047e92216a9d7bc09add5818544b1fe51d733e2a25533abc5d653d924c1d1",
     "cameras": {
-      "observation.images.front": {"reference_frame": 0},
-      "observation.images.left": {"semantic_anchor": "left-wrist"}
+        "primary_camera": "observation.images.front",
+        "cameras": {
+            "observation.images.front": { "reference_frame": 0 },
+            "observation.images.left": { "semantic_anchor": "left-wrist" }
+        },
+        "similarity_threshold": 0.85,
+        "ambiguity_margin": 0.05,
+        "min_covarying_samples": 3,
+        "min_covariation_correlation": 0.6,
+        "motion_similarity_delta": 0.002
     },
-    "similarity_threshold": 0.85,
-    "ambiguity_margin": 0.05,
-    "min_covarying_samples": 3,
-    "min_covariation_correlation": 0.6,
-    "motion_similarity_delta": 0.002
-  },
-  "timing": {
-    "reference_timebase": "state_action_timestamps",
-    "speed_ratio_tolerance": 0.05,
-    "dropped_frame_gap_multiple": 2.0,
-    "repeated_frame_similarity": 0.99,
-    "repeated_frame_min_run": 2,
-    "repeated_frame_motion_delta": 0.002,
-    "expected_frame_interval_seconds": 0.033333,
-    "min_sampling_fps": 2.0,
-    "motion_estimator": "mean_absolute_difference"
-  },
-  "signals": [
-    {
-      "path": "observation.state",
-      "indices": [0, 1, 2],
-      "semantics": "pose",
-      "step_threshold": 0.5,
-      "step_window_frames": 2
+    "timing": {
+        "reference_timebase": "state_action_timestamps",
+        "speed_ratio_tolerance": 0.05,
+        "dropped_frame_gap_multiple": 2.0,
+        "repeated_frame_similarity": 0.99,
+        "repeated_frame_min_run": 2,
+        "repeated_frame_motion_delta": 0.002,
+        "expected_frame_interval_seconds": 0.033333,
+        "min_sampling_fps": 2.0,
+        "motion_estimator": "mean_absolute_difference"
     },
-    {
-      "path": "observation.state",
-      "indices": [6],
-      "semantics": "gripper",
-      "position_tolerance": 0.001,
-      "freeze_duration_seconds": 0.5,
-      "command_path": "action",
-      "command_indices": [6],
-      "command_delta": 0.5
-    },
-    {
-      "path": "action",
-      "indices": [6],
-      "semantics": "gripper_command"
-    }
-  ],
-  "metadata": [
-    {
-      "path": "observation.state",
-      "indices": [0],
-      "camera": "observation.images.front",
-      "expected_unit": "m",
-      "range": {"min": -1.0, "max": 1.0},
-      "expected_axis": "z",
-      "required_declarations": ["unit", "axis"]
-    },
-    {
-      "path": "observation.images.front",
-      "extrinsic": {
-        "expected": {"tx": 0.0, "ty": 0.0, "tz": 1.2},
-        "tolerance": 0.001,
-        "required": true
-      }
-    }
-  ],
-  "instructions": {
-    "rules": [
-      {
-        "id": "pick",
-        "language": "en",
-        "task_type": "pick",
-        "forms": ["pick up the cup"]
-      },
-      {
-        "id": "place",
-        "language": "en",
-        "task_type": "place",
-        "forms": ["place the cup"]
-      }
+    "signals": [
+        {
+            "path": "observation.state",
+            "indices": [0, 1, 2],
+            "semantics": "pose",
+            "step_threshold": 0.5,
+            "step_window_frames": 2
+        },
+        {
+            "path": "observation.state",
+            "indices": [6],
+            "semantics": "gripper",
+            "position_tolerance": 0.001,
+            "freeze_duration_seconds": 0.5,
+            "command_path": "action",
+            "command_indices": [6],
+            "command_delta": 0.5
+        },
+        {
+            "path": "action",
+            "indices": [6],
+            "semantics": "gripper_command"
+        }
     ],
-    "incompatible_pairs": [["pick", "place"]]
-  }
+    "metadata": [
+        {
+            "path": "observation.state",
+            "indices": [0],
+            "camera": "observation.images.front",
+            "expected_unit": "m",
+            "range": { "min": -1.0, "max": 1.0 },
+            "expected_axis": "z",
+            "required_declarations": ["unit", "axis"]
+        },
+        {
+            "path": "observation.images.front",
+            "extrinsic": {
+                "expected": { "tx": 0.0, "ty": 0.0, "tz": 1.2 },
+                "tolerance": 0.001,
+                "required": true
+            }
+        }
+    ],
+    "instructions": {
+        "rules": [
+            {
+                "id": "pick",
+                "language": "en",
+                "task_type": "pick",
+                "forms": ["pick up the cup"]
+            },
+            {
+                "id": "place",
+                "language": "en",
+                "task_type": "place",
+                "forms": ["place the cup"]
+            }
+        ],
+        "incompatible_pairs": [["pick", "place"]]
+    }
 }
 ```
 
@@ -382,8 +382,14 @@ PYTHONPYCACHEPREFIX=/tmp/rds_pycache ../.venv/bin/python -m pytest tests/accepta
 ```
 
 `docs/DETERMINISTIC_CHECKS_ACCEPTANCE.md` reports per-target recall,
-clean-control false positives and every unverified target with its reason. The
-required unit, axis, extrinsic, instruction-language and instruction-task-type
-declarations have no dataset-model source yet, so the service reports those
-checks `indeterminate` or `field_metadata_missing` instead of inferring them;
-the detector-level fixtures and the report state that limitation explicitly.
+clean-control false positives and every unverified target with its reason.
+
+The service path now resolves observed declarations from two sources:
+`DatasetMetadata.features[path]` may carry `unit`, `axis` and `extrinsic`, and
+a dataset-scope `notes.json` sidecar may carry `instruction_language`,
+`instruction_task_type`, `signals` and `cameras`. Sidecar entries override
+metadata features. Invalid declarations are discarded without falling back to
+a guessed value, and missing declarations still produce `indeterminate` or
+`field_metadata_missing`. Camera declarations may supply `reference_frame` or
+`semantic_anchor`; front/back semantic orientation still needs an independent
+truth source and is not inferred.

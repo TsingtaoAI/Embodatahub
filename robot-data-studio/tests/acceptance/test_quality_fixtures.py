@@ -19,11 +19,13 @@ from robot_data_studio.quality.check_runner import run_deterministic_checks
 from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
 
 from scripts.quality_fixture_corpus import (
+    RECIPES,
     build_acceptance_report,
     build_fixture,
     build_manifest,
     episode_check_data,
     evaluate_entry,
+    full_profile,
     load_manifest,
     render_acceptance_markdown,
 )
@@ -256,7 +258,8 @@ def test_acceptance_report_states_targets_and_limits(
     unverified = {note["target"] for note in report["unverified"]}
     assert "production accuracy" in unverified
     assert "eight-dimension standard conformity" in unverified
-    assert "instruction language and task type in the service path" in unverified
+    assert "instruction language and task type in the service path" not in unverified
+    assert "unit, axis and extrinsic declarations in the service path" not in unverified
     text = render_acceptance_markdown(report)
     assert "no production-accuracy claim" in text
     assert "no claim of eight-dimension standard conformity" in text
@@ -292,6 +295,8 @@ STAGE_BY_CODE = {
     "field_metadata_missing": "metadata_completeness",
     "extreme_value": "extreme_value",
     "instruction_conflict": "metadata_completeness",
+    "instruction_language_mismatch": "metadata_completeness",
+    "instruction_task_mismatch": "metadata_completeness",
 }
 
 EVENT_FIXTURES = (
@@ -305,6 +310,8 @@ EVENT_FIXTURES = (
     "metadata-range-000",
     "metadata-missing-000",
     "instruction-conflict-000",
+    "instruction-language-000",
+    "instruction-task-000",
 )
 
 
@@ -327,11 +334,29 @@ def test_emitted_events_validate_against_both_contracts(tmp_path: Path) -> None:
 
 
 def test_service_does_not_infer_missing_instruction_declarations(tmp_path: Path) -> None:
-    entries = {entry["fixture_id"]: entry for entry in _manifest()["fixtures"]}
+    episode = RECIPES["instruction"](
+        texts=("pick up the cup",),
+        language=None,
+        task_type=None,
+        expected={"status": "indeterminate", "episode_id": "0"},
+    )
     store = DeclarationSnapshotStore(tmp_path / "declarations")
+    composition = run_deterministic_checks(
+        full_profile(),
+        [episode_check_data(episode)],
+        store=store,
+        context=EventContext(
+            project_id="project-1",
+            run_id="run-1",
+            dataset_id="dataset-1",
+            stage_id="metadata_completeness",
+        ),
+    )
 
-    checks, documents = _run_composed(entries["instruction-language-000"], store)
-
-    instruction = next(check for check in checks if check.check_id == "instruction_consistency")
+    instruction = next(
+        check for check in composition.checks if check.check_id == "instruction_consistency"
+    )
     assert instruction.status == "indeterminate"
-    assert not any(document["code"].startswith("instruction_") for document in documents)
+    assert not any(
+        document["code"].startswith("instruction_") for document in composition.events
+    )

@@ -210,6 +210,8 @@ def _asset_payload(typed: provenance.AssetProvenance) -> dict[str, Any]:
         "asset_id": typed.asset_id,
         "source": typed.source.value,
     }
+    if typed.profile == "v2":
+        document["profile"] = provenance.V2_PROFILE_ID
     if typed.source.value in provenance.SYNTHETIC_ORIGINS:
         document["generators"] = [
             {
