@@ -140,6 +140,7 @@ def save_structured_results(
     project_uuid: str | None = None,
     provenance_index: list[dict[str, Any]] | None = None,
     timeline_summaries: dict[int, dict[str, Any]] | None = None,
+    arbitration_slots: dict[int, dict[str, Any]] | None = None,
     *,
     scene: str | None = None,
     task_version: str | None = None,
@@ -234,8 +235,9 @@ def save_structured_results(
         if not isinstance(dataset_provenance_sha256, str):
             dataset_provenance_sha256 = None
 
-    cleaning_payloads = [
-        {
+    cleaning_payloads = []
+    for result in cleaning_summary.results:
+        cleaning_payload = {
             "episodeIndex": result.episode_index,
             "score": result.score,
             "status": result.status,
@@ -271,8 +273,9 @@ def save_structured_results(
             ),
             "scorerVersion": cleaning_summary.scorer_version,
         }
-        for result in cleaning_summary.results
-    ]
+        if arbitration_slots and result.episode_index in arbitration_slots:
+            cleaning_payload["arbitration"] = arbitration_slots[result.episode_index]
+        cleaning_payloads.append(cleaning_payload)
 
     filter_payloads = []
     if filter_summary and filter_summary.episodes:

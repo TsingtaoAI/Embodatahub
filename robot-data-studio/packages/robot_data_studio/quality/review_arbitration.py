@@ -39,6 +39,10 @@ class SamplingConfigError(ReviewArbitrationError):
     """Sampling configuration is missing, invalid or cannot be rolled back."""
 
 
+class SamplingConfigConflictError(SamplingConfigError):
+    """A sampling configuration version already exists or is not retained."""
+
+
 def _nonempty_text(value: object, label: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ReviewArbitrationError(f"{label} must be a non-empty string")
@@ -424,6 +428,8 @@ class SamplingConfigStore:
                     "actor": _nonempty_text(actor, "actor"),
                     "at": _nonempty_text(at, "at"),
                     "reason": _nonempty_text(reason, "reason"),
+                    "before": None,
+                    "after": config.as_dict(),
                 }
             ],
         }
@@ -433,6 +439,77 @@ class SamplingConfigStore:
 
     def current(self, project_id: str) -> SamplingConfig:
         return self._parse(self._read(project_id)["current"])
+
+    def state(self, project_id: str) -> dict[str, Any] | None:
+        """Return the recorded config, history and audits, or None when absent."""
+        path = self._path(project_id)
+        if not path.exists():
+            return None
+        payload = self._read(project_id)
+        current = self._parse(payload.get("current"))
+        history = payload.get("history")
+        audits = payload.get("audits")
+        if not isinstance(history, list) or not isinstance(audits, list):
+            raise SamplingConfigError("sampling config history is corrupt")
+        parsed_history = [
+            self._parse(entry).as_dict() for entry in history if isinstance(entry, Mapping)
+        ]
+        if payload.get("current") is not None and not parsed_history:
+            raise SamplingConfigError("sampling config history is empty")
+        return {
+            "current": current.as_dict(),
+            "history": parsed_history,
+            "audits": [dict(entry) for entry in audits if isinstance(entry, Mapping)],
+        }
+
+    def append_version(
+        self,
+        project_id: str,
+        *,
+        config: SamplingConfig,
+        actor: str,
+        at: str,
+        reason: str,
+    ) -> SamplingConfig:
+        """Append a new version without overwriting retained history or audits."""
+        path = self._path(project_id)
+        if not path.exists():
+            return self.create(
+                project_id, config=config, actor=actor, at=at, reason=reason
+            )
+        payload = self._read(project_id)
+        history = payload.get("history")
+        audits = payload.get("audits")
+        if not isinstance(history, list) or not isinstance(audits, list):
+            raise SamplingConfigError("sampling config history is corrupt")
+        if any(
+            isinstance(entry, Mapping) and entry.get("version") == config.version
+            for entry in history
+        ):
+            raise SamplingConfigConflictError(
+                f"sampling config version {config.version} already exists"
+            )
+        previous = self._parse(payload.get("current"))
+        updated = {
+            "current": config.as_dict(),
+            "history": [*history, config.as_dict()],
+            "audits": [
+                *audits,
+                {
+                    "version": config.version,
+                    "action": "version",
+                    "actor": _nonempty_text(actor, "actor"),
+                    "at": _nonempty_text(at, "at"),
+                    "reason": _nonempty_text(reason, "reason"),
+                    "before": previous.as_dict(),
+                    "after": config.as_dict(),
+                },
+            ],
+        }
+        self._path(project_id).write_text(
+            _canonical_json(updated) + "\n", encoding="utf-8"
+        )
+        return config
 
     def rollback(
         self,
@@ -457,7 +534,10 @@ class SamplingConfigStore:
             None,
         )
         if target is None:
-            raise SamplingConfigError(f"sampling config version {version} is not retained")
+            raise SamplingConfigConflictError(
+                f"sampling config version {version} is not retained"
+            )
+        previous = payload.get("current")
         config = self._parse(target)
         updated = {
             "current": config.as_dict(),
@@ -470,6 +550,10 @@ class SamplingConfigStore:
                     "actor": _nonempty_text(actor, "actor"),
                     "at": _nonempty_text(at, "at"),
                     "reason": _nonempty_text(reason, "reason"),
+                    "before": self._parse(previous).as_dict()
+                    if isinstance(previous, Mapping)
+                    else None,
+                    "after": config.as_dict(),
                 },
             ],
         }
@@ -502,6 +586,7 @@ class AgreementSample:
     model_conclusion: str
     model_version: str
     prompt_version: str
+    month: str | None = None
 
 
 @dataclass(frozen=True)

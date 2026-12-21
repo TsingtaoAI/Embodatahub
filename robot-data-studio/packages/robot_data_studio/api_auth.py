@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import HTTPException, Request
 
@@ -107,6 +108,20 @@ def build_project_guard(
         return actor
 
     return require_project_access
+
+
+def build_graded_access_guard(delivery: Any) -> Callable[[str, Request], None]:
+    """Layered graded authorization check on top of existing ACL and path sandbox."""
+
+    authorize = delivery.authorize_data_access
+
+    def require_graded_access(project_id: str, request: Request) -> None:
+        if request.url.path.rstrip("/").endswith("/delivery/authorization"):
+            return
+        actor = _actor_or_http_error(request.cookies)
+        authorize(project_id, actor)
+
+    return require_graded_access
 
 
 def build_admin_guard() -> Callable[[Request], Actor]:

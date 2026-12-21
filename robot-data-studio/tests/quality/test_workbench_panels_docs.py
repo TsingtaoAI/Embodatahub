@@ -47,16 +47,31 @@ def test_workbench_docs_match_visible_labels_and_states() -> None:
         assert state in text
         assert state in composable
     for action in (
-        "resume",
-        "cancel",
-        "publish",
-        "rollback",
-        "authorization_change",
-        "package_assembly",
+        "open_arbitration",
+        "conclude_arbitration",
+        "create_review_queue_item",
+        "transition_review_queue_item",
+        "create_sampling_version",
+        "rollback_sampling_config",
+        "rerun_model_version",
+        "register_model_version",
+        "deprecate_model_version",
+        "rollback_model_version",
+        "evaluate_regression_gate",
+        "gate_config_update",
+        "gate_config_rollback",
+        "create_batch_job",
+        "resume_batch_job",
+        "continue_batch_job",
+        "cancel_batch_job",
+        "change_delivery_authorization",
+        "assemble_delivery_package",
     ):
         assert action in text
-        assert action in composable
-    for antd_component in ("Card", "Table", "Tag", "Alert", "Empty", "Popconfirm", "Segmented"):
+        assert action in component
+    assert "Server audit" in text
+    assert "Server audit" in component
+    for antd_component in ("Card", "Table", "Tag", "Alert", "Empty", "Modal", "Segmented"):
         assert antd_component in text
         assert antd_component in component
     for readme in (ROOT / "README.md", ROOT / "README.zh-CN.md"):

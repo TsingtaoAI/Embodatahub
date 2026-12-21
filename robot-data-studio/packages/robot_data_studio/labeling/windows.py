@@ -108,15 +108,24 @@ def split_episode_windows(
     frame_count: int,
     fps: float,
     window_seconds: float,
+    overlap_seconds: float = 0.0,
 ) -> tuple[EpisodeWindow, ...]:
-    """Split an episode into contiguous, non-overlapping windows."""
+    """Split an episode into bounded windows with optional frame overlap."""
     if not isinstance(episode_id, str) or not episode_id.strip():
         raise WindowPlanError("episode_id must be non-empty text")
     if isinstance(frame_count, bool) or not isinstance(frame_count, int) or frame_count <= 0:
         raise WindowPlanError("frame_count must be a positive integer")
     frame_rate = _positive_finite(fps, "fps")
     max_seconds = _positive_finite(window_seconds, "window_seconds")
+    overlap = _positive_finite(overlap_seconds, "overlap_seconds") if overlap_seconds else 0.0
+    if overlap < 0:
+        raise WindowPlanError("overlap_seconds must be non-negative")
     max_frames = max(1, math.floor(max_seconds * frame_rate + 1e-9))
+    overlap_frames = math.floor(overlap * frame_rate + 1e-9)
+    if overlap_frames >= max_frames:
+        raise WindowPlanError(
+            "overlap_seconds must be smaller than window_seconds"
+        )
     windows: list[EpisodeWindow] = []
     index = 0
     start = 0
@@ -133,7 +142,12 @@ def split_episode_windows(
             )
         )
         index += 1
-        start = end + 1
+        next_start = end - overlap_frames + 1
+        if end >= frame_count - 1:
+            break
+        if next_start <= start:
+            raise WindowPlanError("window step must advance")
+        start = next_start
     return tuple(windows)
 
 

@@ -10,9 +10,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "robot-data-studio" / "packages"))
 
-from robot_data_studio.audit import provenance
-from robot_data_studio.projects.models import ProvenanceView
-from robot_data_studio.quality.field_dictionary import validate_field_dictionary
+from robot_data_studio.audit import provenance  # noqa: E402
+from robot_data_studio.projects.models import ProvenanceView  # noqa: E402
+from robot_data_studio.quality.field_dictionary import validate_field_dictionary  # noqa: E402
 
 DOCS = REPO_ROOT / "robot-data-studio" / "docs"
 FIXTURE = (

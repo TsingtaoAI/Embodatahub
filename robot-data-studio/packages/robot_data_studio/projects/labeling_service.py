@@ -942,8 +942,12 @@ class LabelingBoundaryService:
                 episode_index=episode_index,
             )
         )
+        from ..governance.annotation import build_dense_fields_view
+
+        export_timeline = dict(timeline)
+        export_timeline["dense_fields"] = build_dense_fields_view(timeline)
         artifact = labeling_export.export_timeline(
-            timeline,
+            export_timeline,
             reference=selected,
             producer_identity=producer_identity,
             producer_versions=producer_versions,

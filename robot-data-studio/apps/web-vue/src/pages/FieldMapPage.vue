@@ -105,6 +105,9 @@
         <p>{{ copy.fieldMap.fieldmapPath }}: {{ inspection.data.value.structure.fieldmap_path }}</p>
       </section>
     </template>
+    <FieldDictionaryPanel :project-id="projectId" />
+    <FieldConsistencyPanel :project-id="projectId" />
+    <AdapterCapabilitiesPanel />
   </section>
 </template>
 
@@ -115,9 +118,15 @@ import { Alert, Button, Input } from 'antdv-next'
 import { inspectDataset, readFieldMap, saveFieldMap, type HDF5FieldMapping } from '../api'
 import PathPicker from '../components/PathPicker.vue'
 import DatasetField from '../components/fieldmap/DatasetField.vue'
+import FieldDictionaryPanel from '../components/fieldmap/FieldDictionaryPanel.vue'
+import FieldConsistencyPanel from '../components/fieldmap/FieldConsistencyPanel.vue'
+import AdapterCapabilitiesPanel from '../components/fieldmap/AdapterCapabilitiesPanel.vue'
 import type { Translation } from '../i18n'
 
-const props = defineProps<{ copy: Translation; initialPath: string }>()
+const props = withDefaults(
+  defineProps<{ copy: Translation; initialPath: string; projectId?: string | null }>(),
+  { projectId: null },
+)
 const emit = defineEmits<{ import: [path: string] }>()
 const path = ref(props.initialPath)
 const mapping = ref<HDF5FieldMapping | null>(null)

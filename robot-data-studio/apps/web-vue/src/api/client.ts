@@ -4,7 +4,17 @@ export function normalizeFilesystemPath(path: string) {
   return path.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
 }
 
-type RequestError = Error & { budgetPaused?: BudgetPaused };
+export interface RequestError extends Error {
+  budgetPaused?: BudgetPaused;
+  status?: number;
+  code?: string;
+  field?: string;
+  missing?: string[];
+  conflicts?: string[];
+  reasons?: string[];
+  formatId?: string;
+  registeredFormats?: string[];
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -32,12 +42,30 @@ function finiteNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function requestError(body: unknown, fallback: string): RequestError {
+function requestError(body: unknown, fallback: string, status?: number): RequestError {
   const root = asRecord(body);
   const detail = root?.detail;
   const detailRecord = asRecord(detail);
   const source = detailRecord ?? root;
   const error = new Error(errorDetail(detail ?? root?.message ?? fallback, fallback)) as RequestError;
+  if (status !== undefined) error.status = status;
+  if (typeof source?.error === "string") error.code = source.error;
+  if (typeof source?.field === "string") error.field = source.field;
+  if (Array.isArray(source?.missing)) {
+    error.missing = source.missing.filter((item): item is string => typeof item === "string");
+  }
+  if (Array.isArray(source?.conflicts)) {
+    error.conflicts = source.conflicts.filter((item): item is string => typeof item === "string");
+  }
+  if (Array.isArray(source?.reasons)) {
+    error.reasons = source.reasons.filter((item): item is string => typeof item === "string");
+  }
+  if (typeof source?.format_id === "string") error.formatId = source.format_id;
+  if (Array.isArray(source?.registered_formats)) {
+    error.registeredFormats = source.registered_formats.filter(
+      (item): item is string => typeof item === "string",
+    );
+  }
   const estimatedCost = finiteNumber(source?.estimated_cost);
   const budget = finiteNumber(source?.budget);
   if (estimatedCost !== undefined && budget !== undefined) {
@@ -96,7 +124,7 @@ export async function request<T>(url: string, options?: RequestInit): Promise<T>
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({ detail: response.statusText }));
-    throw requestError(body, response.statusText || "Request failed");
+    throw requestError(body, response.statusText || "Request failed", response.status);
   }
   return response.json();
 }

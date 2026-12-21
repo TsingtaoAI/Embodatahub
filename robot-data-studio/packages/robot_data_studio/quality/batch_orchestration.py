@@ -310,6 +310,7 @@ class BatchState:
     budget_acceptances: tuple[BudgetAcceptance, ...] = ()
     cancellation: Mapping[str, Any] | None = None
     gpu_decision: Mapping[str, Any] | None = None
+    budget_pause: Mapping[str, Any] | None = None
 
     def completed(self) -> frozenset[str]:
         return frozenset(
@@ -341,6 +342,7 @@ class BatchState:
             "budget_acceptances": [item.as_dict() for item in self.budget_acceptances],
             "cancellation": dict(self.cancellation) if self.cancellation else None,
             "gpu_decision": dict(self.gpu_decision) if self.gpu_decision else None,
+            "budget_pause": dict(self.budget_pause) if self.budget_pause else None,
         }
 
 
@@ -372,6 +374,7 @@ def apply_gpu_decision(
         budget_acceptances=state.budget_acceptances,
         cancellation=state.cancellation,
         gpu_decision=gpu,
+        budget_pause=state.budget_pause,
     )
 
 
@@ -391,6 +394,7 @@ def pause_for_budget(state: BatchState, decision: BudgetDecision) -> BatchState:
         budget_acceptances=state.budget_acceptances,
         cancellation=state.cancellation,
         gpu_decision=state.gpu_decision,
+        budget_pause=decision.as_dict(),
     )
 
 
@@ -406,6 +410,7 @@ def accept_budget(state: BatchState, acceptance: BudgetAcceptance) -> BatchState
         budget_acceptances=(*state.budget_acceptances, acceptance),
         cancellation=state.cancellation,
         gpu_decision=state.gpu_decision,
+        budget_pause=None,
     )
 
 
@@ -560,6 +565,7 @@ def resume_batch(
             budget_acceptances=state.budget_acceptances,
             cancellation=state.cancellation,
             gpu_decision=state.gpu_decision,
+            budget_pause=state.budget_pause,
         ),
         submitted=tuple(submitted),
         skipped_completed=skipped,
@@ -613,6 +619,7 @@ def cancel_batch(
         budget_acceptances=state.budget_acceptances,
         cancellation=cancellation,
         gpu_decision=state.gpu_decision,
+        budget_pause=state.budget_pause,
     )
 
 
@@ -693,6 +700,9 @@ class BatchStore:
             ),
             gpu_decision=(
                 dict(raw["gpu_decision"]) if isinstance(raw.get("gpu_decision"), Mapping) else None
+            ),
+            budget_pause=(
+                dict(raw["budget_pause"]) if isinstance(raw.get("budget_pause"), Mapping) else None
             ),
         )
 

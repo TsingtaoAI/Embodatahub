@@ -31,13 +31,11 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import hashlib
 import json
 import os
 import platform
 import socket
-import subprocess
 import sys
 import time
 import urllib.error

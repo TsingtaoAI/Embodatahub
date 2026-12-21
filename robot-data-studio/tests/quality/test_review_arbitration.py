@@ -12,6 +12,7 @@ from robot_data_studio.quality import (
     ReviewQueueItem,
     ReviewSnapshot,
     SamplingConfig,
+    SamplingConfigConflictError,
     SamplingConfigError,
     SamplingConfigStore,
     arbitration_slot,
@@ -256,3 +257,59 @@ def test_arbitration_and_sampling_are_read_only_to_evidence() -> None:
     )
     assert evidence_unchanged(evidence, snapshot) is True
     assert evidence["events"][0]["summary"] == "contact"
+
+
+def test_sampling_version_append_rollback_preserves_history_and_audits(
+    tmp_path: Path,
+) -> None:
+    store = SamplingConfigStore(tmp_path)
+    store.create(
+        "project-1",
+        config=_config(),
+        actor="alice",
+        at="2026-01-01T00:00:00Z",
+        reason="initial",
+    )
+    second = _config(version="s2", ratio=0.5, minimum_sample=3, month_boundary_day=5)
+    store.append_version(
+        "project-1",
+        config=second,
+        actor="bob",
+        at="2026-01-02T00:00:00Z",
+        reason="coverage",
+    )
+    with pytest.raises(SamplingConfigConflictError):
+        store.append_version(
+            "project-1",
+            config=_config(version="s2"),
+            actor="bob",
+            at="2026-01-03T00:00:00Z",
+            reason="duplicate",
+        )
+    state = store.state("project-1")
+    assert state is not None
+    assert state["current"]["version"] == "s2"
+    assert [entry["version"] for entry in state["history"]] == ["s1", "s2"]
+    append_audit = state["audits"][-1]
+    assert append_audit["action"] == "version"
+    assert append_audit["actor"] == "bob"
+    assert append_audit["before"]["version"] == "s1"
+    assert append_audit["after"]["version"] == "s2"
+
+    rolled = store.rollback(
+        "project-1",
+        version="s1",
+        actor="carol",
+        at="2026-01-04T00:00:00Z",
+        reason="revert",
+    )
+    assert rolled.version == "s1"
+    state = store.state("project-1")
+    assert state is not None
+    assert state["current"]["version"] == "s1"
+    assert [entry["version"] for entry in state["history"]] == ["s1", "s2"]
+    rollback_audit = state["audits"][-1]
+    assert rollback_audit["action"] == "rollback"
+    assert rollback_audit["before"]["version"] == "s2"
+    assert rollback_audit["after"]["version"] == "s1"
+    assert rollback_audit["reason"] == "revert"

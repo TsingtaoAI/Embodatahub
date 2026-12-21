@@ -2217,6 +2217,15 @@ class ProjectService:
 
     def sync_cleaning_results(self, project_id: str) -> dict[str, object]:
         """Synchronize the current cleaning summary and its review trace to RDS."""
+        return self.sync_arbitration_slot(project_id, None, None)
+
+    def sync_arbitration_slot(
+        self,
+        project_id: str,
+        episode_index: int | None,
+        slot: dict[str, object] | None,
+    ) -> dict[str, object]:
+        """Synchronize cleaning results, optionally carrying a new arbitration slot."""
         if not self._nestjs_dataset_uuids.get(project_id):
             return {"status": "skipped", "reason": "dataset is not registered in NestJS"}
         if not self.project_uuid(project_id):
@@ -2234,11 +2243,17 @@ class ProjectService:
                 exc_info=True,
             )
             return {"status": "failed", "error": str(error) or error.__class__.__name__}
+        arbitration_slots = (
+            {episode_index: slot}
+            if episode_index is not None and slot is not None
+            else None
+        )
         return self._write_structured_result_summaries(
             project_id,
             cleaning_summary,
             filter_summary,
             self._timeline_summaries.get(project_id),
+            arbitration_slots=arbitration_slots,
         )
 
     def decide_episode(
@@ -2266,6 +2281,8 @@ class ProjectService:
         cleaning_summary: CleaningSummary,
         filter_summary: FilterSummary,
         timeline_summaries: dict[int, dict] | None,
+        *,
+        arbitration_slots: dict[int, dict] | None = None,
     ) -> dict[str, object]:
         nestjs_dataset_uuid = self._nestjs_dataset_uuids.get(project_id)
         if not nestjs_dataset_uuid:
@@ -2285,20 +2302,23 @@ class ProjectService:
             project = self.project(project_id)
             reader = self.reader(project_id)
             episodes = reader.list_episodes()
-            save_structured_results(
-                dataset_uuid=nestjs_dataset_uuid,
-                episodes=episodes,
-                cleaning_summary=cleaning_summary,
-                filter_summary=filter_summary,
-                project_uuid=project_uuid,
+            save_kwargs = {
+                "dataset_uuid": nestjs_dataset_uuid,
+                "episodes": episodes,
+                "cleaning_summary": cleaning_summary,
+                "filter_summary": filter_summary,
+                "project_uuid": project_uuid,
                 # 主站 saveResults 对每一集强制要求 origin; 未声明来源的集会在
                 # save_structured_results 里直接拒绝, 而不是发出去被 400 吞掉。
-                provenance_index=self.provenance_index(project_id),
-                timeline_summaries=timeline_summaries,
-                scene=project.scene,
-                task_version=project.task_version,
-                generator_version=project.generator_version,
-            )
+                "provenance_index": self.provenance_index(project_id),
+                "timeline_summaries": timeline_summaries,
+                "scene": project.scene,
+                "task_version": project.task_version,
+                "generator_version": project.generator_version,
+            }
+            if arbitration_slots is not None:
+                save_kwargs["arbitration_slots"] = arbitration_slots
+            save_structured_results(**save_kwargs)
         except Exception as error:
             logger.warning(
                 "Failed to persist structured results to NestJS for project %s",

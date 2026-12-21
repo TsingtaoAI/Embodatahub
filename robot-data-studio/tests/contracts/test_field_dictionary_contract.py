@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "robot-data-studio" / "packages"))
 
-from robot_data_studio.quality.field_dictionary import (
+from robot_data_studio.quality.field_dictionary import (  # noqa: E402
     FieldDictionaryConflictError,
     FieldDictionaryStore,
     FieldDictionaryUnavailableError,

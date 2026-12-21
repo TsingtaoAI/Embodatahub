@@ -3,11 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from robot_data_studio.formats.registry import FormatRegistry
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
-from robot_data_studio.quality.filter_models import FilterConfig, MetadataCompletenessConfig
+from robot_data_studio.quality.filter_models import FilterConfig
 from robot_data_studio.quality.filter_service import DatasetFilterService
 from robot_data_studio.quality.metadata_completeness import (
     analyze_metadata_completeness,

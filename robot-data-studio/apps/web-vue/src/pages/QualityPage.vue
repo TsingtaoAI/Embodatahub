@@ -233,13 +233,12 @@
           :episode-index="selectedEpisode.episode_index"
         />
         <GovernancePanels
-          :snapshot="governance.snapshot.value"
-          :pending-confirmation="governance.pendingConfirmation.value"
-          :audits="governance.audits.value"
-          :failed-action="governance.failedAction.value"
-          @request-action="requestGovernanceAction"
-          @confirm="confirmGovernanceAction"
-          @cancel-confirm="governance.cancelConfirmation()"
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
+        />
+        <DenseAnnotationPanel
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
         />
         <div v-if="activeStage">
           <Alert v-if="detail.error.value" type="error" :title="detail.error.value.message" />
@@ -334,10 +333,7 @@ import KinematicsConfig from '../components/quality/KinematicsConfig.vue'
 import LabelTimelinePanel from '../components/quality/LabelTimelinePanel.vue'
 import SidecarNotesPanel from '../components/quality/SidecarNotesPanel.vue'
 import GovernancePanels from '../components/quality/GovernancePanels.vue'
-import {
-  useGovernancePanels,
-  type ConfirmationAction,
-} from '../composables/useGovernancePanels'
+import DenseAnnotationPanel from '../components/quality/DenseAnnotationPanel.vue'
 import LinkedAnnotationTimeline from '../components/quality/LinkedAnnotationTimeline.vue'
 import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
 import EvidencePanel from '../components/quality/EvidencePanel.vue'
@@ -427,23 +423,6 @@ watch(() => props.vlm.enabled, (enabled) => {
   if (enabled) findingFilters.value.push('vlm_failed')
 })
 const selectedIndex = ref<number | null>(null)
-
-const governance = useGovernancePanels(
-  computed(() => props.project?.id ?? null),
-  selectedIndex,
-)
-
-function requestGovernanceAction(action: ConfirmationAction, target: string): void {
-  governance.requestConfirmation({
-    action,
-    target,
-    summary: `${action} requires explicit confirmation before any state change`,
-  })
-}
-
-function confirmGovernanceAction(): void {
-  governance.confirm('local-operator', new Date().toISOString())
-}
 
 const checkedIndexes = ref<number[]>([])
 const replay = useEpisodeReplay(

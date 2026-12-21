@@ -1,4 +1,23 @@
-import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, reactive, ref, watch, type ComputedRef, type Ref } from 'vue'
+import {
+  getArbitration,
+  getDeliveryAuditDashboard,
+  getDeliveryAuthorization,
+  getDeliveryDataCard,
+  getDeliveryGradingBasis,
+  getDeliveryPackage,
+  getDeliverySelfCheck,
+  getGateConfig,
+  getGoldenStatus,
+  getModels,
+  getMultimodalEvidence,
+  getModelRuns,
+  getSamplingConfig,
+  getSamplingReport,
+  listBatchJobs,
+  listReviewQueue,
+} from '../api/governance'
+import type { GovernanceAuditRecord } from '../api/governance/types'
 
 export type PanelStatus =
   | 'recorded'
@@ -44,6 +63,7 @@ export interface GovernanceSnapshot {
     fidelity?: string | null
     dictionary?: string | null
     report?: string | null
+    reason?: string | null
   }
   model?: {
     kind?: string | null
@@ -53,6 +73,7 @@ export interface GovernanceSnapshot {
     comparison?: string | null
     diff?: string | null
     rerun?: string | null
+    reason?: string | null
   }
   batch?: {
     state?: string | null
@@ -64,6 +85,7 @@ export interface GovernanceSnapshot {
     arbitration?: string | null
     queue?: string | null
     sampling?: string | null
+    samplingStatus?: string | null
     reason?: string | null
   }
   delivery?: {
@@ -91,21 +113,56 @@ export type ConfirmationAction =
   | 'rollback'
   | 'authorization_change'
   | 'package_assembly'
+  | 'resume_batch_job'
+  | 'continue_batch_job'
+  | 'cancel_batch_job'
+  | 'create_batch_job'
+  | 'open_arbitration'
+  | 'conclude_arbitration'
+  | 'create_review_queue_item'
+  | 'transition_review_queue_item'
+  | 'create_sampling_version'
+  | 'rollback_sampling_config'
+  | 'rerun_model_version'
+  | 'register_model_version'
+  | 'deprecate_model_version'
+  | 'rollback_model_version'
+  | 'evaluate_regression_gate'
+  | 'gate_config_update'
+  | 'gate_config_rollback'
+  | 'change_delivery_authorization'
+  | 'assemble_delivery_package'
 
 export interface ConfirmationRequest {
-  action: ConfirmationAction
+  action: ConfirmationAction | string
   target: string
   summary: string
+  reason?: string
+  impact?: string
   acceptedEstimate?: number | null
+  refresh?: GovernanceSection[]
+  execute: () => Promise<unknown>
 }
 
 export interface GovernanceAuditEntry {
-  action: ConfirmationAction
+  auditKey?: string
+  action: string
+  confirmationAction?: string
   target: string
   actor: string
   at: string
-  summary: string
+  reason: string
+  summary?: string
   acceptedEstimate?: number | null
+  section?: GovernanceSection
+  details?: Record<string, unknown>
+}
+
+export interface SectionState {
+  status: 'idle' | 'loading' | 'ready' | 'error'
+  snapshot: Record<string, unknown>
+  data: Record<string, unknown> | null
+  error: string | null
 }
 
 const UNAVAILABLE = 'unavailable'
@@ -119,14 +176,15 @@ function row(
   key: string,
   label: string,
   value: string | null | undefined,
-  status: PanelStatus = 'recorded',
+  status?: PanelStatus,
   reason?: string | null,
 ): PanelRow {
+  const rendered = display(value)
   return {
     key,
     label,
-    value: display(value),
-    status: reason && value ? status : value ? status : 'unavailable',
+    value: rendered,
+    status: rendered === UNAVAILABLE && !status ? 'unavailable' : status ?? 'recorded',
     reason: reason ?? undefined,
   }
 }
@@ -140,7 +198,34 @@ function normaliseStatus(value: string | null | undefined): PanelStatus {
     'pending',
     'indeterminate',
   ]
-  return allowed.includes(value as PanelStatus) ? (value as PanelStatus) : 'unavailable'
+  if (!value) return 'unavailable'
+  if (allowed.includes(value as PanelStatus)) return value as PanelStatus
+  const mapped: Record<string, PanelStatus> = {
+    unrecorded: 'not_recorded',
+    unverified: 'blocked',
+    insufficient: 'blocked',
+    evaluated_empty: 'not_recorded',
+    available: 'recorded',
+    ready: 'recorded',
+    assembled: 'recorded',
+    consistent: 'recorded',
+    success: 'recorded',
+    completed: 'recorded',
+    pass: 'recorded',
+    running: 'pending',
+    queued: 'pending',
+    in_review: 'pending',
+    waiting_gpu: 'blocked',
+    paused: 'blocked',
+    failed: 'blocked',
+    inconsistent: 'blocked',
+    rejected: 'blocked',
+  }
+  return mapped[value] ?? 'unavailable'
+}
+
+function text(value: unknown, fallback = UNAVAILABLE): string {
+  return typeof value === 'string' && value.trim() ? value : fallback
 }
 
 export function buildPanelRows(
@@ -149,114 +234,709 @@ export function buildPanelRows(
 ): PanelRow[] {
   if (section === 'golden') {
     const data = snapshot.golden ?? {}
+    const reason = data.reason ?? null
+    const corpus =
+      data.corpusId && data.version ? `${data.corpusId}@${data.version}` : null
+    const status = normaliseStatus(data.status)
     return [
-      row('corpus', 'Golden corpus', data.corpusId ? `${display(data.corpusId)}@${display(data.version)}` : null),
-      row('frozen', 'Frozen', data.frozen ? 'yes' : NOT_RECORDED, data.frozen ? 'recorded' : 'unavailable'),
-      row('metric', 'Metric status', data.metric, normaliseStatus(data.status)),
-      row('fidelity', 'Fidelity', data.fidelity, normaliseStatus(data.fidelity)),
-      row('dictionary', 'Field dictionary', data.dictionary),
-      row('report', 'Report', data.report),
+      row('corpus', 'Golden corpus', corpus, corpus ? 'recorded' : 'unavailable', corpus ? null : reason),
+      row(
+        'frozen',
+        'Frozen',
+        typeof data.frozen === 'boolean' ? (data.frozen ? 'yes' : 'no') : null,
+        typeof data.frozen === 'boolean' ? (data.frozen ? 'recorded' : 'not_recorded') : 'unavailable',
+        typeof data.frozen === 'boolean' ? null : reason,
+      ),
+      row('metric', 'Metric status', data.metric, data.metric ? status : 'unavailable', reason),
+      row(
+        'fidelity',
+        'Fidelity',
+        data.fidelity,
+        data.fidelity ? normaliseStatus(data.fidelity) : 'unavailable',
+        reason,
+      ),
+      row('dictionary', 'Field dictionary', data.dictionary, data.dictionary ? 'recorded' : 'unavailable', reason),
+      row('report', 'Report', data.report, data.report ? 'recorded' : 'unavailable', reason),
     ]
   }
   if (section === 'model') {
     const data = snapshot.model ?? {}
     const deterministic = data.kind === 'deterministic'
+    const reason = data.reason ?? null
+    const model = deterministic ? 'not_applicable' : data.model
+    const version = deterministic ? 'not_applicable' : data.version
     return [
-      row('model', 'Model', deterministic ? NOT_RECORDED : data.model),
-      row('version', 'Version', deterministic ? NOT_RECORDED : data.version),
-      row('kind', 'Producer kind', data.kind ?? UNAVAILABLE),
-      row('gate', 'Golden gate', data.gate, normaliseStatus(data.gate)),
-      row('comparison', 'Same-batch comparison', data.comparison, normaliseStatus(data.comparison)),
-      row('diff', 'Version diff', data.diff, normaliseStatus(data.diff)),
-      row('rerun', 'Recorded-version rerun', data.rerun, normaliseStatus(data.rerun)),
+      row(
+        'model',
+        'Model',
+        model,
+        deterministic ? 'not_recorded' : model ? 'recorded' : 'unavailable',
+        model ? null : reason,
+      ),
+      row(
+        'version',
+        'Version',
+        version,
+        deterministic ? 'not_recorded' : version ? 'recorded' : 'unavailable',
+        version ? null : reason,
+      ),
+      row('kind', 'Producer kind', data.kind, data.kind ? 'recorded' : 'unavailable', reason),
+      row('gate', 'Golden gate', data.gate, data.gate ? normaliseStatus(data.gate) : 'unavailable', reason),
+      row(
+        'comparison',
+        'Same-batch comparison',
+        data.comparison,
+        data.comparison ? normaliseStatus(data.comparison) : 'unavailable',
+        reason,
+      ),
+      row('diff', 'Version diff', data.diff, data.diff ? normaliseStatus(data.diff) : 'unavailable', reason),
+      row(
+        'rerun',
+        'Recorded-version rerun',
+        data.rerun,
+        data.rerun ? normaliseStatus(data.rerun) : 'unavailable',
+        reason,
+      ),
     ]
   }
   if (section === 'batch') {
     const data = snapshot.batch ?? {}
+    const reason = data.reason ?? null
     return [
-      row('state', 'Batch state', data.state, normaliseStatus(data.state), data.reason),
-      row('estimate', 'Accepted estimate', data.estimate === null || data.estimate === undefined ? null : String(data.estimate)),
-      row('gpu', 'GPU admission', data.gpu, normaliseStatus(data.gpu), data.reason),
+      row(
+        'state',
+        'Batch state',
+        data.state,
+        data.state ? normaliseStatus(data.state) : 'unavailable',
+        reason,
+      ),
+      row(
+        'estimate',
+        'Accepted estimate',
+        data.estimate === null || data.estimate === undefined ? null : String(data.estimate),
+        data.estimate === null || data.estimate === undefined ? 'not_recorded' : 'recorded',
+        reason,
+      ),
+      row('gpu', 'GPU admission', data.gpu, data.gpu ? normaliseStatus(data.gpu) : 'unavailable', reason),
     ]
   }
   if (section === 'review') {
     const data = snapshot.review ?? {}
+    const reason = data.reason ?? null
     return [
-      row('arbitration', 'Arbitration', data.arbitration, normaliseStatus(data.arbitration), data.reason),
-      row('queue', 'Manual review queue', data.queue, normaliseStatus(data.queue)),
-      row('sampling', 'Sampling report', data.sampling, normaliseStatus(data.sampling), data.reason),
+      row(
+        'arbitration',
+        'Arbitration',
+        data.arbitration,
+        data.arbitration ? normaliseStatus(data.arbitration) : 'unavailable',
+        reason,
+      ),
+      row(
+        'queue',
+        'Manual review queue',
+        data.queue,
+        data.queue ? normaliseStatus(data.queue) : 'unavailable',
+        reason,
+      ),
+      row(
+        'sampling',
+        'Sampling report',
+        data.sampling,
+        data.sampling ? normaliseStatus(data.samplingStatus ?? data.sampling) : 'unavailable',
+        reason,
+      ),
     ]
   }
   if (section === 'delivery') {
     const data = snapshot.delivery ?? {}
+    const reason = data.reason ?? null
     return [
-      row('dashboard', 'Audit dashboard', data.dashboard, normaliseStatus(data.dashboard)),
-      row('card', 'Data card', data.dataCard, normaliseStatus(data.dataCard)),
-      row('selfCheck', 'Eight-dimension self-check', data.selfCheck, normaliseStatus(data.selfCheck)),
-      row('grade', 'Graded authorization', data.grade, normaliseStatus(data.grade)),
-      row('basis', 'Grading basis', data.gradingBasis, normaliseStatus(data.gradingBasis)),
-      row('package', 'Delivery package', data.package, normaliseStatus(data.package), data.reason),
+      row(
+        'dashboard',
+        'Audit dashboard',
+        data.dashboard,
+        data.dashboard ? normaliseStatus(data.dashboard) : 'unavailable',
+        reason,
+      ),
+      row(
+        'card',
+        'Data card',
+        data.dataCard,
+        data.dataCard ? normaliseStatus(data.dataCard) : 'unavailable',
+        reason,
+      ),
+      row(
+        'selfCheck',
+        'Eight-dimension self-check',
+        data.selfCheck,
+        data.selfCheck ? normaliseStatus(data.selfCheck) : 'unavailable',
+        reason,
+      ),
+      row(
+        'grade',
+        'Graded authorization',
+        data.grade,
+        data.grade ? normaliseStatus(data.grade) : 'unavailable',
+        reason,
+      ),
+      row(
+        'basis',
+        'Grading basis',
+        data.gradingBasis,
+        data.gradingBasis ? normaliseStatus(data.gradingBasis) : 'unavailable',
+        reason,
+      ),
+      row(
+        'package',
+        'Delivery package',
+        data.package,
+        data.package ? normaliseStatus(data.package) : 'unavailable',
+        reason,
+      ),
     ]
   }
-  return (() => {
-    const data = snapshot.multimodal ?? {}
-    return [
-      row('adapter', 'v2 truth adapter', data.adapter, normaliseStatus(data.adapter), data.reason),
-      row('thresholds', 'Alignment thresholds', data.thresholds, normaliseStatus(data.thresholds), data.reason),
-      row('alignment', 'Alignment state', data.alignment, normaliseStatus(data.alignment), data.reason),
-      row('decision', 'Contact/slip decision', data.decision, normaliseStatus(data.decision), data.reason),
-    ]
-  })()
+  const data = snapshot.multimodal ?? {}
+  const reason = data.reason ?? null
+  return [
+    row(
+      'adapter',
+      'v2 truth adapter',
+      data.adapter,
+      data.adapter ? normaliseStatus(data.adapter) : 'unavailable',
+      reason,
+    ),
+    row(
+      'thresholds',
+      'Alignment thresholds',
+      data.thresholds,
+      data.thresholds ? normaliseStatus(data.thresholds) : 'unavailable',
+      reason,
+    ),
+    row(
+      'alignment',
+      'Alignment state',
+      data.alignment,
+      data.alignment ? normaliseStatus(data.alignment) : 'unavailable',
+      reason,
+    ),
+    row(
+      'decision',
+      'Contact/slip decision',
+      data.decision,
+      data.decision ? normaliseStatus(data.decision) : 'unavailable',
+      reason,
+    ),
+  ]
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function failureMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message
+  if (typeof error === 'string' && error.trim()) return error
+  return 'request failed'
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    error instanceof DOMException && error.name === 'AbortError'
+  ) || (error instanceof Error && error.name === 'AbortError')
+}
+
+function snapshotGolden(data: Record<string, unknown> | null): GovernanceSnapshot {
+  const golden = asRecord(data?.golden)
+  if (!golden) return { golden: { reason: 'golden status is unavailable' } }
+  const metrics = Array.isArray(golden.metrics)
+    ? golden.metrics.filter((item): item is Record<string, unknown> => asRecord(item) !== null)
+    : []
+  const fidelity = asRecord(golden.fidelity)
+  const metricText = metrics.length
+    ? metrics
+        .map((item) => {
+          const name = text(item.metric, 'metric')
+          const value = item.value === null || item.value === undefined ? 'unavailable' : String(item.value)
+          return `${name}: ${value} (${text(item.status, 'unavailable')})`
+        })
+        .join('; ')
+    : null
+  return {
+    golden: {
+      corpusId: typeof golden.corpus_id === 'string' ? golden.corpus_id : null,
+      version: typeof golden.version === 'string' ? golden.version : null,
+      frozen: typeof golden.frozen === 'boolean' ? golden.frozen : undefined,
+      metric: metricText,
+      status: text(golden.status, 'unavailable'),
+      fidelity: fidelity ? text(fidelity.status, 'not_recorded') : null,
+      dictionary:
+        typeof golden.dictionary_version === 'string' ? golden.dictionary_version : null,
+      report: golden.report_available === true ? text(golden.report_status, 'recorded') : null,
+      reason: typeof golden.reason === 'string' && golden.reason ? golden.reason : null,
+    },
+  }
+}
+
+function snapshotModel(data: Record<string, unknown> | null): GovernanceSnapshot {
+  const runsResponse = asRecord(data?.runs)
+  const gateConfig = asRecord(data?.gateConfig)
+  const runs = Array.isArray(runsResponse?.runs)
+    ? runsResponse.runs.filter((item): item is Record<string, unknown> => asRecord(item) !== null)
+    : []
+  const latest = runs[0]
+  const binding = asRecord(latest?.binding) ?? {}
+  const kind = typeof binding.kind === 'string' ? binding.kind : null
+  const model = typeof binding.model === 'string' ? binding.model : null
+  const version =
+    typeof binding.model_version === 'string'
+      ? binding.model_version
+      : typeof latest?.version_fingerprint === 'string'
+        ? latest.version_fingerprint
+        : null
+  const current = asRecord(gateConfig?.current)
+  const gateReason =
+    (typeof runsResponse?.reason === 'string' && runsResponse.reason) ||
+    (typeof gateConfig?.reason === 'string' && gateConfig.reason) ||
+    null
+  return {
+    model: {
+      kind,
+      model,
+      version,
+      gate:
+        typeof latest?.gate_status === 'string'
+          ? latest.gate_status
+          : gateConfig
+            ? text(gateConfig.status, 'unavailable')
+            : null,
+      comparison: runs.length > 1 ? 'recorded' : 'not_recorded',
+      diff: runs.length > 1 ? 'recorded' : 'not_recorded',
+      rerun:
+        latest && (latest.parent_run_id || latest.source_run_id)
+          ? 'recorded'
+          : runs.length > 0
+            ? 'not_recorded'
+            : null,
+      reason: gateReason ?? (current ? null : gateReason),
+    },
+  }
+}
+
+function snapshotBatch(data: Record<string, unknown> | null): GovernanceSnapshot {
+  const response = asRecord(data?.jobs)
+  if (!response) return { batch: { reason: 'batch jobs are unavailable' } }
+  const jobs = Array.isArray(response.jobs)
+    ? response.jobs.filter((item): item is Record<string, unknown> => asRecord(item) !== null)
+    : []
+  const active =
+    jobs.find((job) => !['completed', 'cancelled'].includes(text(job.status, ''))) ?? jobs[0]
+  if (!active) {
+    return {
+      batch: {
+        state: null,
+        estimate: null,
+        gpu: null,
+        reason:
+          (typeof response.reason === 'string' && response.reason) ||
+          'no batch jobs are recorded',
+      },
+    }
+  }
+  const budgetPause = asRecord(active.budget_pause)
+  const budgetDecision = asRecord(active.budget_decision)
+  const gpuDecision = asRecord(active.gpu_decision)
+  const estimateValue = budgetPause?.estimate ?? budgetDecision?.estimate ?? active.accepted_estimate
+  return {
+    batch: {
+      state: typeof active.status === 'string' ? active.status : null,
+      estimate: typeof estimateValue === 'number' ? estimateValue : null,
+      gpu:
+        typeof gpuDecision?.status === 'string'
+          ? gpuDecision.status
+          : typeof active.gpu_status === 'string'
+            ? active.gpu_status
+            : null,
+      reason:
+        (typeof active.reason === 'string' && active.reason) ||
+        (typeof response.reason === 'string' && response.reason) ||
+        null,
+    },
+  }
+}
+
+function snapshotReview(data: Record<string, unknown> | null): GovernanceSnapshot {
+  const arbitration = asRecord(data?.arbitration)
+  const queue = asRecord(data?.queue)
+  const sampling = asRecord(data?.sampling)
+  const report = asRecord(data?.report)
+  if (!arbitration && !queue && !sampling) {
+    return { review: { reason: 'review governance is unavailable' } }
+  }
+  const samplingStatus =
+    sampling && typeof sampling.status === 'string' ? sampling.status : null
+  const samplingCurrent = asRecord(sampling?.current)
+  const samplingValue =
+    sampling?.status === 'recorded'
+      ? `recorded${typeof samplingCurrent?.version === 'string' ? ` · ${samplingCurrent.version}` : ''}`
+      : samplingStatus
+  const reasons = [arbitration?.reason, queue?.reason, sampling?.reason, report?.reason]
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+  return {
+    review: {
+      arbitration: arbitration ? text(arbitration.status, 'unavailable') : null,
+      queue: queue ? text(queue.status, 'unavailable') : null,
+      sampling: samplingValue,
+      samplingStatus,
+      reason: reasons[0] ?? null,
+    },
+  }
+}
+
+function snapshotDelivery(data: Record<string, unknown> | null): GovernanceSnapshot {
+  const dashboard = asRecord(data?.dashboard)
+  const dataCard = asRecord(data?.dataCard)
+  const selfCheck = asRecord(data?.selfCheck)
+  const authorization = asRecord(data?.authorization)
+  const gradingBasis = asRecord(data?.gradingBasis)
+  const deliveryPackage = asRecord(data?.package)
+  if (!dashboard && !dataCard && !selfCheck && !authorization && !gradingBasis && !deliveryPackage) {
+    return { delivery: { reason: 'delivery governance is unavailable' } }
+  }
+  const reasons = [
+    dashboard?.reason,
+    dataCard?.reason,
+    selfCheck?.reason,
+    authorization?.reason,
+    gradingBasis?.reason,
+    deliveryPackage?.reason,
+  ].filter(
+    (item, index, list): item is string =>
+      typeof item === 'string' && item.trim().length > 0 && list.indexOf(item) === index,
+  )
+  const grade =
+    typeof authorization?.grade === 'string'
+      ? authorization.grade
+      : authorization
+        ? text(authorization.status, 'not_recorded')
+        : null
+  return {
+    delivery: {
+      dashboard: dashboard
+        ? dashboard.total !== null && dashboard.total !== undefined
+          ? `${dashboard.total} findings`
+          : text(dashboard.status, 'unavailable')
+        : null,
+      dataCard: dataCard ? text(dataCard.status, 'unavailable') : null,
+      selfCheck: selfCheck ? text(selfCheck.status, 'unavailable') : null,
+      grade,
+      gradingBasis: gradingBasis ? text(gradingBasis.status, 'unavailable') : null,
+      package: deliveryPackage ? text(deliveryPackage.status, 'unavailable') : null,
+      reason: reasons.length > 0 ? reasons.join(' · ') : null,
+    },
+  }
+}
+
+function snapshotMultimodal(data: Record<string, unknown> | null): GovernanceSnapshot {
+  const evidence = asRecord(data?.evidence)
+  if (!evidence) return { multimodal: { reason: 'multimodal evidence is unavailable' } }
+  const adapter = asRecord(evidence.adapter)
+  const thresholds = asRecord(evidence.thresholds)
+  const alignment = asRecord(evidence.alignment)
+  const contact = asRecord(evidence.contact) ?? asRecord(asRecord(evidence.decisions)?.contact)
+  const slip = asRecord(evidence.slip) ?? asRecord(asRecord(evidence.decisions)?.slip)
+  const adapterText =
+    adapter && (adapter.adapter_id || adapter.status)
+      ? `${text(adapter.status, 'unavailable')}${
+          adapter.adapter_id ? ` · ${text(adapter.adapter_id)}` : ''
+        }${adapter.version ? `@${text(adapter.version)}` : ''}`
+      : null
+  const decisionStatus =
+    contact || slip
+      ? `contact: ${text(contact?.status, 'not_recorded')} (${text(contact?.decision, 'indeterminate')}); slip: ${text(slip?.status, 'not_recorded')} (${text(slip?.decision, 'indeterminate')})`
+      : null
+  const reason =
+    [evidence.reason, adapter?.reason, thresholds?.reason, alignment?.reason].find(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    ) ?? null
+  return {
+    multimodal: {
+      adapter: adapterText,
+      thresholds: thresholds
+        ? `${text(thresholds.status, 'unavailable')}${
+            thresholds.version ? ` · ${text(thresholds.version)}` : ''
+          }`
+        : null,
+      alignment:
+        alignment && (alignment.status || alignment.recorded_status)
+          ? text(alignment.status ?? alignment.recorded_status, 'unavailable')
+          : null,
+      decision: decisionStatus,
+      reason,
+    },
+  }
+}
+
+function snapshotForSection(
+  section: GovernanceSection,
+  data: Record<string, unknown> | null,
+): GovernanceSnapshot {
+  if (section === 'golden') return snapshotGolden(data)
+  if (section === 'model') return snapshotModel(data)
+  if (section === 'batch') return snapshotBatch(data)
+  if (section === 'review') return snapshotReview(data)
+  if (section === 'delivery') return snapshotDelivery(data)
+  return snapshotMultimodal(data)
+}
+
+function collectAudits(
+  value: unknown,
+  section: GovernanceSection,
+  target: GovernanceAuditEntry[],
+  seen: Set<string>,
+  depth = 0,
+): void {
+  if (depth > 4 || value === null || value === undefined) return
+  if (Array.isArray(value)) {
+    for (const item of value) collectAudits(item, section, target, seen, depth + 1)
+    return
+  }
+  const record = asRecord(value)
+  if (!record) return
+  for (const key of ['audits', 'audit'] as const) {
+    const candidate = record[key]
+    const entries = Array.isArray(candidate) ? candidate : candidate ? [candidate] : []
+    for (const entry of entries) {
+      const audit = asRecord(entry)
+      if (!audit) continue
+      const action = typeof audit.action === 'string' ? audit.action : ''
+      const at = typeof audit.at === 'string' ? audit.at : ''
+      if (!action || !at) continue
+      const fingerprint = `${section}:${action}:${at}:${String(audit.target ?? '')}:${String(audit.actor ?? '')}`
+      if (seen.has(fingerprint)) continue
+      seen.add(fingerprint)
+      const entryTarget = typeof audit.target === 'string' ? audit.target : ''
+      const entryActor = text(audit.actor ?? audit.operator, 'server')
+      target.push({
+        auditKey: fingerprint,
+        action,
+        confirmationAction:
+          typeof audit.confirmation_action === 'string' ? audit.confirmation_action : undefined,
+        target: entryTarget,
+        actor: entryActor,
+        at,
+        reason: typeof audit.reason === 'string' ? audit.reason : '',
+        summary: typeof audit.reason === 'string' ? audit.reason : action,
+        acceptedEstimate:
+          typeof audit.accepted_estimate === 'number' ? audit.accepted_estimate : null,
+        section,
+        details: asRecord(audit.details) ?? undefined,
+      })
+    }
+  }
+  for (const nested of Object.values(record)) {
+    if (asRecord(nested) || Array.isArray(nested)) {
+      collectAudits(nested, section, target, seen, depth + 1)
+    }
+  }
+}
+
+function sectionRequiresEpisode(section: GovernanceSection): boolean {
+  return section === 'review' || section === 'multimodal'
 }
 
 export function useGovernancePanels(
   projectId: Ref<string | null> | ComputedRef<string | null>,
   episodeIndex: Ref<number | null> | ComputedRef<number | null>,
 ) {
-  const snapshot = ref<GovernanceSnapshot>({})
+  const sections = reactive<Record<GovernanceSection, SectionState>>({
+    golden: { status: 'idle', snapshot: {}, data: null, error: null },
+    model: { status: 'idle', snapshot: {}, data: null, error: null },
+    batch: { status: 'idle', snapshot: {}, data: null, error: null },
+    review: { status: 'idle', snapshot: {}, data: null, error: null },
+    delivery: { status: 'idle', snapshot: {}, data: null, error: null },
+    multimodal: { status: 'idle', snapshot: {}, data: null, error: null },
+  })
   const activeSection = ref<GovernanceSection>('golden')
   const pendingConfirmation = ref<ConfirmationRequest | null>(null)
-  const audits = ref<GovernanceAuditEntry[]>([])
+  const submitting = ref(false)
   const failedAction = ref<string | null>(null)
+
+  const controllers = new Map<GovernanceSection, AbortController>()
+  const sequences: Record<GovernanceSection, number> = {
+    golden: 0,
+    model: 0,
+    batch: 0,
+    review: 0,
+    delivery: 0,
+    multimodal: 0,
+  }
+
+  const audits: ComputedRef<GovernanceAuditEntry[]> = computed(() => {
+    const collected: GovernanceAuditEntry[] = []
+    const seen = new Set<string>()
+    for (const section of GOVERNANCE_SECTIONS) {
+      const data = sections[section].data
+      if (data) collectAudits(data, section, collected, seen)
+    }
+    return collected.sort((left, right) => right.at.localeCompare(left.at))
+  })
 
   const rows: ComputedRef<Record<GovernanceSection, PanelRow[]>> = computed(() => {
     const result = {} as Record<GovernanceSection, PanelRow[]>
     for (const section of GOVERNANCE_SECTIONS) {
-      result[section] = buildPanelRows(section, snapshot.value)
+      result[section] = buildPanelRows(
+        section,
+        { [section]: sections[section].snapshot } as GovernanceSnapshot,
+      )
     }
     return result
   })
 
-  function setSnapshot(next: GovernanceSnapshot): void {
-    snapshot.value = next
+  async function fetchSection(
+    section: GovernanceSection,
+    project: string,
+    episode: number | null,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
+    const options = { signal }
+    if (section === 'golden') {
+      return { golden: await getGoldenStatus(project, options) }
+    }
+    if (section === 'model') {
+      const [runs, gateConfig, models] = await Promise.all([
+        getModelRuns(project, options),
+        getGateConfig(project, options),
+        getModels(project, options),
+      ])
+      return { runs, gateConfig, models }
+    }
+    if (section === 'batch') {
+      return { jobs: await listBatchJobs(project, options) }
+    }
+    if (section === 'review') {
+      if (episode === null) return {}
+      const month = new Date().toISOString().slice(0, 7)
+      const [arbitration, queue, sampling, report] = await Promise.all([
+        getArbitration(project, episode, options),
+        listReviewQueue(project, {}, options),
+        getSamplingConfig(project, options),
+        getSamplingReport(project, month, options),
+      ])
+      return { arbitration, queue, sampling, report }
+    }
+    if (section === 'delivery') {
+      const [dashboard, dataCard, selfCheck, authorization, gradingBasis, deliveryPackage] =
+        await Promise.all([
+          getDeliveryAuditDashboard(project, {}, options),
+          getDeliveryDataCard(project, options),
+          getDeliverySelfCheck(project, options),
+          getDeliveryAuthorization(project, options),
+          getDeliveryGradingBasis(project, options),
+          getDeliveryPackage(project, options),
+        ])
+      return {
+        dashboard,
+        dataCard,
+        selfCheck,
+        authorization,
+        gradingBasis,
+        package: deliveryPackage,
+      }
+    }
+    if (episode === null) return {}
+    return { evidence: await getMultimodalEvidence(project, episode, options) }
+  }
+
+  async function loadSection(section: GovernanceSection): Promise<void> {
+    const project = projectId.value
+    const episode = episodeIndex.value
+    const state = sections[section]
+    if (!project) {
+      controllers.get(section)?.abort()
+      state.status = 'ready'
+      state.error = null
+      state.data = null
+      state.snapshot = { reason: 'no project is selected; governance state is unavailable' }
+      return
+    }
+    if (sectionRequiresEpisode(section) && (episode === null || episode === undefined)) {
+      controllers.get(section)?.abort()
+      state.status = 'ready'
+      state.error = null
+      state.data = null
+      state.snapshot = {
+        reason: 'no episode is selected; episode governance state is unavailable',
+      }
+      return
+    }
+    const sequence = ++sequences[section]
+    controllers.get(section)?.abort()
+    const controller = new AbortController()
+    controllers.set(section, controller)
+    state.status = 'loading'
+    state.error = null
+    try {
+      const data = await fetchSection(section, project, episode, controller.signal)
+      if (sequence !== sequences[section] || controller.signal.aborted) return
+      if (projectId.value !== project || episodeIndex.value !== episode) return
+      state.data = data
+      state.snapshot = (snapshotForSection(section, data)[section] ?? {}) as Record<
+        string,
+        unknown
+      >
+      state.status = 'ready'
+    } catch (error) {
+      if (sequence !== sequences[section] || controller.signal.aborted || isAbortError(error)) {
+        return
+      }
+      if (projectId.value !== project || episodeIndex.value !== episode) return
+      state.status = 'error'
+      state.error = failureMessage(error)
+    }
+  }
+
+  async function ensureSection(section: GovernanceSection): Promise<void> {
+    if (sections[section].status === 'idle') {
+      await loadSection(section)
+    }
+  }
+
+  async function refreshSections(list: GovernanceSection[] = GOVERNANCE_SECTIONS): Promise<void> {
+    await Promise.all(list.map((section) => loadSection(section)))
   }
 
   function requestConfirmation(request: ConfirmationRequest): boolean {
-    if (pendingConfirmation.value !== null) return false
+    if (pendingConfirmation.value !== null || submitting.value) return false
     pendingConfirmation.value = { ...request }
     failedAction.value = null
     return true
   }
 
   function cancelConfirmation(): void {
-    pendingConfirmation.value = null
-  }
-
-  function confirm(actor: string, at: string): GovernanceAuditEntry | null {
-    const request = pendingConfirmation.value
-    if (!request) return null
-    const entry: GovernanceAuditEntry = {
-      action: request.action,
-      target: request.target,
-      actor,
-      at,
-      summary: request.summary,
-      acceptedEstimate: request.acceptedEstimate ?? null,
-    }
-    audits.value = [...audits.value, entry]
+    if (submitting.value) return
     pendingConfirmation.value = null
     failedAction.value = null
-    return entry
+  }
+
+  async function confirm(): Promise<boolean> {
+    const request = pendingConfirmation.value
+    if (!request || submitting.value) return false
+    submitting.value = true
+    failedAction.value = null
+    try {
+      await request.execute()
+      pendingConfirmation.value = null
+      const targets = request.refresh?.length ? request.refresh : GOVERNANCE_SECTIONS
+      await refreshSections(targets)
+      return true
+    } catch (error) {
+      failedAction.value = `${request.action}: ${failureMessage(error)}`
+      return false
+    } finally {
+      submitting.value = false
+    }
   }
 
   function recordFailure(action: string, reason: string): void {
@@ -264,27 +944,46 @@ export function useGovernancePanels(
   }
 
   function reset(): void {
-    snapshot.value = {}
+    for (const controller of controllers.values()) controller.abort()
+    controllers.clear()
+    for (const section of GOVERNANCE_SECTIONS) {
+      sequences[section] += 1
+      sections[section].status = 'idle'
+      sections[section].snapshot = {}
+      sections[section].data = null
+      sections[section].error = null
+    }
     activeSection.value = 'golden'
     pendingConfirmation.value = null
-    audits.value = []
+    submitting.value = false
     failedAction.value = null
   }
 
-  watch([projectId, episodeIndex], () => { reset(); })
+  watch([projectId, episodeIndex], () => {
+    reset()
+  })
 
   return {
-    snapshot,
+    sections,
     activeSection,
     pendingConfirmation,
+    submitting,
     audits,
     failedAction,
     rows,
-    setSnapshot,
+    loadSection,
+    ensureSection,
+    refreshSections,
     requestConfirmation,
     cancelConfirmation,
     confirm,
     recordFailure,
     reset,
   }
+}
+
+export type GovernancePanelsController = ReturnType<typeof useGovernancePanels>
+
+export interface GovernanceAuditInput {
+  audits?: GovernanceAuditRecord[]
 }

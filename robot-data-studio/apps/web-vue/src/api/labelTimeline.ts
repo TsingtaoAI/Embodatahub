@@ -169,8 +169,11 @@ function timelineBase(projectId: string, episodeIndex: number): string {
 export async function getLabelTimeline(
   projectId: string,
   episodeIndex: number,
+  options: { signal?: AbortSignal } = {},
 ): Promise<LabelTimeline | null> {
-  const response = await fetchWithAuth(apiUrl(timelineBase(projectId, episodeIndex)));
+  const response = await fetchWithAuth(apiUrl(timelineBase(projectId, episodeIndex)), {
+    signal: options.signal,
+  });
   if (response.status === 404) return null;
   if (!response.ok) throw await responseError(response);
   return response.json() as Promise<LabelTimeline>;

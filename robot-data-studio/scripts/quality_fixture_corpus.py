@@ -1557,6 +1557,21 @@ def build_acceptance_report(
     }
 
 
+def _markdown_table(headers: list[str], rows: list[list[str]]) -> list[str]:
+    widths = [
+        max(3, len(header), *(len(row[index]) for row in rows))
+        for index, header in enumerate(headers)
+    ]
+
+    def format_row(cells: list[str]) -> str:
+        padded = [cell.ljust(width) for cell, width in zip(cells, widths, strict=True)]
+        return "| " + " | ".join(padded) + " |"
+
+    lines = [format_row(headers), format_row(["-" * width for width in widths])]
+    lines.extend(format_row(row) for row in rows)
+    return lines
+
+
 def render_acceptance_markdown(report: dict[str, Any]) -> str:
     """Render the acceptance report as deterministic Markdown."""
     generator = report["generator"]
@@ -1580,46 +1595,72 @@ def render_acceptance_markdown(report: dict[str, Any]) -> str:
         "",
         "## Injection targets",
         "",
-        "| target | check | fixtures | detected | requirement | outcome |",
-        "| --- | --- | --- | --- | --- | --- |",
     ]
-    for target in report["targets"]:
-        lines.append(
-            f"| {target['label']} | `{target['check_id']}` | {target['denominator']} | "
-            f"{target['numerator']} | {target['requirement']} | {target['status']} |"
+    target_rows = [
+        [
+            target["label"],
+            f"`{target['check_id']}`",
+            str(target["denominator"]),
+            str(target["numerator"]),
+            target["requirement"],
+            target["status"],
+        ]
+        for target in report["targets"]
+    ]
+    lines.extend(
+        _markdown_table(
+            ["target", "check", "fixtures", "detected", "requirement", "outcome"],
+            target_rows,
         )
+    )
     lines.extend(
         [
             "",
             "## Per-check summary",
             "",
-            "| check | injected fixtures | detected | clean controls | clean false positives |",
-            "| --- | --- | --- | --- | --- |",
         ]
     )
-    for summary in report["checks"]:
-        lines.append(
-            f"| `{summary['check_id']}` | {summary['denominator']} | "
-            f"{summary['numerator']} | {summary['clean_denominator']} | "
-            f"{summary['clean_false_positives']} |"
+    check_rows = [
+        [
+            f"`{summary['check_id']}`",
+            str(summary["denominator"]),
+            str(summary["numerator"]),
+            str(summary["clean_denominator"]),
+            str(summary["clean_false_positives"]),
+        ]
+        for summary in report["checks"]
+    ]
+    lines.extend(
+        _markdown_table(
+            ["check", "injected fixtures", "detected", "clean controls", "clean false positives"],
+            check_rows,
         )
+    )
     lines.extend(
         [
             "",
             "## Clean controls",
             "",
-            "| check | clean episodes | false positives | 95% upper bound | outcome |",
-            "| --- | --- | --- | --- | --- |",
         ]
     )
+    control_rows = []
     for control in report["clean_controls"]:
-        upper = (
-            "n/a" if control["upper_bound"] is None else f"{control['upper_bound']:.2%}"
+        upper = "n/a" if control["upper_bound"] is None else f"{control['upper_bound']:.2%}"
+        control_rows.append(
+            [
+                f"`{control['check_id']}`",
+                str(control["denominator"]),
+                str(control["false_positives"]),
+                upper,
+                control["status"],
+            ]
         )
-        lines.append(
-            f"| `{control['check_id']}` | {control['denominator']} | "
-            f"{control['false_positives']} | {upper} | {control['status']} |"
+    lines.extend(
+        _markdown_table(
+            ["check", "clean episodes", "false positives", "95% upper bound", "outcome"],
+            control_rows,
         )
+    )
     aggregate = report["aggregate"]
     lines.extend(
         [

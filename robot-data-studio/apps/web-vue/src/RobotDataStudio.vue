@@ -21,6 +21,7 @@
             v-else-if="page === 'fieldmap'"
             :copy="copy"
             :initial-path="selectedPath"
+            :project-id="project?.id ?? null"
             @import="openImport"
           />
           <ImportPage

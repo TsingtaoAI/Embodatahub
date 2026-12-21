@@ -16,7 +16,7 @@ PACKAGES = REPO_ROOT / "robot-data-studio" / "packages"
 FIXTURES = REPO_ROOT / "contracts" / "audit-provenance" / "v1" / "fixtures"
 sys.path.insert(0, str(PACKAGES))
 
-from robot_data_studio.audit import events, taxonomy
+from robot_data_studio.audit import events, taxonomy  # noqa: E402
 
 QUALITY_DIR = PACKAGES / "robot_data_studio" / "quality"
 LEROBOT_DIR = PACKAGES / "robot_data_studio" / "lerobot"

@@ -14,8 +14,8 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "robot-data-studio" / "packages"))
 
-from robot_data_studio.audit import policy, provenance
-from robot_data_studio.projects import provenance_boundary as boundary
+from robot_data_studio.audit import policy, provenance  # noqa: E402
+from robot_data_studio.projects import provenance_boundary as boundary  # noqa: E402
 
 
 def _v1_synthetic_document(asset_id: str) -> dict[str, Any]:

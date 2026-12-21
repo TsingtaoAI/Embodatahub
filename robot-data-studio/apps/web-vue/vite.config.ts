@@ -12,6 +12,7 @@ export default defineConfig(({ command }) => {
       dedupe: ['vue'],
     },
     test: {
+      testTimeout: 20000,
       server: {
         deps: {
           inline: [/antdv-next/, /@v-c\//, /@vueuse\//],

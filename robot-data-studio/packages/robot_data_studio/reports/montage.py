@@ -313,7 +313,7 @@ def _output_options(target: Path, duration: float, crf: int) -> list[str]:
 
 def _render_curve_panel(frames: list, episode: object, duration: float, path: Path) -> None:
     """Pillow 画曲线面板(状态 + 动作), 不含播放头 —— 播放头由 ffmpeg 按 t 叠加。"""
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
 
     width = COLUMNS * CELL_WIDTH
     image = Image.new("RGB", (width, PANEL_HEIGHT), _BACKGROUND)

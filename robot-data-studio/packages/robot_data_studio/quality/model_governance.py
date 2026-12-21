@@ -421,6 +421,7 @@ class ModelLifecycle:
     _versions: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     _deprecated: frozenset[tuple[str, str]] = frozenset()
     _audits: tuple[LifecycleAudit, ...] = ()
+    _active: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def empty(cls) -> ModelLifecycle:
@@ -454,6 +455,7 @@ class ModelLifecycle:
             _versions={**self._versions, name: (*existing, ver)},
             _deprecated=self._deprecated,
             _audits=(*self._audits, audit),
+            _active={**self._active, name: ver},
         )
 
     def deprecate(
@@ -481,10 +483,23 @@ class ModelLifecycle:
             before=ver,
             after=None,
         )
+        deprecated = self._deprecated | {(name, ver)}
+        active = dict(self._active)
+        if active.get(name) == ver:
+            retained = [
+                candidate
+                for candidate in self._versions.get(name, ())
+                if (name, candidate) not in deprecated
+            ]
+            if retained:
+                active[name] = retained[-1]
+            else:
+                active.pop(name, None)
         return ModelLifecycle(
             _versions=self._versions,
-            _deprecated=self._deprecated | {(name, ver)},
+            _deprecated=deprecated,
             _audits=(*self._audits, audit),
+            _active=active,
         )
 
     def rollback(
@@ -519,13 +534,60 @@ class ModelLifecycle:
             _versions=self._versions,
             _deprecated=self._deprecated,
             _audits=(*self._audits, audit),
+            _active={**self._active, name: target},
         )
         return updated, target
 
-    def active_version(self, model: str) -> str | None:
-        candidates = [
+    def retained_versions(self, model: str) -> tuple[str, ...]:
+        """Return registered versions that are not deprecated, in registration order."""
+        return tuple(
             version
             for version in self._versions.get(model, ())
+            if (model, version) not in self._deprecated
+        )
+
+    def rollback_to(
+        self,
+        model: str,
+        version: str,
+        *,
+        actor: str,
+        at: str,
+        reason: str,
+    ) -> tuple[ModelLifecycle, str]:
+        """Activate a specific retained, non-deprecated version."""
+        name = _nonempty_text(model, "model")
+        ver = _nonempty_text(version, "version")
+        if ver not in self._versions.get(name, ()) or (name, ver) in self._deprecated:
+            raise ModelGovernanceError(
+                f"model version {name}@{ver} is not a retained usable version"
+            )
+        audit = LifecycleAudit(
+            model=name,
+            version=ver,
+            action="rollback",
+            actor=_nonempty_text(actor, "actor"),
+            at=_nonempty_text(at, "at"),
+            reason=_nonempty_text(reason, "reason"),
+            before=self.active_version(name),
+            after=ver,
+        )
+        updated = ModelLifecycle(
+            _versions=self._versions,
+            _deprecated=self._deprecated,
+            _audits=(*self._audits, audit),
+            _active={**self._active, name: ver},
+        )
+        return updated, ver
+
+    def active_version(self, model: str) -> str | None:
+        versions = self._versions.get(model, ())
+        active = self._active.get(model)
+        if active is not None and active in versions and (model, active) not in self._deprecated:
+            return active
+        candidates = [
+            version
+            for version in versions
             if (model, version) not in self._deprecated
         ]
         return candidates[-1] if candidates else None
@@ -562,6 +624,8 @@ class ConfigAudit:
     actor: str
     at: str
     reason: str
+    before: str | None = None
+    after: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -571,6 +635,8 @@ class ConfigAudit:
             "actor": self.actor,
             "at": self.at,
             "reason": self.reason,
+            "before": self.before,
+            "after": self.after,
         }
 
 
@@ -644,7 +710,7 @@ class GateConfigStore:
             }
         )
         audit = ConfigAudit(
-            config_id, config.version, "create", actor, at, reason
+            config_id, config.version, "create", actor, at, reason, None, config.version
         ).as_dict()
         payload = {
             "current": config.as_dict(),
@@ -657,6 +723,40 @@ class GateConfigStore:
 
     def current(self, config_id: str) -> GateConfig:
         return self._parse(self._read(config_id)["current"])
+
+    def state(self, config_id: str) -> dict[str, Any] | None:
+        """Return current config, retained history and audits, or None if absent."""
+        path = self._path(config_id)
+        if not path.exists():
+            return None
+        payload = self._read(config_id)
+        current = payload.get("current")
+        history = payload.get("history")
+        audits = payload.get("audits")
+        if not isinstance(current, Mapping) or not isinstance(history, list):
+            raise GateConfigurationError("gate config state is corrupt")
+        if not isinstance(audits, list):
+            raise GateConfigurationError("gate config audits are corrupt")
+        parsed_history = [self._parse(entry).as_dict() for entry in history]
+        parsed_audits = [
+            ConfigAudit(
+                str(entry["config_id"]),
+                str(entry["version"]),
+                str(entry["action"]),
+                str(entry["actor"]),
+                str(entry["at"]),
+                str(entry["reason"]),
+                str(entry["before"]) if entry.get("before") is not None else None,
+                str(entry["after"]) if entry.get("after") is not None else None,
+            ).as_dict()
+            for entry in audits
+            if isinstance(entry, Mapping)
+        ]
+        return {
+            "current": self._parse(current).as_dict(),
+            "history": parsed_history,
+            "audits": parsed_audits,
+        }
 
     def update(
         self,
@@ -688,13 +788,22 @@ class GateConfigStore:
             raise GateConfigurationError(
                 f"gate config version {config.version} already exists"
             )
+        current = payload.get("current")
+        current_version = current.get("version") if isinstance(current, Mapping) else None
         updated = {
             "current": config.as_dict(),
             "history": [*history, config.as_dict()],
             "audits": [
                 *audits,
                 ConfigAudit(
-                    config_id, config.version, "update", actor, at, reason
+                    config_id,
+                    config.version,
+                    "update",
+                    actor,
+                    at,
+                    reason,
+                    str(current_version) if current_version is not None else None,
+                    config.version,
                 ).as_dict(),
             ],
         }
@@ -740,7 +849,14 @@ class GateConfigStore:
             "audits": [
                 *audits,
                 ConfigAudit(
-                    config_id, config.version, "rollback", actor, at, reason
+                    config_id,
+                    config.version,
+                    "rollback",
+                    actor,
+                    at,
+                    reason,
+                    str(current_version) if current_version is not None else None,
+                    config.version,
                 ).as_dict(),
             ],
         }
@@ -764,6 +880,8 @@ class GateConfigStore:
                 str(entry["actor"]),
                 str(entry["at"]),
                 str(entry["reason"]),
+                str(entry["before"]) if entry.get("before") is not None else None,
+                str(entry["after"]) if entry.get("after") is not None else None,
             )
             for entry in audits
             if isinstance(entry, Mapping)

@@ -11,10 +11,7 @@ ONNX 模型下载与缓存管理
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import os
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional

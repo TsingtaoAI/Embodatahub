@@ -34,6 +34,7 @@ from robot_data_studio import episode_media, identity
 from robot_data_studio.api_auth import (
     build_admin_guard,
     build_dataset_authorizer,
+    build_graded_access_guard,
     build_login_guard,
     build_project_guard,
 )
@@ -48,6 +49,8 @@ from robot_data_studio.formats import (
     save_field_mapping,
 )
 from robot_data_studio.fs_browse import FsListing, list_directory, roots_from_env
+from robot_data_studio.governance.annotation import AnnotationGovernanceService
+from robot_data_studio.governance.delivery import DeliveryGovernanceService
 from robot_data_studio.identity import AUTH_COOKIE, Actor, resolve_actor, token_from_cookies
 from robot_data_studio.metadata_scan import MetadataScanner, ScanResult
 from robot_data_studio.open_datasets import OpenDatasetService
@@ -109,6 +112,8 @@ from robot_data_studio.video_inspection import (
     VideoItemView,
 )
 from robot_data_studio.viewer import create_episode_recording
+
+from .governance_routes import register_governance_routes
 
 ARTIFACT_URL_TTL_SECONDS = 6 * 3600
 
@@ -460,6 +465,7 @@ def create_app(
 
     service = ProjectService(Path(artifact_root))
     labeling = LabelingBoundaryService(service, Path(artifact_root))
+    annotation = AnnotationGovernanceService(service, labeling=labeling)
     # 训练任务注册表也落在 artifact_root 下, 但产物(25G/ckpt)不进这里 —— 见 out_root。
     training_launcher = _build_training_launcher()
     training = TrainingService(
@@ -541,9 +547,14 @@ def create_app(
     require_login = build_login_guard()
     require_admin = build_admin_guard()
 
+    delivery_governance = DeliveryGovernanceService(service)
     # 项目级端点整族挂依赖 —— 新增端点自动被覆盖, 不用记得另外补一行。
+    # 分级授权在既有 ACL/归属检查之后叠加，未配置等级时保持既有可读行为。
     project_router = APIRouter(
-        dependencies=[Depends(build_project_guard(service, ownership))]
+        dependencies=[
+            Depends(build_project_guard(service, ownership)),
+            Depends(build_graded_access_guard(delivery_governance)),
+        ]
     )
 
     @app.get("/api/health")
@@ -1652,7 +1663,7 @@ def create_app(
     )
     def read_label_timeline(project_id: str, episode_index: int) -> dict[str, object]:
         try:
-            return labeling.read(project_id, episode_index)
+            return annotation.read_timeline(project_id, episode_index)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -2172,6 +2183,16 @@ def create_app(
         except TrainingConflictError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         return Response(status_code=204)
+
+    register_governance_routes(
+        app,
+        project_router,
+        service=service,
+        require_login=require_login,
+        require_admin=require_admin,
+        delivery_service=delivery_governance,
+        annotation_service=annotation,
+    )
 
     # 必须在这里 include: FastAPI 是「include 时快照已有路由」, 早于路由定义调用就一条都挂不上。
     app.include_router(project_router)

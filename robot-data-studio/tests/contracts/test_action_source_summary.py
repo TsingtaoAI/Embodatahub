@@ -9,7 +9,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "robot-data-studio" / "packages"))
 
-from robot_data_studio.audit import provenance
+from robot_data_studio.audit import provenance  # noqa: E402
 
 
 class ActionSourceSummaryTests(unittest.TestCase):
