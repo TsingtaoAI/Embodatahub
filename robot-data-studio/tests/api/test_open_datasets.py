@@ -54,7 +54,14 @@ def test_catalog_lists_curated_repos(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     repos = {item["repo_id"] for item in response.json()}
-    assert {"lerobot/pusht", "lerobot/aloha_static_coffee"} <= repos
+    assert {
+        "lerobot/pusht",
+        "lerobot/aloha_sim_insertion_scripted",
+        "lerobot/pusht_image",
+        "lerobot/pusht_keypoints",
+        "lerobot/aloha_static_coffee",
+        "lerobot/aloha_table_wipe",
+    } <= repos
 
 
 def test_rejects_bad_repo_id(tmp_path: Path) -> None:
