@@ -23,6 +23,7 @@ from robot_data_studio.labeling.generator import (
     derive_outcome,
     derive_stage_anchors,
     stages_from_anchors,
+    StageSignalConfig,
 )
 from robot_data_studio.labeling.instructions import (
     InstructionDeclaration,
@@ -109,7 +110,13 @@ def _trajectory_frames() -> tuple[TrajectoryFrame, ...]:
         (0.3, 0.0, 0.0, 1.0),
     )
     return tuple(
-        TrajectoryFrame(index, index * 0.1, values) for index, values in enumerate(positions)
+        TrajectoryFrame(
+            index,
+            index * 0.1,
+            values,
+            signals={"robot.pose": values[:3], "robot.gripper": (values[3],)},
+        )
+        for index, values in enumerate(positions)
     )
 
 
@@ -170,7 +177,12 @@ def build_fixtures() -> dict[str, dict[str, Any]]:
     )
 
     frames = _trajectory_frames()
-    anchors = derive_stage_anchors(frames)
+    anchors = derive_stage_anchors(
+        frames,
+        signal_config=StageSignalConfig(
+            "robot.pose", (0, 1, 2), 0.02, "robot.gripper", 0, 0.5
+        ),
+    )
     deterministic_stages = [stage.as_dict() for stage in stages_from_anchors(anchors, producer)]
     add(
         "deterministic_stages",

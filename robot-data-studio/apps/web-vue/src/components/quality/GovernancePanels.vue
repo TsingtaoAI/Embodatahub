@@ -91,6 +91,71 @@
                   row-key="version"
                 />
               </Space>
+              <Card size="small" title="Same-batch model comparison">
+                <Space direction="vertical" size="small" style="width: 100%">
+                  <Input
+                    v-model:value="comparisonRunIdsText"
+                    aria-label="Comparison run ids"
+                    placeholder="run-id-1, run-id-2"
+                  />
+                  <Button size="small" :loading="comparisonLoading" @click="loadComparison">
+                    Load comparison
+                  </Button>
+                  <Button size="small" :disabled="busy" @click="runMultiModelAction">
+                    Run models on shared batch
+                  </Button>
+                  <Alert v-if="comparisonError" type="error" :title="comparisonError" />
+                  <Descriptions
+                    v-if="comparisonResult"
+                    size="small"
+                    bordered
+                    :column="1"
+                    :items="comparisonSummaryItems"
+                  />
+                  <Table
+                    v-if="comparisonRows.length"
+                    size="small"
+                    :pagination="false"
+                    :columns="comparisonColumns"
+                    :data-source="comparisonRows"
+                    row-key="key"
+                  />
+                  <Descriptions
+                    v-if="multiModelResult"
+                    size="small"
+                    bordered
+                    :column="1"
+                    :items="multiModelSummaryItems"
+                    title="Multi-model execution"
+                  />
+                  <Table
+                    v-if="multiModelRows.length"
+                    size="small"
+                    :pagination="false"
+                    :columns="multiModelColumns"
+                    :data-source="multiModelRows"
+                    row-key="key"
+                  />
+                  <Table
+                    v-if="comparisonDifferences.length"
+                    size="small"
+                    :pagination="false"
+                    :columns="comparisonDifferenceColumns"
+                    :data-source="comparisonDifferences"
+                    row-key="key"
+                  />
+                  <Alert
+                    v-if="comparisonResult && !Array.isArray(comparisonResult.failures)"
+                    type="warning"
+                    title="Per-model failure and metric details were not returned by the comparison API"
+                  />
+                  <Alert
+                    v-if="comparisonResult && !comparisonRows.length"
+                    type="warning"
+                    title="Per-model versions or costs were not returned by the comparison API"
+                  />
+                </Space>
+              </Card>
             </Card>
             <Card size="small" title="Model result diff" class="model-diff-panel">
               <Space direction="vertical" size="small" style="width: 100%">
@@ -385,6 +450,19 @@
                 <Button size="small" :disabled="busy" @click="rerunModelAction">
                   Rerun version
                 </Button>
+                <Descriptions
+                  v-if="rerunResult"
+                  size="small"
+                  bordered
+                  :column="1"
+                  :items="rerunResultItems"
+                  title="Recorded rerun response"
+                />
+                  <Alert
+                    v-if="rerunResult && String(asRecord(rerunResult.run)?.cost_basis ?? '').includes('no execution cost')"
+                    type="warning"
+                    title="Rerun was recorded without a new execution or measured cost"
+                  />
                 <div class="governance-field">
                   <span>Register model</span>
                   <Input v-model:value="form.registerModel" aria-label="Register model" />
@@ -426,6 +504,30 @@
           </template>
 
           <template v-if="activeSection === 'batch'">
+            <Space direction="vertical" size="small" style="width: 100%">
+              <Space>
+                <Button size="small" :loading="batchDetailLoading" @click="loadBatchDetail">
+                  Load batch detail
+                </Button>
+                <Button size="small" :disabled="!batchDetail" @click="loadBatchDetail">
+                  Refresh progress
+                </Button>
+              </Space>
+              <Alert v-if="batchDetailError" type="error" :title="batchDetailError" />
+              <div v-if="batchDetail" class="batch-progress">
+                <Progress :percent="batchProgressPercent" size="small" />
+                <span>{{ batchProgressText }}</span>
+              </div>
+              <Descriptions v-if="batchDetail" size="small" bordered :column="1" :items="batchDetailItems" />
+              <Table
+                v-if="batchRecords.length"
+                size="small"
+                :pagination="false"
+                :columns="batchRecordColumns"
+                :data-source="batchRecords"
+                row-key="key"
+              />
+            </Space>
             <div class="governance-field">
               <span>Batch job id</span>
               <Input v-model:value="form.batchJobId" aria-label="Batch job id" />
@@ -540,6 +642,7 @@ import {
   Empty,
   Input,
   Modal,
+  Progress,
   RadioGroup,
   Segmented,
   Space,
@@ -560,6 +663,9 @@ import {
   deprecateModelVersion,
   evaluateModelGate,
   getModelDiff,
+  getModelComparisons,
+  runMultiModelBatch,
+  getBatchJob,
   openArbitration,
   registerModelVersion,
   rerunModelVersion,
@@ -750,6 +856,152 @@ const diffTo = ref<string | null>(null)
 const diffLoading = ref(false)
 const diffError = ref<string | null>(null)
 const diffResult = ref<Awaited<ReturnType<typeof getModelDiff>> | null>(null)
+const comparisonRunIdsText = ref('')
+const comparisonLoading = ref(false)
+const comparisonError = ref<string | null>(null)
+const comparisonResult = ref<Record<string, unknown> | null>(null)
+const multiModelResult = ref<Record<string, unknown> | null>(null)
+const rerunResult = ref<Record<string, unknown> | null>(null)
+const batchDetailLoading = ref(false)
+const batchDetailError = ref<string | null>(null)
+const batchDetail = ref<Record<string, unknown> | null>(null)
+
+const batchRecords = computed(() => {
+  const records = batchDetail.value?.records
+  return Array.isArray(records)
+    ? records.map((item, index) => ({
+        ...(asRecord(item) ?? {}),
+        key: `${String(asRecord(item)?.episode_id ?? 'episode')}-${index}`,
+        cost: pretty(asRecord(item)?.cost_entry ?? asRecord(item)?.cost),
+        error: pretty(asRecord(item)?.error_context ?? asRecord(item)?.error),
+      }))
+    : []
+})
+const batchProgressPercent = computed(() => {
+  const total = Array.isArray(batchDetail.value?.episode_ids)
+    ? batchDetail.value.episode_ids.length
+    : 0
+  const completed = Array.isArray(batchDetail.value?.completed_episode_ids)
+    ? batchDetail.value.completed_episode_ids.length
+    : 0
+  return total === 0 ? 0 : Math.round((completed / total) * 100)
+})
+const batchProgressText = computed(() => {
+  const total = Array.isArray(batchDetail.value?.episode_ids)
+    ? batchDetail.value.episode_ids.length
+    : 0
+  const completed = Array.isArray(batchDetail.value?.completed_episode_ids)
+    ? batchDetail.value.completed_episode_ids.length
+    : 0
+  const pending = Array.isArray(batchDetail.value?.pending_episode_ids)
+    ? batchDetail.value.pending_episode_ids.length
+    : 0
+  return `${completed}/${total} completed · ${pending} pending`
+})
+const batchDetailItems = computed(() => {
+  const job = asRecord(batchDetail.value?.job) ?? {}
+  return [
+    { key: 'job', label: 'Job', content: textValue(batchDetail.value?.job_id ?? job.job_id) },
+    { key: 'state', label: 'State', content: textValue(job.status ?? batchDetail.value?.status) },
+    { key: 'mode', label: 'Executor mode', content: textValue(batchDetail.value?.executor_state ?? job.executor_mode) },
+    { key: 'cost', label: 'Cost total', content: pretty(batchDetail.value?.cost_total) },
+    { key: 'executor', label: 'Execution boundary', content: pretty(batchDetail.value?.execution_boundary) },
+    { key: 'budget', label: 'Budget reason', content: pretty(batchDetail.value?.budget_pause) },
+    { key: 'gpu', label: 'GPU admission', content: pretty(batchDetail.value?.gpu_decision) },
+  ]
+})
+const batchRecordColumns = [
+  { title: 'Episode', dataIndex: 'episode_id', key: 'episode_id' },
+  { title: 'Status', dataIndex: 'status', key: 'status' },
+  { title: 'Mode', dataIndex: 'executor_mode', key: 'executor_mode' },
+  { title: 'Attempts', dataIndex: 'attempt', key: 'attempt' },
+  { title: 'Failure stage', dataIndex: 'failure_stage', key: 'failure_stage' },
+  { title: 'Cost', dataIndex: 'cost', key: 'cost' },
+  { title: 'Error context', dataIndex: 'error', key: 'error' },
+]
+const rerunResultItems = computed(() =>
+  Object.entries(rerunResult.value ?? {}).map(([key, value]) => ({
+    key,
+    label: key.replaceAll('_', ' '),
+    content: pretty(value),
+  })),
+)
+const comparisonRows = computed(() => {
+  const bindings = asRecord(comparisonResult.value?.bindings) ?? {}
+  const costs = asRecord(comparisonResult.value?.costs) ?? {}
+  const runIds = Array.isArray(comparisonResult.value?.run_ids)
+    ? comparisonResult.value.run_ids
+    : []
+  return Object.entries(bindings).map(([label, value], index) => {
+    const binding = asRecord(value) ?? {}
+    return {
+      key: label,
+      model: textValue(binding.model, label),
+      version: textValue(binding.model_version ?? binding.version),
+      run_id: textValue(runIds[index]),
+      cost: pretty(costs[label]),
+    }
+  })
+})
+const comparisonSummaryItems = computed(() => [
+  { key: 'status', label: 'Status', content: pretty(comparisonResult.value?.status) },
+  { key: 'agreement', label: 'Agreement', content: pretty(comparisonResult.value?.agreement) },
+  { key: 'compared', label: 'Compared items', content: pretty(comparisonResult.value?.compared_items) },
+  { key: 'differences', label: 'Differences', content: pretty(comparisonResult.value?.difference_count) },
+])
+const comparisonColumns = [
+  { title: 'Model', dataIndex: 'model', key: 'model' },
+  { title: 'Version', dataIndex: 'version', key: 'version' },
+  { title: 'Result run', dataIndex: 'run_id', key: 'run_id' },
+  { title: 'Cost', dataIndex: 'cost', key: 'cost' },
+]
+const comparisonDifferences = computed(() => {
+  const differences = comparisonResult.value?.differences
+  return Array.isArray(differences)
+    ? differences.map((item, index) => ({ ...(asRecord(item) ?? {}), key: `difference-${index}` }))
+    : []
+})
+const comparisonDifferenceColumns = [
+  { title: 'Episode / item', dataIndex: 'item_id', key: 'item_id' },
+  { title: 'Field', dataIndex: 'field', key: 'field' },
+  { title: 'Before', dataIndex: 'before', key: 'before' },
+  { title: 'After', dataIndex: 'after', key: 'after' },
+]
+const multiModelRows = computed(() => {
+  const results = multiModelResult.value?.model_results
+  return Array.isArray(results)
+    ? results.map((item, index) => {
+        const result = asRecord(item) ?? {}
+        const binding = asRecord(result.binding) ?? {}
+        return {
+          ...result,
+          key: `${textValue(result.source_run_id)}-${index}`,
+          run_id: textValue(result.run_id, 'not recorded'),
+          model: textValue(binding.model),
+          version: textValue(binding.model_version),
+          metrics: pretty(result.metrics),
+          errors: pretty(result.errors),
+        }
+      })
+    : []
+})
+const multiModelSummaryItems = computed(() => {
+  const snapshot = asRecord(multiModelResult.value?.input_snapshot)
+  return [
+    { key: 'snapshot', label: 'Shared input snapshot', content: textValue(snapshot?.snapshot_id) },
+    { key: 'episodes', label: 'Episodes', content: pretty(snapshot?.episode_ids) },
+    { key: 'comparison', label: 'Comparison', content: pretty(multiModelResult.value?.comparison) },
+  ]
+})
+const multiModelColumns = [
+  { title: 'Model', dataIndex: 'model', key: 'model' },
+  { title: 'Version', dataIndex: 'version', key: 'version' },
+  { title: 'Result run', dataIndex: 'run_id', key: 'run_id' },
+  { title: 'Status', dataIndex: 'status', key: 'status' },
+  { title: 'Metrics', dataIndex: 'metrics', key: 'metrics' },
+  { title: 'Cost', dataIndex: 'cost', key: 'cost' },
+  { title: 'Failure details', dataIndex: 'errors', key: 'errors' },
+]
 
 const sectionLabel = computed(() => SECTION_LABELS[activeSection.value])
 const currentState = computed(() => sections[activeSection.value])
@@ -796,6 +1048,40 @@ function pretty(value: unknown): string {
 
 function textValue(value: unknown, fallback = 'unavailable'): string {
   return typeof value === 'string' && value.trim() ? value : fallback
+}
+
+async function loadComparison() {
+  const projectId = props.projectId
+  if (!projectId) return
+  const runIds = comparisonRunIdsText.value.split(',').map((value) => value.trim()).filter(Boolean)
+  comparisonLoading.value = true
+  comparisonError.value = null
+  try {
+    comparisonResult.value = await getModelComparisons(projectId, runIds)
+  } catch (error) {
+    comparisonError.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    comparisonLoading.value = false
+  }
+}
+
+async function loadBatchDetail() {
+  const projectId = props.projectId
+  const jobId = form.batchJobId.trim()
+  if (!projectId || !jobId) {
+    batchDetailError.value = 'Enter a batch job id first.'
+    return
+  }
+  batchDetailLoading.value = true
+  batchDetailError.value = null
+  try {
+    batchDetail.value = await getBatchJob(projectId, jobId)
+  } catch (error) {
+    batchDetailError.value = error instanceof Error ? error.message : String(error)
+    batchDetail.value = null
+  } finally {
+    batchDetailLoading.value = false
+  }
 }
 
 const goldenMetrics = computed(() => {
@@ -1240,14 +1526,52 @@ function rerunModelAction(): void {
     impact: 'A new run is recorded using the recorded source run version; prior runs remain unchanged.',
     reason,
     refresh: ['model'],
-    execute: () =>
-      rerunModelVersion(
+    execute: async () => {
+      const result = await rerunModelVersion(
         projectId,
         buildWritePayload('rerun_model_version', target, {
           reason,
           extra: { source_run_id: source },
         }),
-      ),
+      )
+      rerunResult.value = result
+      return result
+    },
+  })
+}
+
+function runMultiModelAction(): void {
+  const reason = requireReason()
+  if (!reason) return
+  const projectId = props.projectId
+  if (!projectId) return
+  const sourceRunIds = comparisonRunIdsText.value
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)
+  if (sourceRunIds.length < 2) {
+    failForm('at least two source run ids are required')
+    return
+  }
+  const target = `${projectId}/model-governance/multi-model-runs`
+  requestAction({
+    action: 'run_multi_model_batch',
+    target,
+    summary: `Run ${sourceRunIds.length} model versions on one shared episode batch`,
+    impact: 'Creates new result runs for the selected recorded versions and records each model failure independently.',
+    reason,
+    refresh: ['model'],
+    execute: async () => {
+      const result = await runMultiModelBatch(
+        projectId,
+        buildWritePayload('run_multi_model_batch', target, {
+          reason,
+          extra: { source_run_ids: sourceRunIds },
+        }),
+      )
+      multiModelResult.value = result
+      return result
+    },
   })
 }
 

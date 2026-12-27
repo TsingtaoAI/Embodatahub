@@ -103,6 +103,66 @@ def test_configured_provider_produces_only_evidence_backed_semantics(
     assert result.score == (0.8, "task completed")
 
 
+def test_requested_dense_scopes_are_required_in_vlm_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = VlmSettings(
+        enabled=True,
+        provider="OpenAI",
+        model="test-model",
+        model_version="v1",
+        api_key="key",
+    )
+    monkeypatch.setattr(
+        LabelTimelineVlmAdapter,
+        "_call_provider",
+        lambda self: json.dumps({"object_states": [], "target_frames": []}),
+    )
+    adapter = LabelTimelineVlmAdapter(
+        object(),
+        0,
+        settings,
+        _anchors(),
+        _frames(),
+        _declarations(),
+        ("object_states", "target_frames"),
+    )
+
+    result = adapter.analyze()
+    prompt = json.loads(adapter._prompt())
+
+    assert result.available is True
+    assert result.object_states == ()
+    assert result.target_frames == ()
+    assert "object_states" in prompt["schema"]
+    assert "target_frames" in prompt["schema"]
+
+
+def test_missing_requested_dense_scope_makes_vlm_result_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = VlmSettings(
+        enabled=True,
+        provider="OpenAI",
+        model="test-model",
+        model_version="v1",
+        api_key="key",
+    )
+    monkeypatch.setattr(
+        LabelTimelineVlmAdapter,
+        "_call_provider",
+        lambda self: json.dumps({"object_states": []}),
+    )
+    adapter = LabelTimelineVlmAdapter(
+        object(), 0, settings, _anchors(), _frames(), _declarations(), ("target_frames",)
+    )
+
+    result = adapter.analyze()
+
+    assert result.available is False
+    assert "target_frames" in (result.reason or "")
+
+
 def test_model_indeterminate_verdict_is_not_treated_as_produced(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

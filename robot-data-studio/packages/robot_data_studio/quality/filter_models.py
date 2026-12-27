@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from .field_dictionary import validate_dictionary_reference
 from .field_rules import FieldRuleProfile
@@ -28,8 +28,14 @@ ALL_FILTER_STAGE_IDS: list[FilterStageId] = [
     "metadata_completeness",
     "multimodal_alignment",
 ]
-FilterStatus = Literal["passed", "review", "skipped"]
+FilterStatus = Literal[
+    "failed", "unavailable", "indeterminate", "unconfigured", "skipped",
+    "review", "passed", "disabled",
+]
 FilterSeverity = Literal["none", "warning", "critical"]
+STAGE_STATUS_PRECEDENCE: tuple[FilterStatus, ...] = (
+    "failed", "unavailable", "indeterminate", "unconfigured", "skipped", "review", "passed"
+)
 
 
 class FilterFinding(BaseModel):
@@ -45,6 +51,8 @@ class FilterStageSummary(BaseModel):
     status: FilterStatus
     skipped_reason: str | None = None
     limitation_reason: str | None = None
+    status_counts: dict[str, int] = Field(default_factory=dict)
+    reasons: list[str] = Field(default_factory=list)
 
 
 FilterCheckStatus = Literal["passed", "finding", "unconfigured", "unavailable", "indeterminate"]
@@ -79,6 +87,9 @@ class FilterCheckResult(BaseModel):
     dictionary_id: str | None = None
     dictionary_version: str | None = None
     dictionary_digest: str | None = None
+    primary_camera: str | None = None
+    primary_camera_source: str | None = None
+    motion_evidence: list[dict[str, Any]] = Field(default_factory=list)
     evaluated: int = 0
     total: int = 0
     samples: int = 0
@@ -128,6 +139,34 @@ class EpisodeFilterStageStatus(BaseModel):
     semantics_version: str | None = None
 
 
+def aggregate_stage_statuses(
+    statuses: list[EpisodeFilterStageStatus],
+    *,
+    enabled_stage: bool = True,
+) -> tuple[FilterStatus, dict[str, int], list[str]]:
+    """Aggregate enabled episode results with the shared worst-first order."""
+    counts = {status: 0 for status in (*STAGE_STATUS_PRECEDENCE, "disabled")}
+    reasons_by_status: dict[str, list[str]] = {status: [] for status in counts}
+    for item in statuses:
+        counts[item.status] += 1
+        reason = item.skipped_reason or item.limitation_reason
+        if reason and reason not in reasons_by_status[item.status]:
+            reasons_by_status[item.status].append(reason)
+    reasons = [
+        reason
+        for status in (*STAGE_STATUS_PRECEDENCE, "disabled")
+        for reason in reasons_by_status[status]
+    ]
+    present = [item.status for item in statuses if item.status != "disabled"]
+    if not enabled_stage:
+        return "disabled", counts, reasons
+    if statuses and not present:
+        return "disabled", counts, reasons
+    if not present:
+        return "unavailable", counts, [*reasons, "no episode results"]
+    return next(status for status in STAGE_STATUS_PRECEDENCE if status in present), counts, reasons
+
+
 class EpisodeFilterSummary(BaseModel):
     episode_index: int
     stage_status: dict[FilterStageId, EpisodeFilterStageStatus]
@@ -141,6 +180,32 @@ class FilterSummary(BaseModel):
     stages: list[FilterStageSummary]
     episodes: list[EpisodeFilterSummary]
     checks: list[FilterCheckResult] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def consistency(self) -> dict[str, Any]:
+        """Expose historical stage disagreements without rewriting stored data."""
+        inconsistencies: list[dict[str, str]] = []
+        for stage in self.stages:
+            episode_statuses = [
+                episode.stage_status[stage.id]
+                for episode in self.episodes
+                if stage.id in episode.stage_status
+            ]
+            if not episode_statuses:
+                continue
+            expected, counts, reasons = aggregate_stage_statuses(episode_statuses)
+            if stage.status != expected:
+                inconsistencies.append(
+                    {
+                        "stage_id": stage.id,
+                        "stored_status": stage.status,
+                        "expected_status": expected,
+                        "status_counts": counts,
+                        "reasons": reasons,
+                    }
+                )
+        return {"consistent": not inconsistencies, "inconsistencies": inconsistencies}
 
 
 class FilterRun(BaseModel):

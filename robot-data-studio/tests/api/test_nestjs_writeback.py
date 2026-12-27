@@ -107,6 +107,7 @@ def test_the_dataset_block_carries_a_real_project_uuid(
             dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
         ),
         project_uuid=PROJECT_UUID,
+        rds_project_id="rds-project-1",
         provenance_index=_provenance([0], "real"),
     )
 
@@ -115,7 +116,70 @@ def test_the_dataset_block_carries_a_real_project_uuid(
     assert path == "/rds/datasets/dataset-uuid/results"
     # 主站拿 @IsUUID() 校验这一个字段, 空串/缺失都是 400。
     assert payload["dataset"]["projectUuid"] == PROJECT_UUID
+    assert payload["dataset"]["rdsProjectId"] == "rds-project-1"
     assert payload["cleaningResults"][0]["episodeIndex"] == 0
+
+
+def test_signal_provenance_document_is_written_with_its_cleaning_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent = _capture(monkeypatch)
+    provenance = _provenance([0], "real")
+    provenance[0]["provenance_document"] = {
+        "schema_version": "1.0",
+        "asset_type": "episode",
+        "asset_id": "0",
+        "source": "real",
+        "signals": [
+            {"signal": "observation.state", "derivation": "recorded"},
+        ],
+    }
+
+    nestjs_client.save_structured_results(
+        dataset_uuid="dataset-uuid",
+        episodes=_episodes(),
+        cleaning_summary=_cleaning(),
+        filter_summary=FilterSummary(
+            dataset_path="", total_episodes=1, total_frames=74, stages=[], episodes=[]
+        ),
+        project_uuid=PROJECT_UUID,
+        provenance_index=provenance,
+    )
+
+    assert sent[0][1]["cleaningResults"][0]["provenanceDocument"] == provenance[0][
+        "provenance_document"
+    ]
+
+
+def test_project_authorization_grade_sync_uses_main_site_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[tuple[str, dict[str, Any], dict[str, str] | None]] = []
+
+    def fake_post_json(
+        path: str,
+        payload: dict[str, Any],
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        sent.append((path, payload, headers))
+        return {}
+
+    monkeypatch.setattr(nestjs_client, "_post_json", fake_post_json)
+
+    nestjs_client.set_project_authorization_grade(
+        PROJECT_UUID,
+        "real_only",
+        "authtoken=session",
+    )
+
+    assert sent == [
+        (
+            f"/rds/projects/{PROJECT_UUID}/authorization-grade",
+            {"grade": "real_only"},
+            {"Cookie": "authtoken=session"},
+        )
+    ]
 
 
 def test_writeback_carries_unified_score_stage_scores_and_scorer_version(

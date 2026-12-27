@@ -26,10 +26,13 @@ from .storage import (
     project_lock,
     read_json_artifact,
 )
+from .acceptance import AcceptanceRecordStore, AcceptanceRecordType
 
 __all__ = [
     "SCHEMA_VERSION",
     "ArtifactRead",
+    "AcceptanceRecordStore",
+    "AcceptanceRecordType",
     "AuditEvent",
     "ConfirmationDecision",
     "GovernanceConflictError",

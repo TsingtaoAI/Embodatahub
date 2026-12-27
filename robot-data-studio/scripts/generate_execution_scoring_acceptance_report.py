@@ -69,6 +69,16 @@ def render_report(evaluation: GoldenSetEvaluation) -> str:
         "- golden set is missing: no annotated human rankings were supplied.",
         "- constructed fixtures validate the contract and calculation only.",
         "- no production accuracy or golden-set rank correlation is measured or claimed.",
+        "",
+        "## Batch processing evidence",
+        "",
+        "`GET /api/projects/{project_id}/batch-jobs/{job_id}` exposes the recorded batch",
+        "execution evidence: each episode record carries `executor_mode`, `target_version`,",
+        "`attempt`, `result_version`, `cost_entry`, `failure_stage` and `error_context`. The response",
+        "also carries the job queue reason, GPU admission rationale and budget pause reason",
+        "when those decisions are recorded. `mock` records remain distinct from production",
+        "records; these detail fields document execution state and do not establish scoring",
+        "accuracy or formal acceptance.",
     ]
     return "\n".join(lines) + "\n"
 

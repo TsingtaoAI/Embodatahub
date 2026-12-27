@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -46,6 +46,10 @@ class WindowStitchingError(ValueError):
 
 class WindowProcessingError(ValueError):
     """Raised when a window processing record transition is invalid."""
+
+
+class WindowRequestError(RuntimeError):
+    """Raised when a configured model client cannot complete one window request."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,126 @@ class WindowAnnotations:
             "subgoals": [deepcopy(dict(item)) for item in self.subgoals],
             "mistakes": [deepcopy(dict(item)) for item in self.mistakes],
         }
+
+
+def execute_window_plan(
+    windows: Sequence[EpisodeWindow],
+    request: Callable[[EpisodeWindow], Mapping[str, Any]] | None,
+    *,
+    unavailable_reason: str | None = None,
+    completed_annotations: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Request every planned window and stitch only a fully successful result set."""
+    planned = tuple(windows)
+    if not planned:
+        raise WindowPlanError("at least one episode window is required")
+    if request is None and not unavailable_reason:
+        raise WindowPlanError("an unavailable model client requires a reason")
+
+    records: list[dict[str, Any]] = []
+    annotations: list[Mapping[str, Any]] = []
+    saved_annotations = completed_annotations or {}
+    for window in planned:
+        coverage = {
+            "start_frame": window.start_frame,
+            "end_frame": window.end_frame,
+            "frame_count": window.frame_count,
+        }
+        saved = saved_annotations.get(window.window_id)
+        if saved is not None:
+            saved_result = saved.get("annotation")
+            saved_payload_source = saved_result if isinstance(saved_result, Mapping) else saved
+            try:
+                stitch_window_annotations(
+                    window.episode_id, (window,), (saved_payload_source,)
+                )
+            except WindowStitchingError as error:
+                records.append(
+                    {
+                        "window_id": window.window_id,
+                        "status": "failed",
+                        "coverage": coverage,
+                        "annotation_counts": None,
+                        "failure_reason": f"stored window annotation is invalid: {error}",
+                    }
+                )
+                continue
+            saved_payload = _result_mapping(saved_payload_source)
+            saved_coverage = saved.get("coverage", coverage)
+            saved_counts = saved.get("annotation_counts")
+            annotations.append(saved_payload)
+            records.append(
+                {
+                    "window_id": window.window_id,
+                    "status": "completed",
+                    "coverage": saved_coverage,
+                    "annotation_counts": saved_counts or {
+                        kind: len(saved_payload.get(kind, [])) for kind in _ANNOTATION_KINDS
+                    },
+                    "failure_reason": None,
+                    "annotation": saved_payload,
+                    "reused": True,
+                }
+            )
+            continue
+        if request is None:
+            records.append(
+                {
+                    "window_id": window.window_id,
+                    "status": "unavailable",
+                    "coverage": coverage,
+                    "annotation_counts": None,
+                    "failure_reason": unavailable_reason,
+                }
+            )
+            continue
+        try:
+            result = request(window)
+            stitch_window_annotations(window.episode_id, (window,), (result,))
+        except (WindowRequestError, WindowStitchingError) as error:
+            records.append(
+                {
+                    "window_id": window.window_id,
+                    "status": "failed",
+                    "coverage": coverage,
+                    "annotation_counts": None,
+                    "failure_reason": str(error),
+                }
+            )
+            continue
+        result_payload = _result_mapping(result)
+        annotations.append(result_payload)
+        records.append(
+            {
+                "window_id": window.window_id,
+                "status": "completed",
+                "coverage": coverage,
+                "annotation_counts": {
+                    kind: len(result_payload.get(kind, [])) for kind in _ANNOTATION_KINDS
+                },
+                "failure_reason": None,
+                "annotation": result_payload,
+            }
+        )
+
+    failed = any(record["status"] == "failed" for record in records)
+    unavailable = any(record["status"] == "unavailable" for record in records)
+    if failed or unavailable:
+        return {
+            "status": "unavailable" if unavailable else "failed",
+            "windows": records,
+            "stitched": None,
+        }
+    try:
+        stitched = stitch_window_annotations(planned[0].episode_id, planned, annotations)
+    except WindowStitchingError as error:
+        return {
+            "status": "failed",
+            "windows": records,
+            "stitched": None,
+            "failure_reason": str(error),
+        }
+    return {"status": "completed", "windows": records, "stitched": stitched}
 
 
 def _positive_finite(value: object, label: str) -> float:
@@ -568,8 +692,6 @@ class WindowProcessingRecord:
             raise WindowProcessingError("record reason must be non-empty text")
         if annotation is not None and not isinstance(annotation, Mapping):
             raise WindowProcessingError("record annotation must be an object")
-        if status == "completed" and cost is None:
-            raise WindowProcessingError("completed record requires a cost")
         if status == "failed" and cost is not None:
             raise WindowProcessingError("failed record must not carry a cost")
         if status == "failed" and (not isinstance(reason, str) or not reason.strip()):
@@ -617,6 +739,7 @@ class WindowProcessingLedger:
             return
         self._path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
+            "schema_version": 1,
             "records": [
                 record.as_dict()
                 for record in sorted(
@@ -654,14 +777,16 @@ class WindowProcessingLedger:
         self,
         window: EpisodeWindow,
         *,
-        cost: float,
+        cost: float | None = None,
         annotation: Mapping[str, Any] | WindowAnnotations | None = None,
     ) -> WindowProcessingRecord:
-        if isinstance(cost, bool) or not isinstance(cost, (int, float)):
-            raise WindowProcessingError("completed window cost must be a finite number")
-        numeric_cost = float(cost)
-        if not math.isfinite(numeric_cost) or numeric_cost < 0:
-            raise WindowProcessingError("completed window cost must be non-negative")
+        numeric_cost = None
+        if cost is not None:
+            if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+                raise WindowProcessingError("completed window cost must be a finite number")
+            numeric_cost = float(cost)
+            if not math.isfinite(numeric_cost) or numeric_cost < 0:
+                raise WindowProcessingError("completed window cost must be non-negative")
         if annotation is not None:
             if isinstance(annotation, WindowAnnotations):
                 if annotation.window_id != window.window_id:

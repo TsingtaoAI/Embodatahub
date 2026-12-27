@@ -87,6 +87,18 @@ export class RdsDatasetDto {
     @Expose()
     source?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
 
+    @ApiProperty({ required: false, enum: ['real_only', 'synthetic_only'] })
+    @IsOptional()
+    @IsIn(['real_only', 'synthetic_only'])
+    @Expose()
+    authorizationGrade?: 'real_only' | 'synthetic_only' | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsInt()
+    @Expose()
+    excludedEpisodeCount?: number;
+
     @ApiProperty({ required: false })
     @IsOptional()
     @IsString()
@@ -117,6 +129,12 @@ export class RdsDatasetDto {
     @Matches(/^[0-9a-f]{64}$/)
     @Expose()
     provenanceSha256?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    rdsProjectId?: string | null;
 
     @ApiProperty({ required: false })
     @IsOptional()
@@ -210,6 +228,18 @@ export class RdsDatasetSummaryDto {
     @IsIn(['real', 'synthetic', 'mixed'])
     @Expose()
     source?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
+
+    @ApiProperty({ required: false, enum: ['real_only', 'synthetic_only'] })
+    @IsOptional()
+    @IsIn(['real_only', 'synthetic_only'])
+    @Expose()
+    authorizationGrade?: 'real_only' | 'synthetic_only' | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsInt()
+    @Expose()
+    excludedEpisodeCount?: number;
 
     @ApiProperty({ required: false })
     @IsOptional()

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -62,7 +63,7 @@ class CameraRule(BaseModel):
 
 
 class CameraRuleProfile(BaseModel):
-    primary_camera: str
+    primary_camera: str | None = None
     cameras: dict[str, CameraRule] = Field(min_length=1)
     similarity_threshold: float = Field(ge=0, le=1, allow_inf_nan=False)
     ambiguity_margin: float = Field(ge=0, le=1, allow_inf_nan=False)
@@ -74,8 +75,8 @@ class CameraRuleProfile(BaseModel):
 
     @field_validator("primary_camera")
     @classmethod
-    def _primary_text(cls, value: str) -> str:
-        return _text(value, "primary_camera")
+    def _primary_text(cls, value: str | None) -> str | None:
+        return None if value is None else _text(value, "primary_camera")
 
     @field_validator("cameras")
     @classmethod
@@ -84,13 +85,40 @@ class CameraRuleProfile(BaseModel):
             raise ValueError("cameras must not repeat camera names")
         return {_text(name, "cameras"): rule for name, rule in value.items()}
 
-    @model_validator(mode="after")
-    def _primary_is_declared(self) -> CameraRuleProfile:
-        if self.primary_camera not in self.cameras:
-            raise ValueError(
-                f"primary_camera {self.primary_camera!r} is not declared under cameras"
-            )
-        return self
+
+
+@dataclass(frozen=True)
+class PrimaryCameraResolution:
+    camera: str | None
+    source: Literal["profile", "dataset", "unconfigured"]
+    reason: str | None = None
+
+
+def resolve_primary_camera(
+    profile_camera: str | None,
+    dataset_camera: str | None,
+    stream_names: set[str] | frozenset[str],
+) -> PrimaryCameraResolution:
+    """Resolve primary view in the configured precedence without guessing."""
+    if profile_camera is not None:
+        if profile_camera in stream_names:
+            return PrimaryCameraResolution(profile_camera, "profile")
+        return PrimaryCameraResolution(
+            None,
+            "unconfigured",
+            f"profile primary_camera {profile_camera!r} does not match a configured stream",
+        )
+    if dataset_camera is not None:
+        if dataset_camera in stream_names:
+            return PrimaryCameraResolution(dataset_camera, "dataset")
+        return PrimaryCameraResolution(
+            None,
+            "unconfigured",
+            f"dataset primary_camera {dataset_camera!r} does not match a configured stream",
+        )
+    return PrimaryCameraResolution(
+        None, "unconfigured", "primary_camera is not configured by profile or dataset"
+    )
 
 
 class TimingRuleProfile(BaseModel):
@@ -103,6 +131,8 @@ class TimingRuleProfile(BaseModel):
     expected_frame_interval_seconds: float | None = Field(default=None, gt=0)
     min_sampling_fps: float | None = Field(default=None, gt=0)
     motion_estimator: MotionEstimator | None = None
+    flow_motion_threshold_px: float = Field(default=0.75, ge=0, allow_inf_nan=False)
+    flow_minimum_coverage: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
 
 
 class SignalRule(BaseModel):
@@ -115,6 +145,13 @@ class SignalRule(BaseModel):
     step_threshold: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     step_window_frames: int = Field(default=1, ge=1)
     position_tolerance: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    closed_threshold: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        allow_inf_nan=False,
+        exclude_if=lambda value: value is None,
+    )
     freeze_duration_seconds: float | None = Field(default=None, gt=0)
     command_path: str | None = None
     command_indices: list[int] | None = None

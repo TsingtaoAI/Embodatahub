@@ -27,7 +27,12 @@ from typing import Literal
 
 import numpy as np
 
-from robot_data_studio.quality.field_rules import CameraRule, CameraRuleProfile, FieldRuleProfile
+from robot_data_studio.quality.field_rules import (
+    CameraRule,
+    CameraRuleProfile,
+    FieldRuleProfile,
+    resolve_primary_camera,
+)
 
 from .image_metrics import frame_change, frame_similarity, pearson_correlation
 from .models import (
@@ -117,6 +122,8 @@ def evaluate_camera_stream_check(
     *,
     scope: str = "episode",
     sampling_rate: float | None = None,
+    dataset_primary_camera: str | None = None,
+    stream_names: Sequence[str] | None = None,
 ) -> CameraStreamCheckResult:
     """Run the camera swap and duplicate checks for one inspected scope."""
     identity = (
@@ -135,6 +142,24 @@ def evaluate_camera_stream_check(
         return _unconfigured(identity, scope, "no camera rule section is configured")
 
     rules = profile.cameras
+    resolution = resolve_primary_camera(
+        rules.primary_camera,
+        dataset_primary_camera,
+        set(rules.cameras) | set(stream_names if stream_names is not None else views),
+    )
+    if identity is not None:
+        identity = CheckIdentity(
+            identity.profile_id,
+            identity.version,
+            identity.digest,
+            identity.dictionary_id,
+            identity.dictionary_version,
+            identity.dictionary_digest,
+            resolution.camera,
+            resolution.source,
+        )
+    if resolution.reason is not None:
+        return _unconfigured(identity, scope, resolution.reason, total=len(views))
     configured = tuple(rules.cameras)
     if len(configured) < 2:
         return _unconfigured(

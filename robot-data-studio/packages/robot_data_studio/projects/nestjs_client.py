@@ -27,14 +27,22 @@ RSLSTUDIO_API_URL = os.environ.get(
 _WRITE_ORIGINS = frozenset({"real", "synthetic", "mixed"})
 
 
-def _post_json(path: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _post_json(
+    path: str,
+    payload: dict[str, Any],
+    *,
+    headers: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     """POST JSON to the NestJS backend and return the JSON response."""
     url = f"{RSLSTUDIO_API_URL}{path}"
     data = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+    request_headers = {"Content-Type": "application/json"}
+    if headers:
+        request_headers.update(headers)
     req = Request(
         url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=request_headers,
         method="POST",
     )
     try:
@@ -92,6 +100,7 @@ def create_rds_dataset(
     scene: str | None = None,
     task_version: str | None = None,
     generator_version: str | None = None,
+    rds_project_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a dataset record in the NestJS database, linked to a project.
 
@@ -145,6 +154,7 @@ def save_structured_results(
     scene: str | None = None,
     task_version: str | None = None,
     generator_version: str | None = None,
+    rds_project_id: str | None = None,
 ) -> dict[str, Any]:
     """Save the complete structured processing results to NestJS.
 
@@ -273,6 +283,9 @@ def save_structured_results(
             ),
             "scorerVersion": cleaning_summary.scorer_version,
         }
+        provenance_record = provenance_by_index.get(result.episode_index, {})
+        if isinstance(provenance_record.get("provenance_document"), dict):
+            cleaning_payload["provenanceDocument"] = provenance_record["provenance_document"]
         if arbitration_slots and result.episode_index in arbitration_slots:
             cleaning_payload["arbitration"] = arbitration_slots[result.episode_index]
         cleaning_payloads.append(cleaning_payload)
@@ -306,6 +319,8 @@ def save_structured_results(
         # 只读 totalEpisodes/totalFrames/fps, 不看它们) —— 所以这里是唯一不能留空的一个。
         "projectUuid": project_uuid or "",
     }
+    if rds_project_id:
+        dataset_payload["rdsProjectId"] = rds_project_id
     # ``origin`` 一旦出现就是被声明的值: 传 null 会被 validateRdsOriginDeclaration
     # 判成非法枚举, 所以不确定时**整个键都不发**。
     if dataset_origin is not None:
@@ -331,3 +346,18 @@ def save_structured_results(
 def get_rds_datasets(project_uuid: str) -> list[dict[str, Any]]:
     """Get all datasets for a project."""
     return _get_json(f"/rds/projects/{project_uuid}/datasets")
+
+
+def set_project_authorization_grade(
+    project_uuid: str,
+    grade: str,
+    cookie_header: str,
+) -> None:
+    """Synchronize the RDS project's active source grade to the main site."""
+    if grade not in {"real_only", "synthetic_only"}:
+        raise ValueError("grade must be real_only or synthetic_only")
+    _post_json(
+        f"/rds/projects/{project_uuid}/authorization-grade",
+        {"grade": grade},
+        headers={"Cookie": cookie_header},
+    )

@@ -4,6 +4,33 @@ This guide documents the versioned golden/paired corpus contract, `LabelTimeline
 compatibility rules for additive dense-annotation fields, long-episode window
 stitching and subgoal-level quality aggregation.
 
+## Deterministic signal configuration
+
+Dense stage and subgoal derivation reads signal paths and indices from the
+project's signal rules, and resolves those paths through the project's field
+dictionary. Pose `step_threshold` controls movement detection; gripper
+`closed_threshold` controls close/open transitions. The dictionary's
+`action_target` flag selects the stored action or state vector for each path.
+Quality checks use the same dictionary routing, so custom paths work without
+aliases for `observation.state` or `action`.
+
+Hard-coded cleanup for this path:
+
+- removed the default gripper index `6`;
+- removed the close/open boundary `0.5` as an implicit runtime default;
+- removed the movement threshold `0.02` as an implicit runtime default;
+- removed fixed signal-path aliases from deterministic quality checks;
+- removed the fixed 7-dimensional gripper stride `range(6, len, 7)` from VLM keyframe
+  selection; gripper keyframe anchors now come from the profile's gripper rule
+  (`path`, `indices`, `closed_threshold`), and a missing or incomplete rule omits
+  gripper anchors instead of guessing indices or thresholds.
+
+If the required pose/gripper rules, indices, thresholds or dictionary
+declarations are absent, annotation signals are indeterminate and signal
+integrity reports `unconfigured`. No signal path, index or threshold is
+substituted. Other domain constants, such as outcome progress weights, are not
+part of this signal configuration.
+
 ## Golden corpus composition
 
 Two corpus purposes are kept separate:
@@ -48,6 +75,27 @@ Golden acceptance evaluation is bound to a specific corpus version:
 > Current status: the manual 50-episode golden corpus is not yet available.
 > F3/F4 metric values and production accuracy claims must remain `unavailable`
 > until that corpus is annotated, frozen and evaluated.
+
+### 50-episode golden-set execution status (2026-12-27)
+
+Status: `unavailable` / `unverified`. No 50-episode human annotation manifest,
+annotator roster, annotation timestamps, or frozen quality-label corpus is
+present in the workspace. The candidate inventory in
+[`CANDIDATE_SAMPLE_INVENTORY.md`](CANDIDATE_SAMPLE_INVENTORY.md) leaves source,
+license, and acceptance applicability unconfirmed; those files cannot be used
+as a confirmed golden set from their names or metadata alone.
+
+No confirmed paired-training corpus with teacher truth, recorded signal/video
+references, a disjoint train/holdout split, and a frozen version was found. No
+teacher-versus-distilled prediction outputs or corresponding human truth labels
+were supplied, so there is no comparison result or conclusion to report. The
+50-episode golden set and the paired training corpus remain separate required
+inputs; one cannot stand in for the other.
+
+The existing `GoldenCorpusStore` and `evaluate_golden_acceptance` workflow is
+unchanged. Its constructed fixtures validate digest binding, frozen-version
+immutability, and formal-acceptance rejection for drafts; they do not provide
+human labels, satisfy the 50-episode requirement, or support an accuracy claim.
 
 ## LabelTimeline v1 compatibility rules
 
@@ -393,3 +441,37 @@ assert set(read_dense_fields(dense_timeline)) == {
     "multimodal_evidence",
 }
 ```
+
+## Annotation operator manifests
+
+Every annotation operator is registered per project with an immutable semantic
+version. Its v1 manifest declares `inputs`, `outputs`, confidence range and
+meaning, provenance requirements, and supported capabilities (`windowed`,
+`multi_frame`, `signal`, `visual`, and `gpu`). The JSON Schema is
+`contracts/annotation-operator/v1/manifest.schema.json`. RDS supplies active
+built-in manifests for `deterministic-stage` and `label-timeline-vlm`.
+
+The project API exposes:
+
+- `GET` and `POST /api/projects/{project_id}/annotation-operators` to list and
+  register manifests.
+- `GET /api/projects/{project_id}/annotation-operators/{operator_id}/versions/{version}`
+  to read a revision.
+- `POST` to the same version path with `/activate` or `/deactivate` to change
+  the active state of a project registered revision. Built-in revisions cannot
+  be changed.
+- `POST` to the same version path with `/resolve` to check an active revision
+  against `input_types` and requested execution capabilities.
+
+Registration rejects incomplete or internally conflicting manifests with 400;
+reusing an immutable identity/version with different content returns 409.
+Unknown or inactive revisions return 404, while unsupported requested
+capabilities return 400. Refusals are stored under the project's
+`annotation-operators/refusals/` directory.
+
+Timeline production checks the active operator manifest before invoking the
+VLM adapter. Published `producer_versions` includes an `operator` reference
+with `operator_id` and `manifest_version`, plus `input_scope` with the episode
+ID and first/last frame indices. Model and prompt versions remain in the same
+producer provenance record when the model producer supplies them. A refused
+manifest stops production before model or GPU work begins.

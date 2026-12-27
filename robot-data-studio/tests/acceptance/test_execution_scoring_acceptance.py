@@ -25,6 +25,10 @@ def test_report_records_target_without_production_claim() -> None:
     assert "no production-accuracy claim" in text
     assert "constructed fixtures validate the contract and calculation only" in text
     assert "`production_accuracy_claim` | `false`" in text
+    assert "## Batch processing evidence" in text
+    assert "`failure_stage` and `error_context`" in text
+    assert "GPU admission rationale and budget pause reason" in text
+    assert "do not establish scoring accuracy" in " ".join(text.split())
 
 
 def test_generator_reproduces_committed_report(tmp_path) -> None:

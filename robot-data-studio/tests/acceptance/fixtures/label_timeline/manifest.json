@@ -29,27 +29,27 @@
           ],
           [
             2,
-            2
+            3
           ],
           [
-            2,
-            5
-          ],
-          [
-            5,
+            3,
             5
           ],
           [
             5,
             6
+          ],
+          [
+            6,
+            6
           ]
         ],
         "stage_names": [
           "approach",
-          "indeterminate",
+          "grasp",
           "transport",
-          "indeterminate",
-          "indeterminate"
+          "release",
+          "retreat"
         ]
       },
       "available_artifacts": [
@@ -65,7 +65,7 @@
       ],
       "scenario": "deterministic_stages",
       "schema": "label-timeline.schema.json",
-      "sha256": "ab0e796620850b5b45c20787534d817d8b29bd920167f6ba9a11844055af02e4"
+      "sha256": "69656fdf504a64249d14515c0a47b6e1848720c771adb6752ac506827b5a90b4"
     },
     {
       "assertions": {

@@ -124,6 +124,7 @@ export type ConfirmationAction =
   | 'create_sampling_version'
   | 'rollback_sampling_config'
   | 'rerun_model_version'
+  | 'run_multi_model_batch'
   | 'register_model_version'
   | 'deprecate_model_version'
   | 'rollback_model_version'

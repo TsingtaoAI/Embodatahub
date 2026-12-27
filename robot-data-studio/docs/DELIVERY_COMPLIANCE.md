@@ -41,6 +41,12 @@ that were not recorded are named `unrecorded` rather than guessed. The self-chec
 MotionCore evidence beside RDS evidence, keeps conflicts visible and states that the
 standard full text is unavailable.
 
+Production MotionCore signal imports contribute provenance evidence with their remote task
+reference and artifact hash. Mock-only or absent production results leave
+`motioncore_status: not_recorded` and provide a `motioncore_gap` explanation; mock output is
+not promoted into a production self-check result. Conflicting conclusions from RDS and
+MotionCore remain visible side by side.
+
 ```python
 from robot_data_studio.quality import (
     AuditFinding,

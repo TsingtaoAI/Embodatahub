@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +27,7 @@ from robot_data_studio.quality.delivery_compliance import (
     grading_basis_for,
     pricing_response,
 )
+from robot_data_studio.quality.motioncore_signals import MotionCoreSignalStore
 
 from .common import (
     GovernanceConflictError,
@@ -645,6 +646,59 @@ class DeliveryGovernanceService:
             )
         return evidence
 
+    def _derived_motioncore_evidence(
+        self, project_id: str
+    ) -> tuple[list[DimensionEvidence], str, str | None]:
+        store = MotionCoreSignalStore(self._project_dir(project_id))
+        production: list[tuple[int, Mapping[str, Any]]] = []
+        mock_count = 0
+        try:
+            for episode in self.projects.reader(project_id).list_episodes():
+                record = store.episode(episode.episode_index)
+                if not record.get("signals"):
+                    continue
+                if record.get("mode") == "production":
+                    production.append((episode.episode_index, record))
+                elif record.get("mode") == "mock":
+                    mock_count += 1
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            return [], "unavailable", f"MotionCore evidence could not be read: {error}"
+
+        evidence = []
+        for episode_index, record in production:
+            lineage = record.get("lineage")
+            if not isinstance(lineage, Mapping):
+                continue
+            provenance_ref = lineage.get("provenance_ref")
+            provenance_hash = lineage.get("provenance_hash")
+            remote_task_id = lineage.get("remote_task_id")
+            if not all(
+                isinstance(value, str) and value
+                for value in (provenance_ref, provenance_hash, remote_task_id)
+            ):
+                continue
+            evidence.append(
+                DimensionEvidence(
+                    dimension="provenance",
+                    source="motioncore",
+                    conclusion="recorded",
+                    reference=provenance_ref,
+                    note=(
+                        f"episode {episode_index}; task {remote_task_id}; "
+                        f"SHA-256 {provenance_hash}"
+                    ),
+                )
+            )
+        if evidence:
+            return evidence, "recorded", None
+        if mock_count:
+            return (
+                [],
+                "not_recorded",
+                f"only mock MotionCore artifacts were found in {mock_count} episode(s)",
+            )
+        return [], "not_recorded", "no production MotionCore artifact is recorded"
+
     def self_check(self, project_id: str) -> dict[str, Any]:
         self._project(project_id)
         document, error = self._read_optional(project_id, "self-check.json")
@@ -657,9 +711,12 @@ class DeliveryGovernanceService:
                 **base.as_dict(),
             }
         evidence = self._derived_rds_evidence(project_id)
+        motioncore_evidence, motioncore_status, motioncore_gap = (
+            self._derived_motioncore_evidence(project_id)
+        )
+        evidence.extend(motioncore_evidence)
         seen = {(item.dimension, item.source) for item in evidence}
         recorded_evidence: list[DimensionEvidence] = []
-        motioncore_status = "not_recorded"
         if document is not None:
             raw_evidence = document.get("evidence", [])
             if not isinstance(raw_evidence, list):
@@ -728,6 +785,7 @@ class DeliveryGovernanceService:
         return {
             "status": "recorded",
             "motioncore_status": motioncore_status,
+            "motioncore_gap": motioncore_gap,
             **report.as_dict(),
         }
 
@@ -845,7 +903,12 @@ class DeliveryGovernanceService:
         }
 
     def update_authorization(
-        self, project_id: str, payload: object, actor: Any
+        self,
+        project_id: str,
+        payload: object,
+        actor: Any,
+        *,
+        sync_main_site: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         self._project(project_id)
         body = parse_model_payload(DeliveryAuthorizationBody, payload)
@@ -902,6 +965,13 @@ class DeliveryGovernanceService:
                 before={"grade": before_grade} if before_grade else None,
                 after={"grade": grade},
             ).as_dict()
+            if sync_main_site is not None:
+                try:
+                    sync_main_site(grade)
+                except OSError as error:
+                    raise GovernanceUnavailableError(
+                        f"main-site authorization synchronization failed: {error}"
+                    ) from error
             return {
                 "grade": grade,
                 "updated_at": at,

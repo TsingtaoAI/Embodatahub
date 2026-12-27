@@ -69,6 +69,8 @@ def _assemble(
     provenance_record: dict[str, Any] | None,
     audit_events: list[dict[str, Any]] | None = None,
     archived_at: datetime = AT,
+    motioncore_record: dict[str, Any] | None = None,
+    motioncore_required: bool = False,
 ) -> archive_evidence.ArchiveBundle:
     return archive_evidence.assemble_archive_bundle(
         project_id="proj-1",
@@ -83,7 +85,24 @@ def _assemble(
         label_sha256=LABEL_SHA,
         provenance_record=provenance_record,
         archived_at=archived_at,
+        motioncore_record=motioncore_record,
+        motioncore_required=motioncore_required,
     )
+
+
+def _motioncore_record(mode: str = "production") -> dict[str, Any]:
+    return {
+        "episode_index": 0,
+        "mode": mode,
+        "signals": {"mc.speed": [0.1, 0.2]},
+        "lineage": {
+            "provenance_ref": "motioncore/task-1/artifact-1",
+            "provenance_hash": "c" * 64,
+            "remote_task_id": "task-1",
+            "artifact_id": "artifact-1",
+            "mode": mode,
+        },
+    }
 
 
 def test_audit_report_contract_and_determinism() -> None:
@@ -217,6 +236,36 @@ def test_bundle_manifest_and_immutable_storage(tmp_path: Path) -> None:
         store.persist(bundle)
     with pytest.raises(archive_evidence.ArchiveEvidenceError, match="hash mismatch"):
         store.read_bytes(bundle.report_ref, expected_sha256=bundle.report_sha256)
+
+
+def test_production_motioncore_member_and_mock_exclusion() -> None:
+    production = _assemble(
+        provenance_record=_provenance_record(),
+        motioncore_record=_motioncore_record(),
+        motioncore_required=True,
+    )
+    member = production.manifest["members"]["motioncore"]
+    assert member["mode"] == "production"
+    assert member["remote_task_id"] == "task-1"
+    assert member["sha256"] == __import__("hashlib").sha256(
+        production.motioncore_bytes
+    ).hexdigest()
+    assert production.motioncore_document["lineage"]["artifact_id"] == "artifact-1"
+    assert archive_evidence.validate_bundle_manifest(production.manifest_bytes) == production.manifest
+
+    mock = _assemble(
+        provenance_record=_provenance_record(),
+        motioncore_record=_motioncore_record("mock"),
+    )
+    assert "motioncore" not in mock.manifest["members"]
+
+    with pytest.raises(archive_evidence.ArchiveEvidenceError) as missing:
+        _assemble(
+            provenance_record=_provenance_record(),
+            motioncore_record=_motioncore_record("mock"),
+            motioncore_required=True,
+        )
+    assert missing.value.missing_members == ("motioncore",)
 
 
 def test_provenance_validation_and_legacy_missing_are_fail_closed() -> None:

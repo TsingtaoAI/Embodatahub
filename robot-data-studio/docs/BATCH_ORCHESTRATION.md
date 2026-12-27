@@ -1,8 +1,28 @@
-# Annotation batch orchestration, budget pause and GPU admission
+# Cleaning and annotation batch execution, budget pause and GPU admission
 
 Annotation batches are queued with an explicit scope, priority and concurrency limit. A job
 without a non-empty, unique episode set is rejected. Over-limit jobs stay `queued` with a
 reason instead of implicitly running in parallel.
+
+Each job declares `execution_target` (`cleaning` or `labeling`), a `target_version`
+and a `config_version`. Resuming a configured job calls the project cleaning or
+labeling pipeline once per episode. Cleaning jobs resolve `config_version` through
+the project's versioned cleaning configurations; the resolved configuration is the
+one passed to the cleaning pipeline. A missing or invalid version fails each episode
+with `failure_stage="configuration"` and an explicit `error_context`, never falling
+back to a default `CleaningConfig`. Its record stores the executor mode, target
+version and actual result version. An episode error records the failed target and
+error context, then the batch continues with later episodes. Only production records
+count toward production completion. The mock executor is explicitly marked `mock`
+and never counts as a production completion.
+
+Cleaning configuration versions are registered immutably per project:
+
+- `PUT /api/projects/{project_id}/cleaning/configs/{config_version}` registers a
+  configuration version and returns it; reusing a version with different content
+  returns 409, and an unsupported version name returns 400.
+- `GET /api/projects/{project_id}/cleaning/configs/{config_version}` resolves a
+  registered version and returns 404 when it is not registered.
 
 Cost preflight reuses the existing token-based estimator and runs **before** any model call.
 It prices only unfinished episodes. When the estimate exceeds the remaining budget the job
@@ -24,6 +44,8 @@ running = create_batch_job(
     project_id="project-1",
     episode_ids=("ep-1", "ep-2"),
     config_version="config-v1",
+    execution_target="cleaning",
+    target_version="clean-v1",
     priority=50,
     concurrency_limit=2,
 )
@@ -33,6 +55,8 @@ queued = create_batch_job(
     project_id="project-1",
     episode_ids=("ep-3",),
     config_version="config-v1",
+    execution_target="labeling",
+    target_version="label-v1",
     priority=10,
     concurrency_limit=1,
     active_count=1,
@@ -62,6 +86,18 @@ resume_estimate = preflight_budget(
 assert resume_estimate.status == "ready"
 ```
 
+The batch creation API requires the execution target and its target version in addition
+to the existing configuration version:
+
+```json
+{
+  "execution_target": "labeling",
+  "target_version": "label-v3",
+  "config_version": "config-v1",
+  "episode_ids": ["ep-0", "ep-1"]
+}
+```
+
 ## Idempotent resume, bounded retry and cancellation
 
 Every submitted episode has an immutable processing record. A completed record and its cost
@@ -86,6 +122,7 @@ completed = EpisodeProcessingRecord(
     result_version="v1",
     cost_entry={"cost": 1.5},
     billed=True,
+    executor_mode="production",
 )
 state = BatchState(job=running, records=(completed,))
 ep2_result = MockOutcome(
@@ -125,8 +162,9 @@ assert cancelled.cost_total() == 3.5
 
 GPU selection goes through one policy with an allowed set, a rejected set and a memory
 threshold. An explicitly disallowed card is rejected at creation; when no allowed card
-qualifies the job waits with a stated reason. The executor boundary is a mock and does not
-invoke a training launcher.
+qualifies the job waits with a stated reason. A mock executor can be injected for tests;
+its records include `executor_mode: "mock"`, never invoke a training launcher, and are
+excluded from `production_completed_episode_ids`.
 
 ```python
 from robot_data_studio.quality import (

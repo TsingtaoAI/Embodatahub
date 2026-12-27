@@ -10,13 +10,20 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
 from robot_data_studio.audit import events
 from robot_data_studio.labeling import export as labeling_export
 from robot_data_studio.labeling import generator, instructions, models, store, validator
+from robot_data_studio.labeling import dense
+from robot_data_studio.labeling import windows as labeling_windows
+from robot_data_studio.labeling.operator_registry import AnnotationOperatorRegistry
+from robot_data_studio.labeling.prompt_registry import (
+    PromptTemplateNotFound,
+    PromptTemplateRegistry,
+)
 from robot_data_studio.labeling.declarations import (
     ProducerRegistry,
     ReplayPlan,
@@ -80,6 +87,7 @@ class TimelineProduction:
     artifact: dict[str, Any]
     evidence_paths: tuple[str, ...]
     writeback: dict[str, Any] = field(default_factory=dict)
+    cost_entry: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +97,7 @@ class TimelineProduction:
             "artifact": self.artifact,
             "evidence_paths": list(self.evidence_paths),
             "writeback": self.writeback,
+            "cost_entry": self.cost_entry,
         }
 
 
@@ -367,6 +376,40 @@ class LabelingBoundaryService:
             )
         return resolved_basis
 
+    @staticmethod
+    def _trajectory_frames(raw_frames, basis: models.FieldDictionaryBasis):
+        frames = []
+        for frame in raw_frames:
+            state = tuple(float(value) for value in frame.observation_state)
+            action = tuple(float(value) for value in frame.action)
+            signals = {
+                declaration.path: action if declaration.action_target else state
+                for declaration in basis.declarations
+            }
+            frames.append(
+                generator.TrajectoryFrame(
+                    frame_index=frame.frame_index,
+                    timestamp=frame.timestamp,
+                    state=state,
+                    action=action,
+                    signals=signals,
+                )
+            )
+        return tuple(frames)
+
+    def _stage_signal_setup(self, project_id: str):
+        basis = self._field_dictionary_basis(project_id)
+        config_getter = getattr(self._projects, "filter_config", None)
+        profile = config_getter(project_id).field_rules if callable(config_getter) else None
+        signal_config, error = generator.resolve_stage_signal_config(
+            getattr(profile, "signals", None), basis
+        )
+        return basis, signal_config, error, profile
+
+    def _field_rules(self, project_id: str):
+        config_getter = getattr(self._projects, "filter_config", None)
+        return config_getter(project_id).field_rules if callable(config_getter) else None
+
     def _deterministic_producer(self) -> models.ProducerDeclaration:
         return models.ProducerDeclaration(
             name="deterministic-stage",
@@ -377,6 +420,41 @@ class LabelingBoundaryService:
             source="label-timeline-service",
         )
 
+    def _runtime_vlm_settings(
+        self,
+        project_id: str,
+        *,
+        prompt_version: str | None = None,
+        model: str | None = None,
+        model_version: str | None = None,
+    ) -> tuple[Any, dict[str, str] | None]:
+        settings = self._projects.vlm_settings(project_id)
+        if not settings.enabled:
+            return settings, None
+        try:
+            registry = PromptTemplateRegistry(
+                self._projects.project_artifact_dir(project_id)
+            )
+            prompt = (
+                registry.resolve_active("label-timeline-vlm")
+                if prompt_version is None
+                else registry.get("label-timeline-vlm", prompt_version)
+            )
+        except PromptTemplateNotFound as error:
+            raise ValueError(str(error)) from error
+        binding = {
+            "template_id": prompt["template_id"],
+            "version": prompt["version"],
+            "content_hash": prompt["content_hash"],
+        }
+        return settings.model_copy(
+            update={
+                "prompt": prompt["content"],
+                "model": model or settings.model,
+                "model_version": model_version or settings.model_version,
+            }
+        ), binding
+
     def _semantic_result(
         self,
         project_id: str,
@@ -384,20 +462,171 @@ class LabelingBoundaryService:
         anchors: tuple[generator.StageAnchor, ...],
         frames: tuple[generator.TrajectoryFrame, ...],
         declarations: tuple[instructions.InstructionDeclaration, ...],
+        dense_scopes: tuple[str, ...] = (),
+        execution_binding: Mapping[str, Any] | None = None,
     ) -> LabelTimelineSemanticResult:
         reader = self._projects.reader(project_id)
-        settings = self._projects.vlm_settings(project_id)
+        settings, prompt_binding = self._runtime_vlm_settings(
+            project_id,
+            prompt_version=(
+                str(execution_binding["prompt_version"])
+                if execution_binding and execution_binding.get("prompt_version")
+                else None
+            ),
+            model=(
+                str(execution_binding["model"])
+                if execution_binding and execution_binding.get("model")
+                else None
+            ),
+            model_version=(
+                str(execution_binding["model_version"])
+                if execution_binding and execution_binding.get("model_version")
+                else None
+            ),
+        )
         result = LabelTimelineVlmAdapter(
-            reader, episode_index, settings, anchors, frames, declarations
+            reader,
+            episode_index,
+            settings,
+            anchors,
+            frames,
+            declarations,
+            dense_scopes,
+            field_rules=self._field_rules(project_id),
         ).analyze()
+        if result.producer is not None and prompt_binding is not None:
+            result = replace(
+                result,
+                producer=replace(result.producer, prompt_version=prompt_binding["version"]),
+                prompt_binding=prompt_binding,
+                prompt_content=settings.prompt,
+            )
         if result.available and result.producer is not None:
             self._registry.register(self._producer_declaration(result.producer))
+        return result
+
+    def execute_window_annotations(
+        self,
+        project_id: str,
+        episode_index: int,
+        windows: tuple[labeling_windows.EpisodeWindow, ...],
+        *,
+        completed_annotations: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Run configured VLM requests for planned windows and stitch their results."""
+        self._projects.project(project_id)
+        reader = self._projects.reader(project_id)
+        episode = reader.episode(episode_index)
+        raw_frames = reader.read_episode_frames(episode_index)
+        field_basis, signal_config, configuration_error, field_rules = (
+            self._stage_signal_setup(project_id)
+        )
+        frames = self._trajectory_frames(raw_frames, field_basis)
+        settings, prompt_binding = self._runtime_vlm_settings(project_id)
+        declarations = tuple(
+            instructions.InstructionDeclaration(
+                reference=f"task-{index}",
+                text=task,
+                declared_language=None,
+                declared_task_type=None,
+            )
+            for index, task in enumerate(episode.tasks)
+        )
+        all_anchors = generator.derive_stage_anchors(
+            frames, signal_config=signal_config, configuration_error=configuration_error
+        )
+        availability_adapter = LabelTimelineVlmAdapter(
+            reader,
+            episode_index,
+            settings,
+            all_anchors,
+            frames,
+            declarations,
+            field_rules=field_rules,
+        )
+        unavailable_reason = availability_adapter.availability_reason()
+        if unavailable_reason is None:
+            try:
+                self._resolve_operator(project_id, "label-timeline-vlm", windowed=True)
+            except (KeyError, ValueError) as error:
+                unavailable_reason = str(error)
+
+        def request_window(window: labeling_windows.EpisodeWindow) -> Mapping[str, Any]:
+            timestamps = {frame.frame_index: frame.timestamp for frame in frames}
+            timestamp_offset = timestamps[window.start_frame]
+            local_frames = tuple(
+                generator.TrajectoryFrame(
+                    frame_index=frame.frame_index - window.start_frame,
+                    timestamp=round(frame.timestamp - timestamp_offset, 9),
+                    state=frame.state,
+                    action=frame.action,
+                    signals=frame.signals,
+                )
+                for frame in frames
+                if window.start_frame <= frame.frame_index <= window.end_frame
+            )
+            local_anchors: list[generator.StageAnchor] = []
+            for anchor in all_anchors:
+                start = max(window.start_frame, anchor.start_frame)
+                end = min(window.end_frame, anchor.end_frame)
+                if start > end:
+                    continue
+                local_anchors.append(
+                    generator.StageAnchor(
+                        anchor.name,
+                        start - window.start_frame,
+                        end - window.start_frame,
+                        round(timestamps[start] - timestamp_offset, 9),
+                        round(timestamps[end] - timestamp_offset, 9),
+                        anchor.supported,
+                        anchor.limitation,
+                    )
+                )
+            adapter = LabelTimelineVlmAdapter(
+                reader,
+                episode_index,
+                settings,
+                local_anchors,
+                local_frames,
+                declarations,
+                window_context=window.as_dict(),
+                sampling_offset_seconds=timestamp_offset,
+                field_rules=field_rules,
+            )
+            semantic = adapter.analyze()
+            if not semantic.available or semantic.producer is None:
+                raise labeling_windows.WindowRequestError(
+                    semantic.reason or "VLM did not produce a window result"
+                )
+            stages = generator.stages_from_anchors(local_anchors, semantic.producer)
+            stages = generator.apply_stage_names(
+                stages, local_anchors, semantic.stage_names, semantic.producer
+            )
+            mistakes = generator.annotate_mistakes(semantic.mistakes, semantic.producer)
+            return labeling_windows.WindowAnnotations(
+                window_id=window.window_id,
+                stages=tuple(item.as_dict() for item in stages),
+                mistakes=tuple(item.as_dict() for item in mistakes),
+            ).as_dict()
+
+        result = labeling_windows.execute_window_plan(
+            windows,
+            request_window if unavailable_reason is None else None,
+            unavailable_reason=unavailable_reason,
+            completed_annotations=completed_annotations,
+        )
+        if prompt_binding is not None:
+            result["prompt_binding"] = prompt_binding
         return result
 
     def _producer_versions(
         self,
         producer: models.ProducerDeclaration,
         override: Mapping[str, Any] | None = None,
+        *,
+        operator_reference: Mapping[str, Any],
+        input_scope: Mapping[str, Any],
+        prompt_binding: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         declaration = self._producer_declaration(producer)
         if override:
@@ -410,7 +639,34 @@ class LabelingBoundaryService:
         versions = dict(declaration["provenance"])
         versions["kind"] = declaration["kind"]
         versions["declaration"] = declaration
+        versions["operator"] = dict(operator_reference)
+        versions["input_scope"] = dict(input_scope)
+        if prompt_binding is not None:
+            versions["prompt_template"] = dict(prompt_binding)
         return versions
+
+    def _resolve_operator(
+        self,
+        project_id: str,
+        operator_id: str,
+        *,
+        windowed: bool = False,
+        version: str = "1.0.0",
+    ) -> dict[str, Any]:
+        registry = AnnotationOperatorRegistry(self._projects.project_artifact_dir(project_id))
+        resolved = registry.resolve(
+            operator_id,
+            version,
+            input_types=["signal", "visual"]
+            if operator_id == "label-timeline-vlm"
+            else ["signal"],
+            multi_frame=True,
+            windowed=windowed,
+        )
+        return {
+            "operator_id": operator_id,
+            "manifest_version": resolved["manifest"]["version"],
+        }
 
     def _thumbnail_timestamp(
         self,
@@ -421,6 +677,8 @@ class LabelingBoundaryService:
         if isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
             return float(seconds)
         frame = evidence.get("start_frame")
+        if frame is None:
+            frame = evidence.get("frame")
         if isinstance(frame, int):
             matches = [item.timestamp for item in frames if item.frame_index == frame]
             return matches[0] if matches else None
@@ -503,9 +761,137 @@ class LabelingBoundaryService:
                 recovery = item.get("recovery")
                 if isinstance(recovery, dict):
                     self._resolve_item_evidence(recovery, None, frame_count, cache, video_path)
+        for object_state in timeline.get("object_states", []):
+            if not isinstance(object_state, dict):
+                continue
+            for transition in object_state.get("transitions", []):
+                if isinstance(transition, dict):
+                    self._resolve_item_evidence(
+                        transition, None, frame_count, cache, video_path
+                    )
+        for target_frame in timeline.get("target_frames", []):
+            if isinstance(target_frame, dict) and target_frame.get("status") == "recorded":
+                self._resolve_item_evidence(
+                    target_frame, None, frame_count, cache, video_path
+                )
         outcome = timeline.get("outcome")
         if isinstance(outcome, dict):
             self._resolve_item_evidence(outcome, "status", frame_count, cache, video_path)
+
+    @staticmethod
+    def _dense_confidence(item: Mapping[str, Any]) -> float | None:
+        value = item.get("confidence")
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+            raise ValueError("dense annotation confidence must be between 0 and 1")
+        return float(value)
+
+    @staticmethod
+    def _dense_frame(value: Any, frames: tuple[generator.TrajectoryFrame, ...]) -> int:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError("dense annotation frame must be an integer")
+        if not any(frame.frame_index == value for frame in frames):
+            raise ValueError(f"dense annotation frame is outside the episode: {value}")
+        return value
+
+    def _build_object_states(
+        self,
+        items: tuple[Mapping[str, Any], ...],
+        producer: Mapping[str, Any],
+        frames: tuple[generator.TrajectoryFrame, ...],
+    ) -> list[dict[str, Any]]:
+        timestamp_by_frame = {frame.frame_index: frame.timestamp for frame in frames}
+        output: list[dict[str, Any]] = []
+        for item in items:
+            transitions = item.get("transitions")
+            if not isinstance(transitions, list):
+                raise ValueError("object state transitions must be an array")
+            built_transitions: list[dict[str, Any]] = []
+            for transition in transitions:
+                if not isinstance(transition, Mapping):
+                    raise ValueError("object state transition must be an object")
+                start = self._dense_frame(transition.get("start_frame"), frames)
+                end = self._dense_frame(transition.get("end_frame"), frames)
+                reason = transition.get("reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError("object state transition requires an evidence reason")
+                evidence = {
+                    "frame": start,
+                    "start_frame": start,
+                    "end_frame": end,
+                    "start_seconds": timestamp_by_frame[start],
+                    "end_seconds": timestamp_by_frame[end],
+                    "resolved": True,
+                    "unresolved_references": [],
+                }
+                built_transitions.append(
+                    dense.build_object_state_transition(
+                        from_state=transition.get("from_state"),
+                        to_state=transition.get("to_state"),
+                        status="indeterminate",
+                        start_frame=start,
+                        end_frame=end,
+                        start_seconds=timestamp_by_frame[start],
+                        end_seconds=timestamp_by_frame[end],
+                        producer=producer,
+                        evidence=evidence,
+                        confidence=self._dense_confidence(transition),
+                        limitation=reason,
+                    )
+                )
+            output.append(
+                dense.build_object_state_record(
+                    item.get("object_id"), item.get("category"), built_transitions
+                )
+            )
+        return output
+
+    def _build_target_frames(
+        self,
+        items: tuple[Mapping[str, Any], ...],
+        producer: Mapping[str, Any],
+        frames: tuple[generator.TrajectoryFrame, ...],
+    ) -> list[dict[str, Any]]:
+        output: list[dict[str, Any]] = []
+        timestamp_by_frame = {frame.frame_index: frame.timestamp for frame in frames}
+        for item in items:
+            status = item.get("status")
+            frame = item.get("frame")
+            reason = item.get("reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError("target frame requires an evidence reason")
+            if status == "recorded":
+                frame = self._dense_frame(frame, frames)
+                evidence = {
+                    "frame": frame,
+                    "start_frame": frame,
+                    "end_frame": frame,
+                    "start_seconds": timestamp_by_frame[frame],
+                    "end_seconds": timestamp_by_frame[frame],
+                    "resolved": True,
+                    "unresolved_references": [],
+                }
+            elif status == "unavailable":
+                evidence = {
+                    "resolved": False,
+                    "unresolved_references": [reason],
+                }
+            else:
+                raise ValueError("target frame status must be recorded or unavailable")
+            output.append(
+                dense.build_target_frame(
+                    object_id=item.get("object_id"),
+                    kind=item.get("kind"),
+                    status=status,
+                    frame=frame,
+                    producer=producer,
+                    evidence=evidence,
+                    confidence=self._dense_confidence(item),
+                    limitation=reason,
+                )
+            )
+        return output
 
     def produce(
         self,
@@ -514,25 +900,26 @@ class LabelingBoundaryService:
         *,
         semantic: LabelTimelineSemanticResult | None = None,
         producer_override: Mapping[str, Any] | None = None,
+        execution_binding: Mapping[str, Any] | None = None,
         publish_current: bool = True,
+        dense_scopes: tuple[str, ...] = (),
     ) -> TimelineProduction:
         """Produce, validate and publish a v1 timeline for one episode."""
+        supported_dense_scopes = {"object_states", "target_frames"}
+        if len(set(dense_scopes)) != len(dense_scopes) or not set(dense_scopes) <= supported_dense_scopes:
+            raise ValueError("dense_scopes must contain unique supported scopes")
         self._projects.project(project_id)
         reader = self._projects.reader(project_id)
         episode = reader.episode(episode_index)
         raw_frames = reader.read_episode_frames(episode_index)
-        frames = tuple(
-            generator.TrajectoryFrame(
-                frame_index=frame.frame_index,
-                timestamp=frame.timestamp,
-                state=tuple(float(value) for value in frame.observation_state),
-                action=tuple(float(value) for value in frame.action),
-            )
-            for frame in raw_frames
+        field_basis, signal_config, configuration_error, _field_rules = (
+            self._stage_signal_setup(project_id)
         )
+        frames = self._trajectory_frames(raw_frames, field_basis)
         episode_id = self.episode_id(project_id, episode_index)
         deterministic = self._deterministic_producer()
         self._registry.register(self._producer_declaration(deterministic))
+        deterministic_operator = self._resolve_operator(project_id, "deterministic-stage")
 
         declarations = tuple(
             instructions.InstructionDeclaration(
@@ -543,12 +930,61 @@ class LabelingBoundaryService:
             )
             for index, task in enumerate(episode.tasks)
         )
-        field_basis = self._field_dictionary_basis(project_id)
-        anchors = generator.derive_stage_anchors(frames, field_basis=field_basis)
-        semantic_result = semantic or self._semantic_result(
-            project_id, episode_index, anchors, frames, declarations
+        anchors = generator.derive_stage_anchors(
+            frames, signal_config=signal_config, configuration_error=configuration_error
         )
+        semantic_operator = None
+        if semantic is None:
+            semantic_operator = self._resolve_operator(
+                project_id,
+                "label-timeline-vlm",
+                version=(
+                    str(execution_binding["operator_version"])
+                    if execution_binding and execution_binding.get("operator_version")
+                    else "1.0.0"
+                ),
+            )
+        if semantic is not None:
+            semantic_result = semantic
+        elif execution_binding and execution_binding.get("kind") == "deterministic":
+            semantic_result = LabelTimelineSemanticResult.unavailable(
+                "recorded producer is deterministic"
+            )
+        else:
+            semantic_result = self._semantic_result(
+                project_id,
+                episode_index,
+                anchors,
+                frames,
+                declarations,
+                dense_scopes,
+                execution_binding,
+            )
+        if (
+            execution_binding
+            and execution_binding.get("kind") == "model"
+            and not semantic_result.available
+        ):
+            raise ValueError(
+                semantic_result.reason or "recorded model producer is unavailable"
+            )
+        if dense_scopes and (
+            not semantic_result.available or semantic_result.producer is None
+        ):
+            reason = semantic_result.reason or "dense annotations require a VLM producer"
+            raise ValueError(f"requested dense annotations were not produced: {reason}")
+        if "object_states" in dense_scopes and semantic_result.object_states is None:
+            raise ValueError("requested object_states were not produced")
+        if "target_frames" in dense_scopes and semantic_result.target_frames is None:
+            raise ValueError("requested target_frames were not produced")
         producer = semantic_result.producer or deterministic
+        operator_reference = (
+            semantic_operator
+            if semantic_result.producer is not None and semantic_operator is not None
+            else deterministic_operator
+        )
+        if semantic_result.producer is not None and semantic_operator is None:
+            operator_reference = self._resolve_operator(project_id, producer.name)
         if producer_override:
             declaration = self._producer_declaration(producer)
             for key in _PRODUCER_VERSION_KEYS:
@@ -566,7 +1002,8 @@ class LabelingBoundaryService:
             anchors,
             frames,
             producer,
-            field_basis=field_basis,
+            signal_config=signal_config,
+            configuration_error=configuration_error,
         )
         outcome = generator.derive_outcome(subgoals, producer)
         mistakes = generator.annotate_mistakes(
@@ -607,6 +1044,16 @@ class LabelingBoundaryService:
             instruction_verifications=verifications,
             field_dictionary=field_basis,
         ).as_dict()
+        if dense_scopes:
+            producer_declaration = producer.as_dict()
+            if "object_states" in dense_scopes:
+                timeline["object_states"] = self._build_object_states(
+                    semantic_result.object_states or (), producer_declaration, frames
+                )
+            if "target_frames" in dense_scopes:
+                timeline["target_frames"] = self._build_target_frames(
+                    semantic_result.target_frames or (), producer_declaration, frames
+                )
         self._attach_evidence_paths(timeline, reader, episode, frames)
 
         result = validator.validate_document(
@@ -621,7 +1068,17 @@ class LabelingBoundaryService:
         published = self._packages.publish(
             timeline,
             producer_identity=producer.name,
-            producer_versions=self._producer_versions(producer, producer_override),
+            producer_versions=self._producer_versions(
+                producer,
+                producer_override or execution_binding,
+                operator_reference=operator_reference,
+                input_scope={
+                    "episode_id": episode_id,
+                    "frame_start": frames[0].frame_index if frames else None,
+                    "frame_end": frames[-1].frame_index if frames else None,
+                },
+                prompt_binding=semantic_result.prompt_binding,
+            ),
             canonical_inputs=canonical_inputs,
             set_current=publish_current,
         )
@@ -645,14 +1102,18 @@ class LabelingBoundaryService:
         else:
             self._projects.remember_timeline_summary(project_id, episode_index, summary)
         attach_cost = getattr(self._projects, "attach_labeling_cost", None)
+        cost_entry = None
         if attach_cost and semantic_result.available:
             project_settings = getattr(self._projects, "vlm_settings", None)
             vlm_settings = project_settings(project_id) if project_settings else None
-            attach_cost(
+            cost_entry = attach_cost(
                 project_id,
                 episode_index,
                 semantic_result.token_usage,
-                prompt=vlm_settings.prompt if vlm_settings else "",
+                prompt=(
+                    semantic_result.prompt_content
+                    or (vlm_settings.prompt if vlm_settings else "")
+                ),
                 image_count=semantic_result.image_count or 0,
                 duration_seconds=episode.duration_seconds,
             )
@@ -663,6 +1124,7 @@ class LabelingBoundaryService:
             artifact,
             evidence_paths,
             writeback,
+            cost_entry,
         )
 
     def read(self, project_id: str, episode_index: int) -> dict[str, Any]:
@@ -1040,18 +1502,14 @@ class LabelingBoundaryService:
         if declared_producer.kind == "model":
             reader = self._projects.reader(project_id)
             episode = reader.episode(episode_index)
-            frames = tuple(
-                generator.TrajectoryFrame(
-                    frame_index=frame.frame_index,
-                    timestamp=frame.timestamp,
-                    state=tuple(float(value) for value in frame.observation_state),
-                    action=tuple(float(value) for value in frame.action),
-                )
-                for frame in reader.read_episode_frames(episode_index)
+            field_basis, signal_config, configuration_error, _field_rules = (
+                self._stage_signal_setup(project_id)
             )
+            frames = self._trajectory_frames(reader.read_episode_frames(episode_index), field_basis)
             anchors = generator.derive_stage_anchors(
                 frames,
-                field_basis=self._field_dictionary_basis(project_id),
+                signal_config=signal_config,
+                configuration_error=configuration_error,
             )
             declarations = tuple(
                 instructions.InstructionDeclaration(reference=f"task-{index}", text=task)

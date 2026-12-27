@@ -119,6 +119,47 @@ def test_swap_between_two_configured_views_is_detected() -> None:
     assert result.coverage.samples == 2 * len(TIMESTAMPS)
 
 
+def test_primary_camera_override_precedes_dataset_declaration() -> None:
+    result = evaluate_camera_stream_check(
+        {"left": view("left", 1), "right": view("right", 2)},
+        profile(),
+        dataset_primary_camera="right",
+        stream_names=("left", "right"),
+    )
+
+    assert result.identity is not None
+    assert result.identity.primary_camera == "left"
+    assert result.identity.primary_camera_source == "profile"
+
+
+def test_dataset_primary_camera_is_used_when_profile_has_no_override() -> None:
+    result = evaluate_camera_stream_check(
+        {"left": view("left", 1), "right": view("right", 2)},
+        profile(primary_camera=None),
+        dataset_primary_camera="right",
+        stream_names=("left", "right"),
+    )
+
+    assert result.identity is not None
+    assert result.identity.primary_camera == "right"
+    assert result.identity.primary_camera_source == "dataset"
+
+
+def test_unmatched_declared_primary_camera_is_unconfigured() -> None:
+    result = evaluate_camera_stream_check(
+        {"left": view("left", 1), "right": view("right", 2)},
+        profile(primary_camera=None),
+        dataset_primary_camera="unknown",
+        stream_names=("left", "right"),
+    )
+
+    assert result.status == "unconfigured"
+    assert "does not match a configured stream" in result.reason
+    assert result.identity is not None
+    assert result.identity.primary_camera is None
+    assert result.identity.primary_camera_source == "unconfigured"
+
+
 def test_duplicate_streams_require_co_varying_motion() -> None:
     views = {
         "left": view("left", seed=7),

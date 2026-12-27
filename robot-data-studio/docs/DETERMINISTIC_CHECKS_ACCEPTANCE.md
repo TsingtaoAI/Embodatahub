@@ -51,10 +51,25 @@ Generated from `tests/acceptance/fixtures/quality_checks_manifest.json` by `scri
 | `field_metadata`          | 60             | 0               | 4.87%           | met     |
 | `instruction_consistency` | 60             | 0               | 4.87%           | met     |
 
+## Instruction consistency by defect class
+
+| defect class            | full cases | full detected | suite cases | suite detected |
+| ----------------------- | ---------- | ------------- | ----------- | -------------- |
+| `instruction_conflict`  | 30         | 30            | 20          | 20             |
+| `instruction_language`  | 30         | 30            | 20          | 20             |
+| `instruction_task_type` | 30         | 30            | 20          | 20             |
+
 ## Aggregate
 
 - Injected recall: 310/310 (100.0%), target at least 95%.
 - Instruction suite recall: 60/60 (100.0%), target at least 60 cases and 90%.
+
+## Check semantics exercised
+
+- **Primary camera precedence**: explicit profile `primary_camera` override, then dataset-declared `primary_camera`, otherwise `unconfigured`; an unmatched declaration is never replaced by an arbitrary stream and the source is recorded in `primary_camera_source`.
+- **Motion evidence**: optical flow is estimated from decoded frames with `source=decoded_frame_block_matching`, `flow_motion_threshold_px` and `flow_minimum_coverage`; evidence records `status`, `sampled_pairs`, `evaluated_vectors`, `expected_vectors`, `coverage`, `mean_magnitude_px`, `moving_fraction`, `motion_detected` and `reason`. Missing or undecodable frames yield `unavailable`/`indeterminate`; container metadata is never motion evidence.
+- **Stage aggregation**: enabled stages aggregate worst-first by `failed > unavailable > indeterminate > unconfigured > skipped > review > passed` with `status_counts` and reasons; `disabled` stages are excluded from the denominator and only all-`passed` enabled results report `passed`.
+- **Historical contradictions**: stored summaries whose stage status disagrees with per-episode outcomes are flagged on read as `consistency.consistent=false` with `stored_status`, `expected_status`, `status_counts` and `reasons`; stored artifacts are not rewritten.
 
 ## Unverified and not claimed
 

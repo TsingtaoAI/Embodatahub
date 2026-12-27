@@ -85,3 +85,12 @@ Undo the last applied migration if necessary.
 ```bash
 pnpm run typeorm migration:revert -d migration/prod/migration.config.ts
 ```
+
+### RDS Provenance Columns
+
+RDS provenance fields are added by these migrations, in order:
+
+1. `1770000000004-add-rds-cleaning-provenance-fidelity-fields`: nullable origin, provenance reference/hash, fidelity value/status/reason, and the origin/fidelity lookup index.
+2. `1770000000005-add-rds-cleaning-provenance-document`: nullable JSON provenance document snapshot.
+
+Run the normal migration command from `backend/` to apply pending migrations. To roll back both changes, run `migration:revert` twice; TypeORM reverts the document migration first, then the fields/index migration. Reverting drops these columns and the index, so values written to them are deleted. Back up data first if those values must be retained.

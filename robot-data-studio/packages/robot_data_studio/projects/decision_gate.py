@@ -14,6 +14,18 @@ from robot_data_studio.audit import policy
 __all__ = ["gate_cleaning_result", "filter_archive_indexes"]
 
 
+def pending_review_item_ids(
+    items: Iterable[Mapping[str, Any]], resolution_refs: Iterable[str] = ()
+) -> tuple[str, ...]:
+    """Return matched current-version item identities not cited by this decision."""
+    cited = set(resolution_refs)
+    return tuple(
+        str(item["item_id"])
+        for item in items
+        if isinstance(item.get("item_id"), str) and item["item_id"] not in cited
+    )
+
+
 def gate_cleaning_result(
     result_record: Mapping[str, Any],
     episode_record: Mapping[str, Any],

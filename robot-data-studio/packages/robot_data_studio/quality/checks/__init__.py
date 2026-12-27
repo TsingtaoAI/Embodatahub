@@ -43,6 +43,7 @@ from .models import (
     VideoTimingFinding,
     aggregate_status,
 )
+from .optical_flow import OpticalFlowEvidence, estimate_optical_flow
 from .selection import SelectionError, select_components
 from .signal_integrity import SIGNAL_INTEGRITY_CHECK_ID, evaluate_signal_integrity_check
 from .video_timing import (
@@ -88,6 +89,7 @@ __all__ = [
     "InstructionConsistencyFinding",
     "InstructionDeclaration",
     "InstructionEpisode",
+    "OpticalFlowEvidence",
     "SampledFrame",
     "SelectionError",
     "SignalIntegrityCheckResult",
@@ -102,6 +104,7 @@ __all__ = [
     "evaluate_instruction_consistency_check",
     "evaluate_signal_integrity_check",
     "evaluate_video_timing_check",
+    "estimate_optical_flow",
     "frame_change",
     "frame_mean_squared_error",
     "frame_similarity",

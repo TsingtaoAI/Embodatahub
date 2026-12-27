@@ -206,6 +206,13 @@ GET /api/projects/{project_id}/archive/evidence/{episode_index}
 - episode 没有归档记录（或 episode 不存在）时返回 404，不创建或伪造证据包状态。
 - 接口及归档面板展示均为只读，不修改数据集、清洗结果、审核留痕、标注、审计事件、provenance 或旧证据包产物。
 
+已导入 production MotionCore 信号的 episode 会在 `members.motioncore` 中保存
+signal 值、`mode: production`、远程 task/artifact 标识与 lineage；清单记录该成员
+的内容寻址引用和 SHA-256，并在归档校验时重新验证成员内容。Mock 信号不会进入
+production 证据包。如果该 episode 有 MotionCore 导入记录但只有 mock 产物，归档会
+失败并将 `motioncore` 列入 `missing_members`；没有 MotionCore 运行记录的 episode
+不会被误判为缺少已请求产物。
+
 ## 职责边界
 
 - **RDS**：生成、校验、内容寻址保存并验证证据包；保存归档记录、主站 `file_uuid` 绑定、完整率汇总与旧条目状态；提供只读校验接口与归档面板展示。

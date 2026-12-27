@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub/contracts/motioncore/v1/task-request.schema.json",
+  "title": "MotionCore task submission",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["client_task_id", "scope", "pipeline", "inputs"],
+  "properties": {
+    "client_task_id": { "type": "string", "minLength": 1 },
+    "scope": { "type": "object", "minProperties": 1 },
+    "pipeline": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "inputs": { "type": "array", "minItems": 1, "items": { "type": "object", "minProperties": 1 } }
+  }
+}

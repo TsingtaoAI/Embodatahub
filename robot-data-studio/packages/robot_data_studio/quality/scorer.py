@@ -18,6 +18,7 @@ from .fidelity import (
     pass_uses_only_recorded_factors,
 )
 from .filter_models import EpisodeFilterSummary, FilterConfig, FilterSummary
+from .field_rules import FieldRuleProfile
 from .filter_service import (
     NO_SIGNAL_SKIP_REASON,
     DatasetFilterService,
@@ -467,6 +468,7 @@ class EpisodeQualityScorer:
         filter_summary: FilterSummary | None = None,
         signal_derivations_by_episode: Mapping[object, object] | None = None,
         fidelity_evidence_by_episode: Mapping[object, object] | None = None,
+        field_rules: FieldRuleProfile | None = None,
     ) -> list[EpisodeQualityResult]:
         episodes = reader.list_episodes()
         if episode_indexes is not None:
@@ -498,6 +500,7 @@ class EpisodeQualityScorer:
                     fidelity_evidence=_episode_mapping(
                         fidelity_evidence_by_episode, episode.episode_index
                     ),
+                    field_rules=field_rules,
                 )
             )
             if on_progress is not None:
@@ -514,6 +517,7 @@ class EpisodeQualityScorer:
         filter_episode: EpisodeFilterSummary | None = None,
         signal_derivations: Mapping[str, object] | None = None,
         fidelity_evidence: Mapping[str, object] | None = None,
+        field_rules: FieldRuleProfile | None = None,
     ) -> EpisodeQualityResult:
         if filter_episode is None:
             summary = DatasetFilterService(
@@ -540,7 +544,17 @@ class EpisodeQualityScorer:
         cost_entry = None
         if config.vlm.enabled:
             try:
-                vlm_evaluation = self._vlm_evaluator.evaluate(reader, episode_index, config.vlm)
+                if field_rules is None:
+                    vlm_evaluation = self._vlm_evaluator.evaluate(
+                        reader, episode_index, config.vlm
+                    )
+                else:
+                    vlm_evaluation = self._vlm_evaluator.evaluate(
+                        reader,
+                        episode_index,
+                        config.vlm,
+                        field_rules=field_rules,
+                    )
             except VlmEvaluationError as error:
                 vlm_error = str(error)
             # Local is a stub and provider failures never reach here as a usable
@@ -629,5 +643,6 @@ class EpisodeQualityScorer:
                 FidelityScoredFactor(**factor.as_dict())
                 for factor in reference_only_factors
             ],
+            filter_stage_status=dict(filter_episode.stage_status),
             updated_at=utc_now(),
         )

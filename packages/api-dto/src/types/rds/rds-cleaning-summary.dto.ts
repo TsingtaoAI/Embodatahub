@@ -1,6 +1,13 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Expose, Type } from 'class-transformer';
-import { IsArray, IsInt, IsNumber, IsString, ValidateNested } from 'class-validator';
+import {
+    IsArray,
+    IsInt,
+    IsNumber,
+    IsOptional,
+    IsString,
+    ValidateNested,
+} from 'class-validator';
 import { RdsCleaningResultDto } from './rds-cleaning-result.dto';
 
 @Expose()
@@ -50,4 +57,16 @@ export class RdsCleaningSummaryDto {
     @ApiProperty({ description: '是否需要重新运行', required: false })
     @Expose()
     requiresRerun?: boolean;
+
+    @ApiProperty({ required: false, enum: ['real_only', 'synthetic_only'] })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    authorizationGrade?: string;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsInt()
+    @Expose()
+    excludedEpisodeCount?: number;
 }

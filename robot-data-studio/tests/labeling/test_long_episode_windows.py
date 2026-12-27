@@ -10,7 +10,9 @@ from robot_data_studio.labeling import (
     WindowPlanError,
     WindowProcessingError,
     WindowProcessingLedger,
+    WindowRequestError,
     WindowStitchingError,
+    execute_window_plan,
     split_episode_windows,
     stitch_window_annotations,
     validate_document,
@@ -133,6 +135,69 @@ def test_ten_minute_episode_splits_into_contiguous_windows() -> None:
         )
     with pytest.raises(WindowPlanError):
         split_episode_windows(" ", frame_count=10, fps=10.0, window_seconds=120.0)
+
+
+def test_window_executor_requests_each_window_and_stitches_absolute_coordinates() -> None:
+    windows = split_episode_windows("ep-run", frame_count=20, fps=10.0, window_seconds=1.0)
+    requested: list[str] = []
+
+    def request(window: EpisodeWindow) -> dict[str, Any]:
+        requested.append(window.window_id)
+        return {
+            "window_id": window.window_id,
+            "stages": [
+                _annotation(
+                    start_frame=0,
+                    end_frame=window.frame_count - 1,
+                    artifact_ref=f"artifacts/{window.index}.png",
+                    name=f"stage-{window.index}",
+                )
+            ],
+        }
+
+    execution = execute_window_plan(windows, request)
+
+    assert requested == [window.window_id for window in windows]
+    assert execution["status"] == "completed"
+    assert [entry["coverage"]["frame_count"] for entry in execution["windows"]] == [
+        window.frame_count for window in windows
+    ]
+    assert execution["stitched"]["stages"][-1]["start_frame"] == windows[-1].start_frame
+
+
+def test_window_executor_records_failures_without_stitching_partial_output() -> None:
+    windows = split_episode_windows("ep-failure", frame_count=30, fps=10.0, window_seconds=1.0)
+
+    def request(window: EpisodeWindow) -> dict[str, Any]:
+        if window.index == 1:
+            raise WindowRequestError("window request timed out")
+        return {"window_id": window.window_id}
+
+    execution = execute_window_plan(windows, request)
+
+    assert execution["status"] == "failed"
+    assert execution["stitched"] is None
+    assert execution["windows"][1]["failure_reason"] == "window request timed out"
+    assert execution["windows"][0]["status"] == "completed"
+    assert execution["windows"][2]["status"] == "completed"
+
+
+def test_window_executor_reports_unavailable_client_for_every_window() -> None:
+    windows = split_episode_windows(
+        "ep-unavailable", frame_count=20, fps=10.0, window_seconds=1.0
+    )
+
+    execution = execute_window_plan(
+        windows, None, unavailable_reason="VLM provider is not configured"
+    )
+
+    assert execution["status"] == "unavailable"
+    assert execution["stitched"] is None
+    assert all(item["status"] == "unavailable" for item in execution["windows"])
+    assert all(
+        item["failure_reason"] == "VLM provider is not configured"
+        for item in execution["windows"]
+    )
 
 
 def test_stitching_preserves_identity_and_evidence_without_duplicates() -> None:

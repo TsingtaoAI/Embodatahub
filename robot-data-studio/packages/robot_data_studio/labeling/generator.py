@@ -30,6 +30,17 @@ class TrajectoryFrame:
     timestamp: float
     state: tuple[float, ...]
     action: tuple[float, ...] = ()
+    signals: Mapping[str, tuple[float, ...]] | None = None
+
+
+@dataclass(frozen=True)
+class StageSignalConfig:
+    pose_path: str
+    pose_indices: tuple[int, ...]
+    movement_threshold: float
+    gripper_path: str
+    gripper_index: int
+    closed_threshold: float
 
 
 @dataclass(frozen=True)
@@ -73,23 +84,25 @@ class StageNamingAdapter(Protocol):
     ) -> Sequence[StageNameProposal]: ...
 
 
-def _position(frame: TrajectoryFrame) -> tuple[float, float, float]:
-    values = frame.state[:3]
-    if len(values) < 3:
-        return (0.0, 0.0, 0.0)
-    return (values[0], values[1], values[2])
-
-
-def _displacement(first: TrajectoryFrame, second: TrajectoryFrame) -> float:
-    left = _position(first)
-    right = _position(second)
-    return math.sqrt(sum((right[index] - left[index]) ** 2 for index in range(3)))
-
-
-def _gripper_value(frame: TrajectoryFrame, gripper_index: int) -> float | None:
-    if len(frame.state) <= gripper_index:
+def _signal_value(
+    frame: TrajectoryFrame, path: str, indices: tuple[int, ...]
+) -> tuple[float, ...] | None:
+    values = (frame.signals or {}).get(path)
+    if values is None or any(index >= len(values) for index in indices):
         return None
-    return float(frame.state[gripper_index])
+    return tuple(float(values[index]) for index in indices)
+
+
+def _displacement(
+    first: TrajectoryFrame, second: TrajectoryFrame, config: StageSignalConfig
+) -> float | None:
+    left = _signal_value(first, config.pose_path, config.pose_indices)
+    right = _signal_value(second, config.pose_path, config.pose_indices)
+    if left is None or right is None:
+        return None
+    return math.sqrt(
+        sum((after - before) ** 2 for before, after in zip(left, right, strict=True))
+    )
 
 
 def field_dictionary_limitation(basis: FieldDictionaryBasis | None) -> str | None:
@@ -98,27 +111,51 @@ def field_dictionary_limitation(basis: FieldDictionaryBasis | None) -> str | Non
         return None
     if basis.status != "resolved":
         return basis.limitation or f"field dictionary status is {basis.status}"
-    if basis.declaration_for("observation.state") is None:
-        return (
-            f"field dictionary {basis.dictionary_id}@{basis.dictionary_version} "
-            "has no observation.state declaration"
-        )
-    if not any(
-        declaration.action_target for declaration in basis.declarations
-    ):
-        return (
-            f"field dictionary {basis.dictionary_id}@{basis.dictionary_version} "
-            "declares no action_target field"
-        )
     return None
+
+
+def resolve_stage_signal_config(
+    signal_rules: Sequence[Any] | None, basis: FieldDictionaryBasis | None
+) -> tuple[StageSignalConfig | None, str | None]:
+    limitation = field_dictionary_limitation(basis)
+    if limitation is not None:
+        return None, limitation
+    if not signal_rules or basis is None or basis.status != "resolved":
+        return None, "stage signal rules and a resolved field dictionary are required"
+    pose = next((rule for rule in signal_rules if rule.semantics == "pose"), None)
+    gripper = next((rule for rule in signal_rules if rule.semantics == "gripper"), None)
+    if pose is None or gripper is None:
+        return None, "pose and gripper signal rules are required"
+    if not pose.indices or pose.step_threshold is None:
+        return None, f"pose signal rule {pose.path!r} requires indices and step_threshold"
+    if (
+        not gripper.indices
+        or len(gripper.indices) != 1
+        or gripper.closed_threshold is None
+    ):
+        return None, (
+            f"gripper signal rule {gripper.path!r} requires one index and closed_threshold"
+        )
+    if basis.declaration_for(pose.path) is None or basis.declaration_for(gripper.path) is None:
+        return None, "pose or gripper path is missing from the field dictionary"
+    return (
+        StageSignalConfig(
+            pose.path,
+            tuple(pose.indices),
+            pose.step_threshold,
+            gripper.path,
+            gripper.indices[0],
+            gripper.closed_threshold,
+        ),
+        None,
+    )
 
 
 def derive_stage_anchors(
     frames: Sequence[TrajectoryFrame],
     *,
-    gripper_index: int = 6,
-    movement_threshold: float = 0.02,
-    field_basis: FieldDictionaryBasis | None = None,
+    signal_config: StageSignalConfig | None = None,
+    configuration_error: str | None = None,
 ) -> tuple[StageAnchor, ...]:
     """Derive stage intervals from gripper transitions and displacement changes."""
     if not frames:
@@ -139,8 +176,7 @@ def derive_stage_anchors(
     last_frame = frames[-1].frame_index
     first_time = frames[0].timestamp
     last_time = frames[-1].timestamp
-    dictionary_limitation = field_dictionary_limitation(field_basis)
-    if dictionary_limitation is not None:
+    if signal_config is None:
         return (
             StageAnchor(
                 "indeterminate",
@@ -149,7 +185,7 @@ def derive_stage_anchors(
                 first_time,
                 last_time,
                 False,
-                dictionary_limitation,
+                configuration_error or "stage signal rules are unconfigured",
                 EvidenceRef(),
             ),
         )
@@ -158,20 +194,30 @@ def derive_stage_anchors(
     open_frame: int | None = None
     previous_gripper: float | None = None
     for frame in frames:
-        value = _gripper_value(frame, gripper_index)
+        selected = _signal_value(
+            frame, signal_config.gripper_path, (signal_config.gripper_index,)
+        )
+        value = selected[0] if selected else None
         if value is None or previous_gripper is None:
             previous_gripper = value
             continue
-        if close_frame is None and value <= 0.5 < previous_gripper:
+        if close_frame is None and value <= signal_config.closed_threshold < previous_gripper:
             close_frame = frame.frame_index
-        if close_frame is not None and open_frame is None and previous_gripper <= 0.5 < value:
+        if (
+            close_frame is not None
+            and open_frame is None
+            and previous_gripper <= signal_config.closed_threshold < value
+        ):
             open_frame = frame.frame_index
         previous_gripper = value
 
     moving_frames = [
         frames[index].frame_index
         for index in range(1, len(frames))
-        if _displacement(frames[index - 1], frames[index]) > movement_threshold
+        if (
+            _displacement(frames[index - 1], frames[index], signal_config) or 0.0
+        )
+        > signal_config.movement_threshold
     ]
     move_start = moving_frames[0] if moving_frames else None
     move_end = moving_frames[-1] + 1 if moving_frames else None
@@ -308,15 +354,16 @@ def derive_subgoals(
     frames: Sequence[TrajectoryFrame],
     producer: ProducerDeclaration,
     *,
-    field_basis: FieldDictionaryBasis | None = None,
+    signal_config: StageSignalConfig | None = None,
+    configuration_error: str | None = None,
 ) -> tuple[Subgoal, ...]:
     """Record every required subgoal, using indeterminate when evidence is absent."""
-    dictionary_limitation = field_dictionary_limitation(field_basis)
-    if dictionary_limitation is not None:
+    if signal_config is None:
+        limitation = configuration_error or "stage signal rules are unconfigured"
         return tuple(
             Subgoal(
                 confidence=None,
-                limitation=dictionary_limitation,
+                limitation=limitation,
                 producer=producer,
                 evidence=EvidenceRef(),
                 name=name,
@@ -330,7 +377,9 @@ def derive_subgoals(
         if anchor.supported and anchor.name != "indeterminate"
     }
     moving = any(
-        index > 0 and _displacement(frames[index - 1], frames[index]) > 0.02
+        index > 0
+        and (_displacement(frames[index - 1], frames[index], signal_config) or 0.0)
+        > signal_config.movement_threshold
         for index in range(1, len(frames))
     )
     expectations = (

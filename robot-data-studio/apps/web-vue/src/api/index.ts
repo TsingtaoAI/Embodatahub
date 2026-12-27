@@ -5,8 +5,12 @@ export * from './filesystem'
 export * from './training'
 export * from './videoInspection'
 export * from './labelTimeline'
+export * from './promptTemplates'
 export * from './normalizedEvents'
 export * from './sidecarNotes'
+export * from './checkRuns'
+export * from './annotationOperators'
+export * from './motioncore'
 
 import { apiUrl, fetchWithAuth, normalizeFilesystemPath, request } from './client'
 import type {
@@ -38,6 +42,29 @@ export function listFormats() {
 
 export function listDatasetPaths() {
   return request<string[]>("/api/dataset-paths");
+}
+
+export interface ReviewRefusalAlert {
+  episode_index: number;
+  attempted_action: string;
+  reason: string;
+  actor: { uuid?: string; name?: string; anonymous?: boolean };
+  at: string;
+  alert_type: string;
+  status: string;
+}
+
+export interface ReviewAlertsResponse {
+  items: ReviewRefusalAlert[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export function getReviewAlerts(projectId: string) {
+  return request<ReviewAlertsResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/review-alerts`,
+  );
 }
 
 export interface DatasetUploadResult {
@@ -264,6 +291,35 @@ export function listProjectMissions(projectId: string, projectUuid?: string | nu
 
 export function getArchiveState(projectId: string) {
   return request<ArchiveState>(`/api/projects/${projectId}/archive`);
+}
+
+export interface ArchiveEvidenceMember {
+  role: string;
+  ref?: string | null;
+  sha256?: string | null;
+  valid: boolean;
+  errors?: string[];
+}
+
+export interface ArchiveEvidence {
+  episode_index: number;
+  bundle_status: ArchiveBundleStatus;
+  bundle_ref?: string | null;
+  bundle_sha256?: string | null;
+  manifest?: Record<string, unknown> | null;
+  members?: ArchiveEvidenceMember[];
+  verification?: { valid?: boolean; errors?: string[] };
+}
+
+export function getArchiveEvidence(
+  projectId: string,
+  episodeIndex: number,
+  signal?: AbortSignal,
+) {
+  return request<ArchiveEvidence>(
+    `/api/projects/${encodeURIComponent(projectId)}/archive/evidence/${episodeIndex}`,
+    { signal },
+  );
 }
 
 export function setArchiveMission(projectId: string, missionUuid: string) {

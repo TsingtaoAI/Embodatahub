@@ -348,7 +348,7 @@ def test_disabled_filter_stages_skip_visual_quality_sampling(
     summary = DatasetFilterService(SharedVideoReader(tmp_path), config).summary()
 
     assert calls == []
-    assert summary.episodes[0].stage_status["visual_quality"].status == "skipped"
+    assert summary.episodes[0].stage_status["visual_quality"].status == "disabled"
     assert summary.episodes[0].stage_status["visual_quality"].skipped_reason == "disabled"
     assert summary.episodes[0].stage_status["sudden_change"].status in {"passed", "review"}
 

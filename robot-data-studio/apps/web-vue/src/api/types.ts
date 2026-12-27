@@ -409,6 +409,10 @@ export interface FilterSummary {
     critical_findings: FilterFinding[];
   }[];
   checks: FilterCheckResult[];
+  consistency?: {
+    consistent: boolean;
+    inconsistencies: Array<Record<string, unknown>>;
+  };
 }
 
 export interface FilterRun {

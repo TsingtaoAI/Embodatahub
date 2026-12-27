@@ -1,17 +1,17 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Expose } from 'class-transformer';
+import { Expose, Type } from 'class-transformer';
 import {
     IsArray,
     IsInt,
     IsNumber,
+    IsObject,
     IsOptional,
     IsString,
     IsUUID,
+    ValidateNested,
 } from 'class-validator';
-import { Type } from 'class-transformer';
-import { ValidateNested } from 'class-validator';
-import { RdsReviewTraceDto } from './rds-review-trace.dto';
 import { RdsCostEntryDto } from './rds-cost.dto';
+import { RdsReviewTraceDto } from './rds-review-trace.dto';
 
 @Expose()
 export class RdsCleaningResultDto {
@@ -40,6 +40,48 @@ export class RdsCleaningResultDto {
     @IsString()
     @Expose()
     source!: string;
+
+    @ApiProperty({ enum: ['real', 'synthetic', 'mixed', 'unclassified'] })
+    @IsString()
+    @Expose()
+    origin!: 'real' | 'synthetic' | 'mixed' | 'unclassified';
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    provenanceRef!: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    provenanceSha256!: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsObject()
+    @Expose()
+    provenanceDocument!: Record<string, unknown> | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsNumber()
+    @Expose()
+    fidelityValue!: number | null;
+
+    @ApiProperty({
+        enum: ['recorded', 'unavailable', 'unverified', 'unrecorded'],
+    })
+    @IsString()
+    @Expose()
+    fidelityStatus!: 'recorded' | 'unavailable' | 'unverified' | 'unrecorded';
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    fidelityReason!: string | null;
 
     @ApiProperty({ required: false })
     @IsOptional()

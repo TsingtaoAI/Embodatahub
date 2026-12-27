@@ -1,3 +1,5 @@
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -50,3 +52,4 @@ class EpisodeFrame(BaseModel):
     action: list[float]
     # 传感器观测(如 IMU/Odometry)不能冒充 observation.state 或 action, 单独承载。
     sensor_observations: dict[str, list[float]] = Field(default_factory=dict)
+    derived_signals: dict[str, Any] = Field(default_factory=dict)

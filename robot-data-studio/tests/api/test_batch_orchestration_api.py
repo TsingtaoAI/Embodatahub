@@ -52,6 +52,12 @@ def _write(
     extra: dict[str, Any] | None = None,
     estimated: float | None = None,
 ) -> Any:
+    if url.endswith("/batch-jobs"):
+        extra = {
+            "execution_target": "cleaning",
+            "target_version": "clean-v1",
+            **(extra or {}),
+        }
     confirmation = _confirmation(action, target)
     if estimated is not None:
         confirmation["accepted_estimate"] = estimated
@@ -111,6 +117,89 @@ def _write_batch_config(
 
 
 # ── 3.5 create/list/detail ───────────────────────────────────────────────
+def test_batch_detail_exposes_episode_execution_and_waiting_reasons(
+    tmp_path: Path,
+) -> None:
+    client = _client(tmp_path)
+    project_id = _create_project(client)
+    job = create_batch_job(
+        job_id="detail-job",
+        project_id=project_id,
+        episode_ids=("ep-1", "ep-2"),
+        config_version="config-v1",
+        execution_target="labeling",
+        target_version="label-v3",
+        priority=50,
+        concurrency_limit=1,
+        active_count=1,
+    )
+    failed_record = EpisodeProcessingRecord(
+        episode_id="ep-1",
+        attempt=2,
+        status="failed",
+        cost_entry={"cost": 0.75, "unit": "usd"},
+        billed=True,
+        error="operator timed out",
+        executor_mode="production",
+        target_version="label-v3",
+        failure_stage="labeling",
+        error_context={"operator": "vlm-local"},
+        job_id="detail-job",
+    )
+    state = BatchState(
+        job=job,
+        records=(failed_record,),
+        gpu_decision={
+            "selected_card": None,
+            "status": "waiting",
+            "rationale": "gpu-a is below the memory threshold",
+        },
+        budget_pause={
+            "status": "paused",
+            "estimate": 4.0,
+            "remaining": 2.0,
+            "reason": "estimate exceeds the remaining budget",
+        },
+    )
+    BatchStore(_project_dir(tmp_path, project_id)).save(state)
+
+    response = client.get(
+        f"/api/projects/{project_id}/batch-jobs/detail-job"
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["job"]["execution_target"] == "labeling"
+    assert body["job"]["target_version"] == "label-v3"
+    assert body["job"]["reason"] == "concurrency limit reached; job is waiting for a slot"
+    assert body["execution_boundary"]["mode"] == "production"
+    assert body["records"] == [
+        {
+            "job_id": "detail-job",
+            "episode_id": "ep-1",
+            "attempt": 2,
+            "status": "failed",
+            "result_version": None,
+            "cost_entry": {"cost": 0.75, "unit": "usd"},
+            "billed": True,
+            "error": "operator timed out",
+            "executor_mode": "production",
+            "production": True,
+            "target_version": "label-v3",
+            "failure_stage": "labeling",
+            "error_context": {"operator": "vlm-local"},
+            "idempotency_key": {
+                "job_id": "detail-job",
+                "episode_id": "ep-1",
+                "target_version": "label-v3",
+                "attempt": 2,
+            },
+        }
+    ]
+    assert body["gpu_decision"]["rationale"] == "gpu-a is below the memory threshold"
+    assert body["budget_pause"]["reason"] == "estimate exceeds the remaining budget"
+
+
 def test_create_list_and_detail_batch_jobs(tmp_path: Path) -> None:
     client = _client(tmp_path)
     project_id = _create_project(client)
@@ -147,7 +236,9 @@ def test_create_list_and_detail_batch_jobs(tmp_path: Path) -> None:
     assert body["pending_episode_ids"] == ["ep-1", "ep-2"]
     assert body["cost_total"] == 0.0
     assert body["executor_state"] == "queued"
-    assert body["execution_boundary"]["status"] == "unavailable"
+    assert body["execution_boundary"]["status"] == "configured"
+    assert body["execution_boundary"]["mode"] == "production"
+    assert body["execution_boundary"]["target"] == "cleaning"
     assert body["audit"]["actor"] == ACTOR_NAME
     assert body["audit"]["at"].endswith("Z")
     assert body["audit"]["confirmation_action"] == "create_batch_job"
@@ -510,18 +601,16 @@ def test_resume_skips_completed_reuses_retry_limit_and_preserves_cost(
     assert repeated.status_code == 200, repeated.text
     repeated_body = repeated.json()
     assert repeated_body["skipped_completed"] == ["ep-1"]
-    assert repeated_body["exhausted"] == []
+    assert repeated_body["exhausted"] == ["ep-2"]
     assert repeated_body["submitted"] == []
     ep2_after = [
         record
         for record in repeated_body["records"]
         if record["episode_id"] == "ep-2"
     ]
-    assert len(ep2_after) == 4
+    assert len(ep2_after) == 3
     assert all(record["status"] == "failed" for record in ep2_after)
-    assert any(
-        record["error"] == "retry limit reached" for record in ep2_after
-    )
+    assert ep2_after[-1]["error"] == "third failure"
     ep1_after = [
         record
         for record in repeated_body["records"]

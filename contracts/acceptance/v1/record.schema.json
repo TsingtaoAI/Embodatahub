@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rslstudio.local/contracts/acceptance/v1/record.schema.json",
+  "title": "RDS acceptance record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "acceptance_id", "record_type", "version", "created_at", "payload"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "acceptance_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "record_type": {
+      "enum": ["manifest", "formal-run", "runtime-report", "budget-calibration", "batch-acceptance", "decision-register", "sign-off"]
+    },
+    "version": {"type": "integer", "minimum": 1},
+    "created_at": {"type": "string", "format": "date-time"},
+    "payload": {"type": "object"}
+  }
+}

@@ -42,6 +42,7 @@ def test_task_submission_requires_scope_and_versions() -> None:
     task = adapter.submit(_binding(), task_id="task-1", stages=("slam", "vlm"))
     assert task.state == "queued"
     assert task.marker == MOCK_MARKER
+    assert task.as_dict()["mode"] == "mock"
     assert is_mock_result(task.as_dict()) is True
     with pytest.raises(UnboundTaskError, match="explicit, non-empty episode input list"):
         _binding(episode_ids=())
@@ -66,6 +67,7 @@ def test_pipeline_processes_one_dataset_with_explicit_unavailable_stage() -> Non
     assert results["slam"]["artifact"] is None
     assert results["vlm"]["status"] == "completed"
     assert results["vlm"]["artifact"]["dataset_id"] == "dataset-1"
+    assert results["vlm"]["artifact"]["mode"] == "mock"
 
 
 def test_task_state_propagation_and_in_flight_disposition() -> None:
@@ -156,6 +158,7 @@ def test_augment_round_trip_preserves_mc_provenance_and_ood() -> None:
     assert restored.lineage.provenance_hash == "b" * 64
     assert restored.lineage.ood_summary == {"rate": 0.02}
     assert is_mock_result(restored.as_dict()) is True
+    assert restored.as_dict()["mode"] == "mock"
 
     partial = dict(raw)
     partial.pop("ood_summary")

@@ -121,7 +121,24 @@
       {{ datasetExport.exportMutation.data.value.output_path }} · {{ copy.viewer.report }}:
       {{ datasetExport.exportMutation.data.value.report_path }}
     </p>
-    <Alert v-if="review.error.value" type="error" :title="review.error.value.message" />
+    <Alert
+      v-if="review.error.value"
+      type="error"
+      title="Review was not saved"
+      :description="review.error.value.message"
+    />
+    <Alert
+      v-if="reviewAlerts.isError.value"
+      type="warning"
+      title="Review refusal alerts unavailable"
+      :description="reviewAlerts.error.value?.message"
+    />
+    <Alert
+      v-else-if="reviewAlertSummary"
+      type="warning"
+      title="Review refusal alerts"
+      :description="reviewAlertSummary"
+    />
     <Alert v-if="replay.build.error.value" type="error" :title="replay.build.error.value.message" />
     <Alert v-if="episodes.error.value" type="error" :title="episodes.error.value.message" />
     <Spin v-if="episodes.isPending.value" />
@@ -209,6 +226,12 @@
           :selected-key="evidenceSelection?.key ?? null"
           @select="selectEvidence"
         />
+        <CheckRunsPanel
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
+          :filter-summary="cleaning.filters.value"
+          @select="selectEvidence"
+        />
         <EvidencePanel
           v-if="evidenceSelection"
           :copy="copy"
@@ -237,6 +260,10 @@
           :episode-index="selectedEpisode.episode_index"
         />
         <DenseAnnotationPanel
+          :project-id="project.id"
+          :episode-index="selectedEpisode.episode_index"
+        />
+        <OperatorMotionCorePanels
           :project-id="project.id"
           :episode-index="selectedEpisode.episode_index"
         />
@@ -319,6 +346,7 @@ import { Alert, Button, Empty, Progress, Spin } from 'antdv-next'
 import {
   apiUrl,
   getCostTable,
+  getReviewAlerts,
   listEpisodes,
   updateEpisodeDecision,
   type Project,
@@ -336,6 +364,8 @@ import GovernancePanels from '../components/quality/GovernancePanels.vue'
 import DenseAnnotationPanel from '../components/quality/DenseAnnotationPanel.vue'
 import LinkedAnnotationTimeline from '../components/quality/LinkedAnnotationTimeline.vue'
 import NormalizedEventList from '../components/quality/NormalizedEventList.vue'
+import CheckRunsPanel from '../components/quality/CheckRunsPanel.vue'
+import OperatorMotionCorePanels from '../components/quality/OperatorMotionCorePanels.vue'
 import EvidencePanel from '../components/quality/EvidencePanel.vue'
 import type { EvidenceSelection } from '../components/quality/evidenceSelection'
 import { buildSignalHighlightBand } from '../components/quality/signalInterval'
@@ -423,6 +453,20 @@ watch(() => props.vlm.enabled, (enabled) => {
   if (enabled) findingFilters.value.push('vlm_failed')
 })
 const selectedIndex = ref<number | null>(null)
+
+const reviewAlerts = useQuery({
+  queryKey: computed(() => ['review-alerts', props.project?.id]),
+  queryFn: () => getReviewAlerts(props.project!.id),
+  enabled: computed(() => Boolean(props.project)),
+})
+const reviewAlertSummary = computed(() =>
+  reviewAlerts.data.value?.items
+    .map(
+      (alert) =>
+        `Episode ${alert.episode_index + 1}: ${alert.attempted_action} — ${alert.reason} (${alert.at})`,
+    )
+    .join('; ') ?? '',
+)
 
 const checkedIndexes = ref<number[]>([])
 const replay = useEpisodeReplay(

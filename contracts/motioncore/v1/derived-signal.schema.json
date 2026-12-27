@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub/contracts/motioncore/v1/derived-signal.schema.json",
+  "title": "Registered MotionCore derived signal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "value_type", "derivation"],
+  "properties": {
+    "name": { "type": "string", "pattern": "^mc\\..+$" },
+    "value_type": { "enum": ["scalar", "vector"] },
+    "derivation": { "enum": ["recorded", "distilled", "estimated"] }
+  }
+}

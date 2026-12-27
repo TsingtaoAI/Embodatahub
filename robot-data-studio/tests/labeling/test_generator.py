@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from types import SimpleNamespace
 
 from robot_data_studio.labeling.generator import (
     MistakeObservation,
@@ -11,7 +12,9 @@ from robot_data_studio.labeling.generator import (
     derive_outcome,
     derive_stage_anchors,
     derive_subgoals,
+    resolve_stage_signal_config,
     stages_from_anchors,
+    StageSignalConfig,
 )
 from robot_data_studio.labeling.models import (
     EvidenceRef,
@@ -46,6 +49,7 @@ def _frame(index: int, position: float, gripper: float = 1.0):
         frame_index=index,
         timestamp=index / 10,
         state=(position, 0.0, 0.0, 0.0, 0.0, 0.0, gripper),
+        signals={"robot.pose": (position, 0.0, 0.0), "robot.grip": (gripper,)},
     )
 
 
@@ -61,8 +65,12 @@ def _frames():
     ]
 
 
+def _config() -> StageSignalConfig:
+    return StageSignalConfig("robot.pose", (0, 1, 2), 0.02, "robot.grip", 0, 0.5)
+
+
 def test_gripper_events_anchor_stage_boundaries() -> None:
-    anchors = derive_stage_anchors(_frames())
+    anchors = derive_stage_anchors(_frames(), signal_config=_config())
     assert [(a.name, a.start_frame, a.end_frame) for a in anchors] == [
         ("approach", 0, 2),
         ("grasp", 2, 3),
@@ -81,7 +89,7 @@ def test_no_frame_does_not_fabricate_boundaries() -> None:
 
 
 def test_unsupported_vlm_boundary_is_discarded() -> None:
-    anchors = derive_stage_anchors(_frames())
+    anchors = derive_stage_anchors(_frames(), signal_config=_config())
     stages = stages_from_anchors(anchors, _producer())
     proposals = [
         StageNameProposal(99, 100, "invented", 0.99, "no evidence"),
@@ -94,7 +102,7 @@ def test_unsupported_vlm_boundary_is_discarded() -> None:
 
 
 def test_stub_proposal_is_not_accepted_as_produced() -> None:
-    anchors = derive_stage_anchors(_frames())
+    anchors = derive_stage_anchors(_frames(), signal_config=_config())
     stages = stages_from_anchors(anchors, _producer())
     proposals = [StageNameProposal(0, 2, "approach", 0.5, "stub", stub=True)]
     named = apply_stage_names(stages, anchors, proposals, _producer("model"))
@@ -103,8 +111,8 @@ def test_stub_proposal_is_not_accepted_as_produced() -> None:
 
 
 def test_subgoals_status_and_outcome_follow_supported_stages() -> None:
-    anchors = derive_stage_anchors(_frames())
-    subgoals = derive_subgoals(anchors, _frames(), _producer())
+    anchors = derive_stage_anchors(_frames(), signal_config=_config())
+    subgoals = derive_subgoals(anchors, _frames(), _producer(), signal_config=_config())
     assert [subgoal.status for subgoal in subgoals] == ["achieved", "achieved", "achieved"]
     outcome = derive_outcome(subgoals, _producer())
     assert outcome.status == "success"
@@ -113,8 +121,8 @@ def test_subgoals_status_and_outcome_follow_supported_stages() -> None:
 
 def test_missing_evidence_yields_indeterminate_outcome() -> None:
     frames = [_frame(0, 0.0, 1.0), _frame(1, 0.0, 1.0)]
-    anchors = derive_stage_anchors(frames, gripper_index=20)
-    subgoals = derive_subgoals(anchors, frames, _producer())
+    anchors = derive_stage_anchors(frames, signal_config=StageSignalConfig("robot.pose", (0,), 0.02, "robot.grip", 20, 0.5))
+    subgoals = derive_subgoals(anchors, frames, _producer(), signal_config=_config())
     assert [subgoal.name for subgoal in subgoals] == ["grasp", "transport", "release"]
     assert all(subgoal.status == "indeterminate" for subgoal in subgoals)
     assert all(subgoal.confidence is None for subgoal in subgoals)
@@ -165,14 +173,20 @@ def _basis(*, status: str = "resolved") -> FieldDictionaryBasis:
         status=status,
         limitation="" if status == "resolved" else "missing observation.state declaration",
         declarations=(
-            FieldDeclarationRef("observation.state", "rad", "z", 10.0, False),
-            FieldDeclarationRef("action", "rad", "z", 10.0, True),
+            FieldDeclarationRef("robot.pose", "m", "xyz", 10.0, False),
+            FieldDeclarationRef("robot.grip", "ratio", "gripper", 10.0, False),
         ),
     )
 
 
 def test_resolved_dictionary_basis_keeps_deterministic_anchors() -> None:
-    anchors = derive_stage_anchors(_frames(), field_basis=_basis())
+    rules = (
+        SimpleNamespace(semantics="pose", path="robot.pose", indices=[0, 1, 2], step_threshold=0.02),
+        SimpleNamespace(semantics="gripper", path="robot.grip", indices=[0], closed_threshold=0.5),
+    )
+    config, error = resolve_stage_signal_config(rules, _basis())
+    assert error is None
+    anchors = derive_stage_anchors(_frames(), signal_config=config)
     assert [anchor.name for anchor in anchors] == [
         "approach",
         "grasp",
@@ -180,18 +194,20 @@ def test_resolved_dictionary_basis_keeps_deterministic_anchors() -> None:
         "release",
         "retreat",
     ]
-    subgoals = derive_subgoals(anchors, _frames(), _producer(), field_basis=_basis())
+    subgoals = derive_subgoals(anchors, _frames(), _producer(), signal_config=config)
     assert [subgoal.status for subgoal in subgoals] == ["achieved"] * 3
 
 
 def test_missing_dictionary_declaration_yields_indeterminate_relations() -> None:
     basis = _basis(status="missing_declaration")
-    anchors = derive_stage_anchors(_frames(), field_basis=basis)
+    config, error = resolve_stage_signal_config((), basis)
+    assert config is None
+    anchors = derive_stage_anchors(_frames(), signal_config=config, configuration_error=error)
     assert len(anchors) == 1
     assert anchors[0].name == "indeterminate"
     assert not anchors[0].supported
     assert "missing observation.state declaration" in anchors[0].limitation
-    subgoals = derive_subgoals(anchors, _frames(), _producer(), field_basis=basis)
+    subgoals = derive_subgoals(anchors, _frames(), _producer(), signal_config=config, configuration_error=error)
     assert all(subgoal.status == "indeterminate" for subgoal in subgoals)
     assert all("missing observation.state declaration" in subgoal.limitation for subgoal in subgoals)
     outcome = derive_outcome(subgoals, _producer())

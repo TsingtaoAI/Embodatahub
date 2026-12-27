@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from robot_data_studio.governance.storage import GovernanceJsonStore
 from robot_data_studio.projects.service import ProjectService
 from robot_data_studio.quality.delivery_compliance import PRICING_OUT_OF_SCOPE
+from robot_data_studio.quality.motioncore_signals import MotionCoreSignalStore
 
 from apps.api.main import create_app
 from tests.conftest import ADMIN_ACTOR, MEMBER_ACTOR
@@ -259,6 +260,83 @@ def test_self_check_merges_evidence_conflicts_gaps_and_disclaimer(
     assert "standard full text is not available" in report["disclaimer"]
 
 
+def test_self_check_adds_production_motioncore_provenance_and_excludes_mock(
+    tmp_path: Path,
+) -> None:
+    client = _client(tmp_path)
+    project_id = _create_project(client)
+    store = MotionCoreSignalStore(_root(tmp_path) / "projects" / project_id)
+    store.register("mc.speed", value_type="scalar", derivation="estimated")
+
+    def import_signal(mode: str) -> None:
+        store.import_episode(
+            0,
+            frame_count=161,
+            signals=[{"name": "mc.speed", "values": [0.1] * 161}],
+            lineage={
+                "provenance_ref": "motioncore/task-1/artifact-1",
+                "provenance_hash": "a" * 64,
+                "remote_task_id": "task-1",
+                "artifact_id": "artifact-1",
+                "mode": mode,
+            },
+        )
+
+    import_signal("production")
+    response = client.get(f"/api/projects/{project_id}/delivery/self-check")
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["motioncore_status"] == "recorded"
+    assert report["motioncore_gap"] is None
+    provenance = report["dimensions"]["provenance"]
+    assert provenance["status"] == "conflict"
+    assert "provenance" in report["conflicts"]
+    assert {item["source"] for item in provenance["evidence"]} == {"rds", "motioncore"}
+    assert any(
+        item["source"] == "motioncore"
+        and item["reference"] == "motioncore/task-1/artifact-1"
+        for item in provenance["evidence"]
+    )
+
+
+def test_self_check_reports_mock_only_and_missing_motioncore_as_not_recorded(
+    tmp_path: Path,
+) -> None:
+    client = _client(tmp_path)
+    project_id = _create_project(client)
+    store = MotionCoreSignalStore(_root(tmp_path) / "projects" / project_id)
+    store.register("mc.speed", value_type="scalar", derivation="estimated")
+    store.import_episode(
+        0,
+        frame_count=161,
+        signals=[{"name": "mc.speed", "values": [0.1] * 161}],
+        lineage={
+            "provenance_ref": "motioncore/mock-task/artifact-1",
+            "provenance_hash": "b" * 64,
+            "remote_task_id": "mock-task",
+            "artifact_id": "artifact-1",
+            "mode": "mock",
+        },
+    )
+
+    report = client.get(f"/api/projects/{project_id}/delivery/self-check").json()
+    assert report["motioncore_status"] == "not_recorded"
+    assert "only mock" in report["motioncore_gap"]
+    assert all(
+        item["source"] != "motioncore"
+        for dimension in report["dimensions"].values()
+        for item in dimension["evidence"]
+    )
+
+    empty_client = _client(tmp_path / "missing")
+    empty_project = _create_project(empty_client)
+    missing = empty_client.get(
+        f"/api/projects/{empty_project}/delivery/self-check"
+    ).json()
+    assert missing["motioncore_status"] == "not_recorded"
+    assert "no production MotionCore" in missing["motioncore_gap"]
+
+
 def test_grading_basis_exposes_fidelity_without_pricing(tmp_path: Path) -> None:
     _bind_provenance(tmp_path, "real")
     client = _client(tmp_path)
@@ -399,6 +477,47 @@ def test_authorization_update_requires_admin_confirmation_and_audits(
     assert changed_body["after"] == {"grade": "real_only"}
     assert len(changed_body["audits"]) == 2
     assert changed_body["audits"][-1]["before"]["grade"] == "synthetic_only"
+
+
+def test_authorization_sync_failure_leaves_local_grade_unchanged(
+    tmp_path: Path,
+) -> None:
+    import pytest
+    from urllib.error import URLError
+
+    from robot_data_studio.governance.common import GovernanceUnavailableError
+    from robot_data_studio.governance.delivery import DeliveryGovernanceService
+
+    _bind_provenance(tmp_path, "real")
+    service = ProjectService(_root(tmp_path))
+    project = service.create(str(SAMPLE))
+    delivery = DeliveryGovernanceService(service)
+    target = delivery.authorization_target(project.id)
+    calls: list[str] = []
+
+    def fail_sync(grade: str) -> None:
+        calls.append(grade)
+        raise URLError("main site unavailable")
+
+    with pytest.raises(GovernanceUnavailableError, match="synchronization failed"):
+        delivery.update_authorization(
+            project.id,
+            {
+                "grade": "synthetic_only",
+                "reason": "restrict to synthetic",
+                "confirmation": _confirmation(
+                    "change_delivery_authorization", target
+                ),
+            },
+            ADMIN_ACTOR,
+            sync_main_site=fail_sync,
+        )
+
+    assert calls == ["synthetic_only"]
+    current = delivery.get_authorization(project.id, ADMIN_ACTOR)
+    assert current["status"] == "not_recorded"
+    assert current["grade"] is None
+    assert current["audits"] == []
 
 
 def test_graded_authorization_denies_and_audits_data_access(
@@ -586,3 +705,35 @@ def test_delivery_package_blocks_missing_members_and_assembles_when_complete(
     assert persisted["status"] == "ready"
     assert persisted["package"] == body["package"]
     assert len(persisted["audits"]) == 1
+
+
+def test_budget_calibration_endpoint_returns_project_scoped_calibration(
+    tmp_path: Path,
+) -> None:
+    from robot_data_studio.governance.acceptance import AcceptanceRecordStore
+
+    _bind_provenance(tmp_path, "real")
+    client = _client(tmp_path)
+    project_id = _create_project(client)
+    store = AcceptanceRecordStore(_root(tmp_path))
+    store.create(
+        "acceptance-1",
+        "budget-calibration",
+        {
+            "project_id": project_id,
+            "status": "calibrated",
+            "calibration_version": "cal-1",
+            "error_margin": 0.12,
+        },
+    )
+
+    response = client.get(f"/api/projects/{project_id}/costs/budget-events")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["events"] == []
+    assert body["calibration"] == {
+        "status": "calibrated",
+        "calibration_version": "cal-1",
+        "error_margin": 0.12,
+    }

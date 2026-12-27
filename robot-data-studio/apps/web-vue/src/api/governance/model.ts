@@ -81,6 +81,18 @@ export function rerunModelVersion(
   })
 }
 
+export function runMultiModelBatch(
+  projectId: string,
+  payload: GovernanceWritePayload,
+  options: RequestOptions = {},
+) {
+  return request<Record<string, unknown>>(`${base(projectId)}/multi-model-runs`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal: options.signal,
+  })
+}
+
 export function getModels(projectId: string, options: RequestOptions = {}) {
   return request<Record<string, unknown>>(`${base(projectId)}/models`, {
     signal: options.signal,

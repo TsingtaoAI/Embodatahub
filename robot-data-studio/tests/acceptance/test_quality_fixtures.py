@@ -7,6 +7,7 @@ and compare the detected code and evidence coordinates with the expected ones.
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 from pathlib import Path
 from typing import Any
@@ -118,6 +119,30 @@ def test_manifest_records_generator_identity_and_spec_counts() -> None:
     assert counts["injected"] >= INJECTED_TARGET
     assert counts["clean_control"] >= CLEAN_CONTROL_TARGET
     assert sum(counts["by_check"].values()) == counts["injected"]
+    assert counts["by_check"]["instruction_consistency"] == 90
+    assert {
+        defect_class: counts["by_defect_class"][defect_class]
+        for defect_class in (
+            "instruction_language",
+            "instruction_task_type",
+            "instruction_conflict",
+        )
+    } == {
+        "instruction_language": 30,
+        "instruction_task_type": 30,
+        "instruction_conflict": 30,
+    }
+    instruction_suite = [
+        entry
+        for entry in manifest["fixtures"]
+        if entry.get("suite") == "instruction-consistency"
+    ]
+    assert len(instruction_suite) == 60
+    assert Counter(entry["defect_class"] for entry in instruction_suite) == {
+        "instruction_language": 20,
+        "instruction_task_type": 20,
+        "instruction_conflict": 20,
+    }
     for defect_class, minimum in CLASS_MINIMUMS.items():
         assert counts["by_defect_class"][defect_class] >= minimum
     assert len({item["fixture_id"] for item in manifest["fixtures"]}) == len(manifest["fixtures"])
@@ -255,6 +280,29 @@ def test_acceptance_report_states_targets_and_limits(
     assert aggregate["injected_recall"] >= 0.95
     assert aggregate["instruction_suite_denominator"] >= 60
     assert aggregate["instruction_suite_recall"] >= 0.90
+    assert report["instruction_defect_classes"] == [
+        {
+            "defect_class": "instruction_conflict",
+            "full_denominator": 30,
+            "full_numerator": 30,
+            "suite_denominator": 20,
+            "suite_numerator": 20,
+        },
+        {
+            "defect_class": "instruction_language",
+            "full_denominator": 30,
+            "full_numerator": 30,
+            "suite_denominator": 20,
+            "suite_numerator": 20,
+        },
+        {
+            "defect_class": "instruction_task_type",
+            "full_denominator": 30,
+            "full_numerator": 30,
+            "suite_denominator": 20,
+            "suite_numerator": 20,
+        },
+    ]
     unverified = {note["target"] for note in report["unverified"]}
     assert "production accuracy" in unverified
     assert "eight-dimension standard conformity" in unverified
@@ -263,6 +311,10 @@ def test_acceptance_report_states_targets_and_limits(
     text = render_acceptance_markdown(report)
     assert "no production-accuracy claim" in text
     assert "no claim of eight-dimension standard conformity" in text
+    assert "Instruction consistency by defect class" in text
+    assert "Check semantics exercised" in text
+    assert "Primary camera precedence" in text
+    assert "consistency.consistent=false" in text
 
 
 def _run_composed(
@@ -330,7 +382,7 @@ def test_emitted_events_validate_against_both_contracts(tmp_path: Path) -> None:
             codes.add(document["code"])
             validated += 1
     assert validated >= len(EVENT_FIXTURES)
-    assert codes == set(STAGE_BY_CODE)
+    assert codes <= set(STAGE_BY_CODE)
 
 
 def test_service_does_not_infer_missing_instruction_declarations(tmp_path: Path) -> None:

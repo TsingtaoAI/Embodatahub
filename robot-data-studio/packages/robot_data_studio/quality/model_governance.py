@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from robot_data_studio.audit import taxonomy
 
 NOT_APPLICABLE = "not_applicable"
 PRODUCER_KINDS = ("model", "deterministic")
@@ -607,13 +610,96 @@ class GateConfig:
     version: str
     thresholds: Mapping[str, float]
     review_types: tuple[str, ...]
+    review_selector_snapshot: tuple[Mapping[str, Any], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "version": self.version,
             "thresholds": dict(self.thresholds),
             "review_types": list(self.review_types),
+            "review_selector_snapshot": [
+                {**selector, "resolved": dict(selector["resolved"])}
+                for selector in self.review_selector_snapshot
+            ],
         }
+
+
+_REVIEW_TYPE_VALUE = re.compile(r"[a-z][a-z0-9_-]*\Z")
+_SEVERITY_ORDER = ("info", "warn", "error", "critical")
+
+
+def resolve_review_type_selectors(review_types: Sequence[str]) -> tuple[dict[str, Any], ...]:
+    """Parse review selectors and freeze their taxonomy-dependent mapping."""
+    if not isinstance(review_types, Sequence) or isinstance(review_types, (str, bytes)):
+        raise GateConfigurationError("review_types must be an array of strings")
+
+    resolved: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, raw in enumerate(review_types):
+        if not isinstance(raw, str) or not raw.strip():
+            raise GateConfigurationError(f"review_types[{index}] must be a non-empty string")
+        selector = raw.strip()
+        if selector in seen:
+            raise GateConfigurationError(f"review_types contains duplicate selector {selector!r}")
+        seen.add(selector)
+
+        if ":" in selector:
+            kind, value = selector.split(":", 1)
+            if not _REVIEW_TYPE_VALUE.fullmatch(value) or ":" in value:
+                raise GateConfigurationError(f"review_types[{index}] has an invalid selector value")
+            if kind == "event":
+                entry = taxonomy.CANONICAL_REGISTRY.get(value)
+                if entry is None:
+                    raise GateConfigurationError(
+                        f"review_types[{index}] references unknown canonical event code {value!r}"
+                    )
+                mapping = {
+                    "code": entry.code,
+                    "category": entry.category.value,
+                    "severity": entry.severity.value,
+                }
+            elif kind == "category":
+                if value not in {category.value for category in taxonomy.EventCategory}:
+                    raise GateConfigurationError(
+                        f"review_types[{index}] has unknown event category {value!r}"
+                    )
+                mapping = {"category": value}
+            elif kind == "severity":
+                if value not in _SEVERITY_ORDER:
+                    raise GateConfigurationError(
+                        f"review_types[{index}] has unknown event severity {value!r}"
+                    )
+                mapping = {
+                    "minimum_severity": value,
+                    "matched_severities": list(_SEVERITY_ORDER[_SEVERITY_ORDER.index(value) :]),
+                }
+            elif kind == "finding":
+                mapping = {"field": "finding.type", "equals": value}
+            elif kind == "mistake":
+                mapping = {"field": "label.mistake_type", "equals": value}
+            else:
+                raise GateConfigurationError(
+                    f"review_types[{index}] uses unsupported selector kind {kind!r}"
+                )
+        else:
+            kind = "bare"
+            value = selector
+            if not _REVIEW_TYPE_VALUE.fullmatch(value):
+                raise GateConfigurationError(f"review_types[{index}] contains unsupported characters")
+            mapping = {
+                "fields": ["finding.type", "event.code", "label.mistake_type"],
+                "equals": value,
+            }
+
+        resolved.append(
+            {
+                "selector": selector,
+                "kind": kind,
+                "value": value,
+                "resolved": mapping,
+            }
+        )
+    return tuple(resolved)
 
 
 @dataclass(frozen=True)
@@ -686,7 +772,32 @@ class GateConfigStore:
             isinstance(item, str) and item for item in review_types
         ):
             raise GateConfigurationError("review_types must be an array of strings")
-        return GateConfig(version, parsed, tuple(review_types))
+        expected_snapshot = resolve_review_type_selectors(review_types)
+        stored_snapshot = raw.get("review_selector_snapshot")
+        if stored_snapshot is None:
+            snapshot = expected_snapshot
+        else:
+            if not isinstance(stored_snapshot, list) or len(stored_snapshot) != len(expected_snapshot):
+                raise GateConfigurationError("review selector snapshot is corrupt")
+            snapshot_items: list[dict[str, Any]] = []
+            for stored, expected in zip(stored_snapshot, expected_snapshot, strict=True):
+                if not isinstance(stored, Mapping) or any(
+                    stored.get(key) != expected[key] for key in ("selector", "kind", "value")
+                ):
+                    raise GateConfigurationError("review selector snapshot does not match review_types")
+                mapping = stored.get("resolved")
+                if not isinstance(mapping, Mapping):
+                    raise GateConfigurationError("review selector mapping snapshot is corrupt")
+                snapshot_items.append(
+                    {
+                        "selector": expected["selector"],
+                        "kind": expected["kind"],
+                        "value": expected["value"],
+                        "resolved": dict(mapping),
+                    }
+                )
+            snapshot = tuple(snapshot_items)
+        return GateConfig(version, parsed, tuple(review_types), tuple(snapshot))
 
     def create(
         self,

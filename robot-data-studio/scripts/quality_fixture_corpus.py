@@ -1500,6 +1500,47 @@ def build_acceptance_report(
         if _expected_code(entry)
         in {finding.code for finding in _entry_findings(by_id[entry["fixture_id"]])}
     )
+    instruction_defect_classes = sorted(
+        {
+            entry["defect_class"]
+            for entry in injected
+            if entry["check_id"] == "instruction_consistency"
+        }
+    )
+    instruction_class_summary = []
+    for defect_class in instruction_defect_classes:
+        full_class = [
+            entry
+            for entry in injected
+            if entry["check_id"] == "instruction_consistency"
+            and entry["defect_class"] == defect_class
+        ]
+        suite_class = [entry for entry in suite if entry["defect_class"] == defect_class]
+        instruction_class_summary.append(
+            {
+                "defect_class": defect_class,
+                "full_denominator": len(full_class),
+                "full_numerator": sum(
+                    1
+                    for entry in full_class
+                    if _expected_code(entry)
+                    in {
+                        finding.code
+                        for finding in _entry_findings(by_id[entry["fixture_id"]])
+                    }
+                ),
+                "suite_denominator": len(suite_class),
+                "suite_numerator": sum(
+                    1
+                    for entry in suite_class
+                    if _expected_code(entry)
+                    in {
+                        finding.code
+                        for finding in _entry_findings(by_id[entry["fixture_id"]])
+                    }
+                ),
+            }
+        )
     aggregate = {
         "injected_denominator": len(injected),
         "injected_numerator": detected_total,
@@ -1553,6 +1594,7 @@ def build_acceptance_report(
         "checks": checks_summary,
         "clean_controls": clean_controls,
         "aggregate": aggregate,
+        "instruction_defect_classes": instruction_class_summary,
         "unverified": unverified,
     }
 
@@ -1661,6 +1703,29 @@ def render_acceptance_markdown(report: dict[str, Any]) -> str:
             control_rows,
         )
     )
+    lines.extend(
+        [
+            "",
+            "## Instruction consistency by defect class",
+            "",
+        ]
+    )
+    instruction_rows = [
+        [
+            f"`{summary['defect_class']}`",
+            str(summary["full_denominator"]),
+            str(summary["full_numerator"]),
+            str(summary["suite_denominator"]),
+            str(summary["suite_numerator"]),
+        ]
+        for summary in report["instruction_defect_classes"]
+    ]
+    lines.extend(
+        _markdown_table(
+            ["defect class", "full cases", "full detected", "suite cases", "suite detected"],
+            instruction_rows,
+        )
+    )
     aggregate = report["aggregate"]
     lines.extend(
         [
@@ -1677,6 +1742,36 @@ def render_acceptance_markdown(report: dict[str, Any]) -> str:
                 f"{aggregate['instruction_suite_denominator']} "
                 f"({aggregate['instruction_suite_recall']:.1%}), target at least 60 cases "
                 "and 90%."
+            ),
+            "",
+            "## Check semantics exercised",
+            "",
+            (
+                "- **Primary camera precedence**: explicit profile `primary_camera` override, "
+                "then dataset-declared `primary_camera`, otherwise `unconfigured`; an unmatched "
+                "declaration is never replaced by an arbitrary stream and the source is recorded "
+                "in `primary_camera_source`."
+            ),
+            (
+                "- **Motion evidence**: optical flow is estimated from decoded frames with "
+                "`source=decoded_frame_block_matching`, `flow_motion_threshold_px` and "
+                "`flow_minimum_coverage`; evidence records `status`, `sampled_pairs`, "
+                "`evaluated_vectors`, `expected_vectors`, `coverage`, `mean_magnitude_px`, "
+                "`moving_fraction`, `motion_detected` and `reason`. Missing or undecodable "
+                "frames yield `unavailable`/`indeterminate`; container metadata is never "
+                "motion evidence."
+            ),
+            (
+                "- **Stage aggregation**: enabled stages aggregate worst-first by `failed > "
+                "unavailable > indeterminate > unconfigured > skipped > review > passed` with "
+                "`status_counts` and reasons; `disabled` stages are excluded from the denominator "
+                "and only all-`passed` enabled results report `passed`."
+            ),
+            (
+                "- **Historical contradictions**: stored summaries whose stage status disagrees "
+                "with per-episode outcomes are flagged on read as `consistency.consistent=false` "
+                "with `stored_status`, `expected_status`, `status_counts` and `reasons`; stored "
+                "artifacts are not rewritten."
             ),
             "",
             "## Unverified and not claimed",

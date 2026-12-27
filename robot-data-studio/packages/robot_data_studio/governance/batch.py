@@ -31,6 +31,8 @@ from robot_data_studio.quality.batch_orchestration import (
     resume_batch,
 )
 
+from .batch_executor import ProjectBatchExecutor
+
 from .common import (
     GovernanceConflictError,
     GovernanceNotFoundError,
@@ -53,7 +55,18 @@ _ACTIVE_STATUSES = frozenset({"running"})
 class _NoopExecutor:
     """Honest default executor boundary: records pending without fabricating results."""
 
-    def submit(self, episode_id: str, *, attempt: int) -> EpisodeProcessingRecord | None:
+    mode = "unconfigured"
+
+    def submit(
+        self,
+        episode_id: str,
+        *,
+        attempt: int,
+        project_id: str,
+        execution_target: str | None,
+        target_version: str | None,
+        config_version: str | None = None,
+    ) -> EpisodeProcessingRecord | None:
         return None
 
 
@@ -61,6 +74,8 @@ class CreateBatchJobBody(GovernanceWritePayload):
     model_config = ConfigDict(extra="ignore")
 
     job_id: Any = None
+    execution_target: Any = None
+    target_version: Any = None
     episode_ids: Any = None
     episodes: Any = None
     config_version: Any = None
@@ -150,7 +165,7 @@ def _summary(state: BatchState) -> dict[str, Any]:
 class BatchGovernanceService:
     def __init__(self, projects: Any, *, executor: Any | None = None) -> None:
         self.projects = projects
-        self.executor = executor or _NoopExecutor()
+        self.executor = executor or ProjectBatchExecutor(projects)
 
     # ── paths and stores ───────────────────────────────────────────────
     def _project_dir(self, project_id: str) -> Path:
@@ -264,12 +279,16 @@ class BatchGovernanceService:
 
     def _state_payload(self, project_id: str, state: BatchState) -> dict[str, Any]:
         target = self.target(project_id, state.job.job_id)
+        configured = (
+            state.job.execution_target in {"cleaning", "labeling"}
+            and state.job.target_version is not None
+        )
         executor = {
-            "status": "unavailable",
-            "reason": (
-                "no production annotation executor is configured; unfinished "
-                "episodes remain pending until an execution boundary is supplied"
-            ),
+            "mode": self.executor.mode if configured else "unconfigured",
+            "status": "configured" if configured else "unavailable",
+            "reason": None if configured else "batch execution target is not configured",
+            "target": state.job.execution_target,
+            "target_version": state.job.target_version,
         }
         return {
             "status": state.job.status,
@@ -280,6 +299,7 @@ class BatchGovernanceService:
             "episode_ids": list(state.job.episode_ids),
             "records": [record.as_dict() for record in state.records],
             "completed_episode_ids": sorted(state.completed()),
+            "production_completed_episode_ids": sorted(state.production_completed()),
             "pending_episode_ids": list(state.pending()),
             "cost_total": state.cost_total(),
             "budget_acceptances": [
@@ -406,6 +426,14 @@ class BatchGovernanceService:
             )
         config_version = _text(body.config_version, "config_version")
         assert config_version is not None
+        execution_target = _text(body.execution_target, "execution_target")
+        if execution_target not in {"cleaning", "labeling"}:
+            raise GovernanceValidationError(
+                "execution_target must be cleaning or labeling",
+                field="execution_target",
+            )
+        target_version = _text(body.target_version, "target_version")
+        assert target_version is not None
         existing_ids = self._job_ids(project_id)
         job_id = provisional_job_id or f"batch-{uuid4_hex()}"
         while job_id in existing_ids:
@@ -430,6 +458,8 @@ class BatchGovernanceService:
                 project_id=project_id,
                 episode_ids=episode_ids_raw,
                 config_version=config_version,
+                execution_target=execution_target,
+                target_version=target_version,
                 priority=body.priority,
                 concurrency_limit=body.concurrency_limit,
                 active_count=active_count,
@@ -606,13 +636,25 @@ class BatchGovernanceService:
                     field="pending_estimates",
                     missing=missing,
                 )
-        before = _summary(state)
         at = utc_now()
         try:
             with project_lock(self._project_dir(project_id)):
+                state = self._load_state(project_id, identifier)
+                if state.job.status == "paused":
+                    raise GovernanceConflictError(
+                        "batch job is paused for budget; use the continue endpoint with an "
+                        "accepted estimate before resuming",
+                        conflicts=("paused",),
+                    )
+                before = _summary(state)
                 result = resume_batch(
                     state,
-                    executor=self.executor,
+                    executor=(
+                        self.executor
+                        if state.job.execution_target in {"cleaning", "labeling"}
+                        and state.job.target_version is not None
+                        else _NoopExecutor()
+                    ),
                     max_attempts=max_attempts_raw,
                     pending_estimates=estimates if budget is not None else None,
                     budget=budget,

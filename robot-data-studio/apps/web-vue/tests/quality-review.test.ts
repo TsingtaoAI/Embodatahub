@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   warmRecording: vi.fn(),
   runPipelineStream: vi.fn(),
   updateEpisodeDecision: vi.fn(),
+  getReviewAlerts: vi.fn().mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 }),
   getReportSignals: vi.fn(),
   getFilterDetail: vi.fn(),
   getNormalizedEvents: vi.fn().mockResolvedValue([]),
@@ -689,6 +690,68 @@ test('event load failure does not block review and failed sync shows a warning',
   expect(refreshed.textContent).toContain(translations.en.review.syncFailedTitle)
   expect(refreshed.textContent).toContain('main site down')
   expect(refreshed.textContent).toContain('local trace kept')
+  app.unmount()
+  host.remove()
+})
+
+test('review refusal shows the server reason and leaves the review unchanged', async () => {
+  const { host, app } = await mountReviewPage({
+    decisionImpl: async () => {
+      throw new Error('authenticated actor required')
+    },
+  })
+  const panel = host.querySelector('.review-panel')!
+  const reject = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.review.reject,
+  )!
+  reject.click()
+  await waitForUpdates()
+  expect(host.textContent).toContain('Review was not saved')
+  expect(host.textContent).toContain('authenticated actor required')
+  expect(panel.textContent).toContain(translations.en.review.verify)
+  expect(panel.textContent).toContain(translations.en.review.reject)
+  expect(panel.textContent).not.toContain(translations.en.review.stageRejected)
+  app.unmount()
+  host.remove()
+})
+
+test('loads and displays persisted project review refusal alerts', async () => {
+  api.getReviewAlerts.mockResolvedValue({
+    items: [
+      {
+        episode_index: 1,
+        attempted_action: 'approve',
+        reason: 'authenticated actor required',
+        actor: { anonymous: true },
+        at: '2026-01-02T00:00:00Z',
+        alert_type: 'unauthenticated_review_write',
+        status: 'open',
+      },
+    ],
+    total: 1,
+    limit: 100,
+    offset: 0,
+  })
+  const { host, app } = await mountReviewPage()
+  expect(api.getReviewAlerts).toHaveBeenCalledWith('project')
+  expect(host.textContent).toContain('Review refusal alerts')
+  expect(host.textContent).toContain('Episode 2: approve')
+  expect(host.textContent).toContain('authenticated actor required')
+  app.unmount()
+  host.remove()
+})
+
+test('successful review displays the actor and timestamp returned by the API', async () => {
+  const { host, app } = await mountReviewPage()
+  const verify = [...host.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === translations.en.review.verify,
+  )!
+  verify.click()
+  await waitForUpdates()
+  expect(host.querySelector('.review-panel')?.textContent).toContain('Reviewer')
+  expect(host.querySelector('.review-panel')?.textContent).toContain(
+    new Date('2026-01-02T00:00:00Z').toLocaleString(),
+  )
   app.unmount()
   host.remove()
 })

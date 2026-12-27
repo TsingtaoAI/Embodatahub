@@ -74,6 +74,8 @@ class CheckIdentity:
     dictionary_id: str | None = None
     dictionary_version: str | None = None
     dictionary_digest: str | None = None
+    primary_camera: str | None = None
+    primary_camera_source: str | None = None
 
     def __post_init__(self) -> None:
         validate_dictionary_reference(
@@ -102,6 +104,10 @@ def profile_snapshot_payload(identity: CheckIdentity) -> dict[str, object]:
                 "dictionary_digest": identity.dictionary_digest,
             }
         )
+    if identity.primary_camera is not None:
+        payload["primary_camera"] = identity.primary_camera
+    if identity.primary_camera_source is not None:
+        payload["primary_camera_source"] = identity.primary_camera_source
     return payload
 
 
@@ -115,6 +121,7 @@ class CheckResult:
     coverage: CheckCoverage
     limitations: tuple[str, ...] = ()
     event_ids: tuple[str, ...] = ()
+    motion_evidence: dict[str, object] | None = None
 
     def __post_init__(self) -> None:
         if self.check_id not in (

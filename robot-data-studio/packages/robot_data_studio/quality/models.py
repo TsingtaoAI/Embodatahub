@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from robot_data_studio.identity import Actor
+from .filter_models import EpisodeFilterStageStatus
 
 CleaningStatus = Literal["passed", "review", "excluded", "unscored"]
 DecisionSource = Literal["auto", "manual"]
@@ -284,6 +285,7 @@ class StageDecision(BaseModel):
     at: datetime
     note: str | None = None
     basis_event_ids: list[str] = Field(default_factory=list)
+    resolution_refs: list[str] = Field(default_factory=list)
     basis_events: list[ReviewBasisEvent] = Field(default_factory=list)
     producer_snapshots: list[ReviewProducerSnapshot] = Field(default_factory=list)
     vlm_snapshot: ReviewVlmSnapshot | None = None
@@ -385,10 +387,14 @@ class EpisodeQualityResult(BaseModel):
     execution_factors: ExecutionFactors | None = None
     fidelity: EpisodeFidelity | None = None
     reference_only_factors: list[FidelityScoredFactor] = Field(default_factory=list)
+    result_version: str | None = None
+    filter_stage_status: dict[str, EpisodeFilterStageStatus] = Field(default_factory=dict)
     updated_at: datetime
 
     @model_validator(mode="after")
     def populate_compatible_scores(self) -> EpisodeQualityResult:
+        if self.result_version is None:
+            self.result_version = self.updated_at.isoformat()
         if self.data_quality_score is None and self.score is not None:
             self.data_quality_score = self.score
         elif self.score is None and self.data_quality_score is not None:
@@ -408,6 +414,13 @@ class EpisodeDecisionResponse(EpisodeQualityResult):
     review_sync: ReviewSyncResult
 
 
+class CleaningStageSummary(BaseModel):
+    status: str
+    episode_count: int
+    status_counts: dict[str, int]
+    reasons: list[str] = Field(default_factory=list)
+
+
 class CleaningSummary(BaseModel):
     total: int
     passed_count: int
@@ -420,6 +433,7 @@ class CleaningSummary(BaseModel):
     requires_rerun: bool = False
     previous_scorer_version: str | None = None
     total_cost: float = 0.0
+    stage_statuses: dict[str, CleaningStageSummary] = Field(default_factory=dict)
 
     @computed_field
     @property
@@ -443,6 +457,7 @@ class EpisodeDecisionRequest(BaseModel):
     action: ReviewAction | None = None
     note: str | None = None
     basis_event_ids: list[str] | None = None
+    resolution_refs: list[str] | None = None
 
     @model_validator(mode="after")
     def require_exactly_one_intent(self) -> EpisodeDecisionRequest:

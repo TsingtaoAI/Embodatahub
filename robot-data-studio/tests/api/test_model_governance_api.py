@@ -54,6 +54,7 @@ def _run(
         "run_id": run_id,
         "package_id": package_id or f"pkg-{run_id}",
         "binding": binding or _model_binding(),
+        "producer_versions": {"operator": {"manifest_version": "1.0.0"}},
         "episode_ids": episodes or ["ep-1", "ep-2"],
         "cost": cost,
         "items": items
@@ -136,6 +137,40 @@ def _bind_golden(project_dir: Path, corpus_id: str = "golden", version: str = "v
         ),
         encoding="utf-8",
     )
+
+
+def _record_gate_verdict(
+    tmp_path: Path,
+    project_id: str,
+    candidate_version: str,
+    *,
+    status: str = "passed",
+    corpus_status: str = "available",
+    candidate_run_id: str | None = None,
+) -> None:
+    path = (
+        _project_dir(tmp_path, project_id)
+        / "governance"
+        / "model-governance"
+        / "gates.json"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+        "schema_version": 1,
+        "gates": [],
+        "audits": [],
+    }
+    document["gates"].append(
+        {
+            "gate_id": f"gate-{candidate_version}",
+            "candidate_version": candidate_version,
+            "candidate_run_id": candidate_run_id,
+            "status": status,
+            "corpus_status": corpus_status,
+            "reason": "candidate metric regressed" if status != "passed" else None,
+        }
+    )
+    path.write_text(json.dumps(document), encoding="utf-8")
 
 
 # ── 3.1 runs and comparisons ────────────────────────────────────────────
@@ -320,6 +355,7 @@ def test_register_deprecate_and_rollback_lifecycle_with_audit(
     assert empty.status_code == 200
     assert empty.json()["status"] == "not_recorded"
 
+    _record_gate_verdict(tmp_path, project_id, "m1")
     registered = _write(
         client,
         models_url,
@@ -340,6 +376,7 @@ def test_register_deprecate_and_rollback_lifecycle_with_audit(
     assert body["lifecycle"]["audits"][0]["action"] == "register_model_version"
 
     for version in ("m2", "m3"):
+        _record_gate_verdict(tmp_path, project_id, version)
         response = _write(
             client,
             models_url,
@@ -369,6 +406,7 @@ def test_register_deprecate_and_rollback_lifecycle_with_audit(
     assert dep_body["audit"]["after"]["active_version"] == "m2"
 
     rollback_target = f"{project_id}/model-governance/models/vlm-a"
+    _record_gate_verdict(tmp_path, project_id, "m1")
     rolled = _write(
         client,
         f"{models_url}/vlm-a/rollback",
@@ -429,6 +467,12 @@ def test_rerun_reuses_recorded_versions_and_rejects_deprecated(
             )
         ],
     )
+    _record_gate_verdict(
+        tmp_path,
+        project_id,
+        "m1",
+        candidate_run_id="run-src",
+    )
     rerun_url = f"/api/projects/{project_id}/model-governance/reruns"
     rerun_target = f"{project_id}/model-governance/reruns"
 
@@ -455,6 +499,7 @@ def test_rerun_reuses_recorded_versions_and_rejects_deprecated(
 
     models_url = f"/api/projects/{project_id}/model-governance/models"
     models_target = f"{project_id}/model-governance/models"
+    _record_gate_verdict(tmp_path, project_id, "m1")
     assert (
         _write(
             client,
@@ -574,6 +619,92 @@ def test_regression_gate_passes_blocks_and_reports_missing_golden(
     assert missing_confirmation.status_code == 422
 
 
+def test_model_and_prompt_activation_require_passing_frozen_gate(
+    tmp_path: Path,
+) -> None:
+    client = _client(tmp_path)
+    project_id = _create_project(client)
+    project_dir = _project_dir(tmp_path, project_id)
+    _freeze_golden(project_dir)
+    _bind_golden(project_dir)
+    gate_url = f"/api/projects/{project_id}/model-governance/gate"
+    gate_target = f"{project_id}/model-governance/gate"
+
+    passed = _write(
+        client,
+        gate_url,
+        action="evaluate_regression_gate",
+        target=gate_target,
+        extra={
+            "baseline_metrics": {"subgoal_agreement": 0.9},
+            "candidate_metrics": {"subgoal_agreement": 0.9},
+            "thresholds": {"subgoal_agreement": 0.1},
+            "baseline_version": "m0",
+            "candidate_version": "m1",
+        },
+    )
+    assert passed.json()["status"] == "passed"
+    models_url = f"/api/projects/{project_id}/model-governance/models"
+    registered = _write(
+        client,
+        models_url,
+        action="register_model_version",
+        target=f"{project_id}/model-governance/models",
+        extra={"model": "vlm-a", "version": "m1"},
+    )
+    assert registered.status_code == 201, registered.text
+
+    prompts_url = f"/api/projects/{project_id}/prompt-templates"
+    prompt_gate = _write(
+        client,
+        gate_url,
+        action="evaluate_regression_gate",
+        target=gate_target,
+        extra={
+            "baseline_metrics": {"subgoal_agreement": 0.9},
+            "candidate_metrics": {"subgoal_agreement": 0.9},
+            "thresholds": {"subgoal_agreement": 0.1},
+            "baseline_version": "prompt-0.9.0",
+            "candidate_version": "1.0.0",
+        },
+    )
+    assert prompt_gate.json()["status"] == "passed"
+    prompt = client.post(
+        prompts_url,
+        json={"template_id": "label-vlm", "version": "1.0.0", "content": "prompt v1"},
+    )
+    assert prompt.status_code == 201, prompt.text
+    activated = client.post(f"{prompts_url}/label-vlm/versions/1.0.0/activate")
+    assert activated.status_code == 200, activated.text
+    assert activated.json()["status"] == "active"
+
+    failed_gate = _write(
+        client,
+        gate_url,
+        action="evaluate_regression_gate",
+        target=gate_target,
+        extra={
+            "baseline_metrics": {"subgoal_agreement": 0.9},
+            "candidate_metrics": {"subgoal_agreement": 0.5},
+            "thresholds": {"subgoal_agreement": 0.1},
+            "baseline_version": "m1",
+            "candidate_version": "1.1.0",
+        },
+    )
+    assert failed_gate.json()["status"] == "blocked"
+    prompt = client.post(
+        prompts_url,
+        json={"template_id": "label-vlm", "version": "1.1.0", "content": "prompt v2"},
+    )
+    assert prompt.status_code == 201, prompt.text
+    blocked = client.post(f"{prompts_url}/label-vlm/versions/1.1.0/activate")
+    assert blocked.status_code == 409, blocked.text
+    assert client.get(f"{prompts_url}/label-vlm/versions/1.1.0").json()["status"] == "registered"
+
+    missing = client.post(f"{prompts_url}/label-vlm/versions/1.2.0/activate")
+    assert missing.status_code == 409, missing.text
+
+
 # ── 6.1 gate configuration versions ────────────────────────────────────
 def test_gate_config_versions_validation_rollback_and_history(
     tmp_path: Path,
@@ -638,7 +769,8 @@ def test_gate_config_versions_validation_rollback_and_history(
             "review_types": ["Bad Type"],
         },
     )
-    assert invalid_type.status_code == 422, invalid_type.text
+    assert invalid_type.status_code == 400, invalid_type.text
+    assert client.get(config_url).json()["current"]["version"] == "v1"
 
     duplicate = _write(
         client,

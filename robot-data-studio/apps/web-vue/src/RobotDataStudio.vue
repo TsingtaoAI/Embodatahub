@@ -42,9 +42,15 @@
             :saving="vlm.save.isPending.value"
             :dirty="vlm.dirty.value"
             :error="vlm.save.error.value?.message ?? vlm.query.error.value?.message ?? null"
+            :prompt-versions="promptTemplates.versions.value"
+            :prompt-loading="promptTemplates.query.isLoading.value"
+            :prompt-busy="promptTemplates.busy.value"
+            :prompt-error="promptTemplates.error.value"
             @update="vlm.update"
             @save="vlm.saveChanges"
             @discard="vlm.discardChanges"
+            @register-prompt="promptTemplates.register"
+            @set-prompt-active="promptTemplates.setActive"
           />
           <BenefitPage v-else-if="page === 'benefit'" :copy="copy" :project-id="project?.id ?? null" />
           <TrainingPage v-else-if="page === 'training'" :copy="copy" :project-id="project?.id ?? null" />
@@ -85,6 +91,7 @@ import type { Project } from './api'
 import { useLanguage } from './composables/useLanguage'
 import { configureApiBase } from './api/client'
 import { useVlmSettings } from './composables/useVlmSettings'
+import { usePromptTemplates } from './composables/usePromptTemplates'
 import FieldMapPage from './pages/FieldMapPage.vue'
 import ImportPage from './pages/ImportPage.vue'
 import ScanPage from './pages/ScanPage.vue'
@@ -136,6 +143,7 @@ watch(() => props.language, (value) => {
 })
 const vlmActive = computed(() => page.value === 'vlm')
 const vlm = useVlmSettings(project, vlmActive)
+const promptTemplates = usePromptTemplates(project, vlmActive)
 const navigation = computed(() => [
   { key: 'quality', label: copy.value.topbar.qualityInspection },
   { key: 'vlm', label: copy.value.topbar.vlmSettings },

@@ -27,6 +27,7 @@ from robot_data_studio.labeling.generator import (
 from robot_data_studio.labeling.instructions import InstructionDeclaration, SemanticVerdict
 from robot_data_studio.labeling.models import EvidenceRef, ProducerDeclaration, Recovery
 from robot_data_studio.quality.cost import extract_token_usage, normalize_provider_response
+from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.models import VlmSettings
 from robot_data_studio.quality.vlm import VlmTaskSuccessEvaluator
 
@@ -47,6 +48,10 @@ class LabelTimelineSemanticResult:
     score: tuple[float, str] | None = None
     token_usage: Mapping[str, int] | None = None
     image_count: int | None = None
+    object_states: tuple[Mapping[str, Any], ...] | None = None
+    target_frames: tuple[Mapping[str, Any], ...] | None = None
+    prompt_binding: Mapping[str, str] | None = None
+    prompt_content: str | None = None
 
     @classmethod
     def unavailable(cls, reason: str) -> LabelTimelineSemanticResult:
@@ -78,6 +83,10 @@ class LabelTimelineVlmAdapter:
         anchors: Sequence[StageAnchor],
         frames: Sequence[TrajectoryFrame],
         declarations: Sequence[InstructionDeclaration],
+        dense_scopes: Sequence[str] = (),
+        window_context: Mapping[str, Any] | None = None,
+        sampling_offset_seconds: float = 0.0,
+        field_rules: FieldRuleProfile | None = None,
     ) -> None:
         self._reader = reader
         self._episode_index = episode_index
@@ -85,6 +94,10 @@ class LabelTimelineVlmAdapter:
         self._anchors = anchors
         self._frames = frames
         self._declarations = declarations
+        self._dense_scopes = frozenset(dense_scopes)
+        self._window_context = dict(window_context) if window_context is not None else None
+        self._sampling_offset_seconds = sampling_offset_seconds
+        self._field_rules = field_rules
         self._last_token_usage: Mapping[str, int] | None = None
         self._last_image_count: int | None = None
 
@@ -99,6 +112,11 @@ class LabelTimelineVlmAdapter:
             parsed = self._parse_response(response_text)
         except Exception as error:  # noqa: BLE001 - provider failures must be explicit
             return LabelTimelineSemanticResult.unavailable(f"vlm provider failed: {error}")
+        try:
+            object_states = self._dense_items(parsed, "object_states")
+            target_frames = self._dense_items(parsed, "target_frames")
+        except (TypeError, ValueError) as error:
+            return LabelTimelineSemanticResult.unavailable(str(error))
         return LabelTimelineSemanticResult(
             available=True,
             reason=None,
@@ -109,8 +127,21 @@ class LabelTimelineVlmAdapter:
             score=self._score(parsed),
             token_usage=self._last_token_usage,
             image_count=self._last_image_count,
+            object_states=object_states,
+            target_frames=target_frames,
         )
 
+    def _dense_items(
+        self, parsed: Mapping[str, Any], field: str
+    ) -> tuple[Mapping[str, Any], ...] | None:
+        if field not in self._dense_scopes:
+            return None
+        raw_items = parsed.get(field)
+        if not isinstance(raw_items, list):
+            raise ValueError(f"VLM response is missing requested dense field {field}")
+        if any(not isinstance(item, Mapping) for item in raw_items):
+            raise ValueError(f"VLM response contains an invalid {field} item")
+        return tuple(dict(item) for item in raw_items)
 
     def _availability_blocker(self) -> str | None:
         if not self._settings.enabled:
@@ -127,13 +158,19 @@ class LabelTimelineVlmAdapter:
             return "OPENAI_API_KEY is not configured"
         return None
 
+    def availability_reason(self) -> str | None:
+        """Return why the configured provider cannot make a production request."""
+        return self._availability_blocker()
+
     def _producer(self) -> ProducerDeclaration:
         prompt_version = hashlib.sha256(self._settings.prompt.encode("utf-8")).hexdigest()[:16]
         return ProducerDeclaration(
             name="label-timeline-vlm",
             kind="model",
             inputs=("frame", "observation.state", "stage_anchors", "instructions"),
-            output="stage_names/instruction_verdicts/mistakes/execution_score",
+            output="stage_names/instruction_verdicts/mistakes/execution_score"
+            + ("/object_states" if "object_states" in self._dense_scopes else "")
+            + ("/target_frames" if "target_frames" in self._dense_scopes else ""),
             confidence_semantics="model confidence reported for each annotation",
             source="project-vlm-settings",
             model=self._settings.model,
@@ -161,56 +198,89 @@ class LabelTimelineVlmAdapter:
             for declaration in self._declarations
         ]
         frame_count = len(self._frames)
-        return json.dumps(
-            {
+        schema: dict[str, Any] = {
+            "stage_names": [
+                {
+                    "start_frame": 0,
+                    "end_frame": 1,
+                    "name": "short_stage_name",
+                    "confidence": 0.9,
+                    "reason": "why this name fits the confirmed interval",
+                }
+            ],
+            "instruction_verdicts": [
+                {
+                    "reference": "task-0",
+                    "verdict": "match | partial_match | mismatch",
+                    "confidence": 0.9,
+                    "reason": "brief evidence-based explanation",
+                    "start_frame": 0,
+                    "end_frame": 1,
+                }
+            ],
+            "mistakes": [
+                {
+                    "type": "drop | slip | missed_grasp | ineffective_attempt | "
+                    "repeated_attempt | collision",
+                    "start_frame": 0,
+                    "end_frame": 1,
+                    "confidence": 0.9,
+                    "reason": "observable evidence",
+                    "recovery_start_frame": 1,
+                    "recovery_end_frame": 2,
+                }
+            ],
+            "execution_score": {"value": 0.9, "reason": "brief explanation"},
+        }
+        if "object_states" in self._dense_scopes:
+            schema["object_states"] = [
+                {
+                    "object_id": "stable_episode_object_id",
+                    "category": "grasp_target | placement_location | operated_object",
+                    "transitions": [
+                        {
+                            "from_state": "visible state before",
+                            "to_state": "visible state after",
+                            "start_frame": 0,
+                            "end_frame": 1,
+                            "confidence": 0.8,
+                            "reason": "visible evidence for the transition",
+                        }
+                    ],
+                }
+            ]
+        if "target_frames" in self._dense_scopes:
+            schema["target_frames"] = [
+                {
+                    "object_id": "stable_episode_object_id",
+                    "kind": "first_target | final_result",
+                    "status": "recorded | unavailable",
+                    "frame": 0,
+                    "confidence": 0.8,
+                    "reason": "visible evidence or why the frame is unavailable",
+                }
+            ]
+        prompt: dict[str, Any] = {
                 "instruction": self._settings.prompt,
                 "stage_anchors": anchors,
                 "instructions": instructions,
                 "frame_count": frame_count,
-                "schema": {
-                    "stage_names": [
-                        {
-                            "start_frame": 0,
-                            "end_frame": 1,
-                            "name": "short_stage_name",
-                            "confidence": 0.9,
-                            "reason": "why this name fits the confirmed interval",
-                        }
-                    ],
-                    "instruction_verdicts": [
-                        {
-                            "reference": "task-0",
-                            "verdict": "match | partial_match | mismatch",
-                            "confidence": 0.9,
-                            "reason": "brief evidence-based explanation",
-                            "start_frame": 0,
-                            "end_frame": 1,
-                        }
-                    ],
-                    "mistakes": [
-                        {
-                            "type": "drop | slip | missed_grasp | ineffective_attempt | "
-                            "repeated_attempt | collision",
-                            "start_frame": 0,
-                            "end_frame": 1,
-                            "confidence": 0.9,
-                            "reason": "observable evidence",
-                            "recovery_start_frame": 1,
-                            "recovery_end_frame": 2,
-                        }
-                    ],
-                    "execution_score": {"value": 0.9, "reason": "brief explanation"},
-                },
+                "schema": schema,
                 "rules": [
                     "Only name stages whose start_frame and end_frame exactly match a supplied anchor.",
                     "Do not invent stage boundaries, mistakes, recovery intervals or scores.",
-                    "Omit a field when there is no supporting visual evidence.",
+                    "Omit non-dense fields when there is no supporting visual evidence.",
+                    "Return an array for every requested dense scope; use an empty array when none is supported.",
                     "Use only declared language and task type metadata; do not infer them from text.",
                     "Return JSON only.",
                 ],
-            },
-            ensure_ascii=False,
-        )
+            }
+        if self._window_context is not None:
+            prompt["window"] = self._window_context
+            prompt["rules"].append(
+                "All frame and time coordinates in the response must be local to this window."
+            )
+        return json.dumps(prompt, ensure_ascii=False)
 
     def _call_provider(self) -> str:
         evaluator = VlmTaskSuccessEvaluator()
@@ -252,7 +322,14 @@ class LabelTimelineVlmAdapter:
         evaluator: VlmTaskSuccessEvaluator,
     ) -> str:
         api_key = self._settings.api_key or os.environ.get("OPENAI_API_KEY")
-        sample_times = evaluator._keyframe_times(list(self._frames), self._settings.sample_frames)
+        sample_times = [
+            timestamp + self._sampling_offset_seconds
+            for timestamp in evaluator._keyframe_times(
+                list(self._frames),
+                self._settings.sample_frames,
+                field_rules=self._field_rules,
+            )
+        ]
         sampled = evaluator._sample_video_frames(
             video_path,
             duration_seconds,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,6 +24,8 @@ from robot_data_studio.quality import (
     diff_annotation_versions,
     evaluate_regression_gate,
 )
+from robot_data_studio.quality.model_governance import resolve_review_type_selectors
+from robot_data_studio.governance.model import ModelGovernanceService
 
 
 def _model_binding(**overrides: Any) -> Any:
@@ -44,6 +48,159 @@ def _result(binding: Any, *, items: dict[str, dict[str, Any]], cost: float) -> M
         items=items,
         cost=cost,
     )
+
+
+class _RerunProjects:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.executions: list[tuple[int, str]] = []
+
+    def project_artifact_dir(self, project_id: str) -> Path:
+        return self.root / "projects" / project_id
+
+    def produce_label_timeline(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        execution_binding: dict[str, Any],
+        publish_current: bool,
+    ) -> Any:
+        model = execution_binding["model"]
+        self.executions.append((episode_index, model))
+        if model == "vlm-fail":
+            raise ValueError("provider rejected model")
+        timeline = {"outcome": {"status": "success"}, "subgoals": [{"id": "s1"}]}
+        return SimpleNamespace(
+            timeline=timeline,
+            reference=f"labels/ep-{episode_index}.json",
+            label_version=f"label-v{episode_index}",
+            artifact={"producer_versions": {"operator": {"manifest_version": "2.0.0"}}},
+            cost_entry={"cost": 0.25, "cost_source": "measured"},
+        )
+
+    def episode_cost_entry(self, project_id: str, episode_index: int) -> dict[str, Any]:
+        return {"cost": 0.25, "cost_source": "measured"}
+
+
+def _write_governance_runs(root: Path, project_id: str, runs: list[dict[str, Any]]) -> None:
+    path = root / "projects" / project_id / "governance" / "model-governance" / "runs.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"runs": {run["run_id"]: run for run in runs}}), encoding="utf-8")
+    path.with_name("gates.json").write_text(
+        json.dumps(
+            {
+                "gates": [
+                    {
+                        "gate_id": f"gate-{run['run_id']}",
+                        "candidate_run_id": run["run_id"],
+                        "status": "passed",
+                        "corpus_status": "available",
+                        "config_version": "gate-v1",
+                    }
+                    for run in runs
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_model_rerun_executes_each_episode_and_records_lineage_cost_and_errors(
+    tmp_path: Path,
+) -> None:
+    projects = _RerunProjects(tmp_path)
+    service = ModelGovernanceService(projects)
+    source_runs = [
+        {
+            "run_id": "source-ok",
+            "package_id": "pkg-ok",
+            "binding": _model_binding().as_dict(),
+            "episode_ids": ["ep-1", "ep-2"],
+            "items": {},
+            "metrics": {},
+            "cost": 1.0,
+            "producer_versions": {"operator": {"manifest_version": "1.0.0"}},
+        }
+    ]
+    _write_governance_runs(tmp_path, "project-a", source_runs)
+    result = service.rerun(
+        "project-a",
+        {
+            "confirmation": {
+                "action": "rerun_model_version",
+                "target": "project-a/model-governance/reruns",
+                "acknowledged": True,
+            },
+            "reason": "verify real rerun",
+            "source_run_id": "source-ok",
+        },
+        "tester",
+    )
+
+    run = result["run"]
+    assert projects.executions == [(1, "vlm-a"), (2, "vlm-a")]
+    assert run["items"]["ep-1"]["timeline_ref"] == "labels/ep-1.json"
+    assert run["metrics"]["completed_episode_rate"] == 1.0
+    assert run["cost"] == 0.5
+    assert run["executor_mode"] == "production"
+    assert run["parent_run_id"] == "source-ok"
+    assert run["rerun"]["input_episode_ids"] == ["ep-1", "ep-2"]
+
+
+def test_multi_model_execution_shares_snapshot_and_keeps_per_model_failure(
+    tmp_path: Path,
+) -> None:
+    projects = _RerunProjects(tmp_path)
+    service = ModelGovernanceService(projects)
+    first_binding = _model_binding(model="vlm-ok").as_dict()
+    failed_binding = _model_binding(model="vlm-fail").as_dict()
+    _write_governance_runs(
+        tmp_path,
+        "project-a",
+        [
+            {
+                "run_id": "source-ok",
+                "package_id": "pkg-ok",
+                "binding": first_binding,
+                "episode_ids": ["ep-1", "ep-2"],
+                "items": {},
+                "metrics": {},
+                "cost": 1.0,
+                "producer_versions": {"operator": {"manifest_version": "1.0.0"}},
+            },
+            {
+                "run_id": "source-fail",
+                "package_id": "pkg-fail",
+                "binding": failed_binding,
+                "episode_ids": ["ep-1", "ep-2"],
+                "items": {},
+                "metrics": {},
+                "cost": 1.0,
+                "producer_versions": {"operator": {"manifest_version": "1.0.0"}},
+            },
+        ],
+    )
+
+    result = service.run_multi_model_batch(
+        "project-a",
+        {
+            "confirmation": {
+                "action": "run_multi_model_batch",
+                "target": "project-a/model-governance/multi-model-runs",
+                "acknowledged": True,
+            },
+            "reason": "compare models",
+            "source_run_ids": ["source-ok", "source-fail"],
+        },
+        "tester",
+    )
+
+    assert result["input_snapshot"]["episode_ids"] == ["ep-1", "ep-2"]
+    assert result["input_snapshot"]["snapshot_id"]
+    assert [entry["status"] for entry in result["model_results"]] == ["completed", "failed"]
+    assert result["model_results"][1]["errors"][0]["error"] == "provider rejected model"
+    assert projects.executions == [(1, "vlm-ok"), (2, "vlm-ok"), (1, "vlm-fail"), (2, "vlm-fail")]
 
 
 def test_model_binding_requires_complete_versions() -> None:
@@ -274,6 +431,104 @@ def test_gate_config_versioning_and_rollback_preserve_history(tmp_path: Path) ->
         "update",
         "rollback",
     ]
+
+
+def test_review_type_selectors_are_resolved_and_versioned(tmp_path: Path) -> None:
+    selectors = resolve_review_type_selectors(
+        [
+            "event:action_jump",
+            "category:recording_fault",
+            "severity:error",
+            "finding:pose_jump",
+            "mistake:contact",
+            "slip",
+        ]
+    )
+    by_token = {selector["selector"]: selector for selector in selectors}
+    assert by_token["event:action_jump"]["resolved"] == {
+        "code": "action_jump",
+        "category": "data_quality",
+        "severity": "warn",
+    }
+    assert by_token["category:recording_fault"]["resolved"] == {
+        "category": "recording_fault"
+    }
+    assert by_token["severity:error"]["resolved"]["matched_severities"] == [
+        "error",
+        "critical",
+    ]
+    assert by_token["finding:pose_jump"]["resolved"] == {
+        "field": "finding.type",
+        "equals": "pose_jump",
+    }
+    assert by_token["mistake:contact"]["resolved"] == {
+        "field": "label.mistake_type",
+        "equals": "contact",
+    }
+    assert by_token["slip"]["resolved"]["fields"] == [
+        "finding.type",
+        "event.code",
+        "label.mistake_type",
+    ]
+
+    store = GateConfigStore(tmp_path)
+    created = store.create(
+        "project-1",
+        version="g1",
+        thresholds={"mistake_recall": 0.9},
+        review_types=["event:action_jump", "severity:error", "slip"],
+        actor="alice",
+        at="2026-01-01T00:00:00Z",
+        reason="initial",
+    )
+    assert created.as_dict()["review_selector_snapshot"] == [
+        by_token["event:action_jump"],
+        by_token["severity:error"],
+        by_token["slip"],
+    ]
+    assert store.current("project-1").as_dict() == created.as_dict()
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "event:unknown_code",
+        "category:unknown_category",
+        "severity:urgent",
+        "finding:",
+        "mistake:bad value",
+        "unknown:value",
+    ],
+)
+def test_invalid_review_selector_keeps_previous_gate_version(
+    tmp_path: Path, selector: str
+) -> None:
+    store = GateConfigStore(tmp_path)
+    store.create(
+        "project-1",
+        version="g1",
+        thresholds={"mistake_recall": 0.9},
+        review_types=["contact"],
+        actor="alice",
+        at="2026-01-01T00:00:00Z",
+        reason="initial",
+    )
+    path = tmp_path / "gate-configs" / "project-1.json"
+    original = path.read_text(encoding="utf-8")
+
+    with pytest.raises(GateConfigurationError):
+        store.update(
+            "project-1",
+            version="g2",
+            thresholds={"mistake_recall": 0.95},
+            review_types=[selector],
+            actor="bob",
+            at="2026-01-02T00:00:00Z",
+            reason="invalid selector",
+        )
+
+    assert store.current("project-1").version == "g1"
+    assert path.read_text(encoding="utf-8") == original
     with pytest.raises(GateConfigurationError, match="not retained"):
         store.rollback(
             "project-1",

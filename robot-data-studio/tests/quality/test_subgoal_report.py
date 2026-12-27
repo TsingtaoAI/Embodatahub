@@ -146,6 +146,9 @@ def test_report_aggregates_evaluated_subgoals_and_preserves_evidence() -> None:
     assert report.total_subgoals == 3
     assert report.evaluated_subgoals == 2
     assert report.unevaluated_subgoals == ["grasp"]
+    assert report.aggregate_coverage == pytest.approx(1.0)
+    assert report.aggregate_validation_rate == pytest.approx(1.0)
+    assert report.aggregate_confidence == pytest.approx(0.75)
     assert report.completion_status_counts == {
         "achieved": 1,
         "failed": 1,
@@ -163,6 +166,8 @@ def test_report_aggregates_evaluated_subgoals_and_preserves_evidence() -> None:
     assert reach.completion_status == "achieved"
     assert reach.evaluated is True
     assert reach.execution_quality_status == "available"
+    assert reach.coverage == 1.0
+    assert reach.validation_status == "valid"
     assert reach.execution_quality == pytest.approx(0.9)
     assert reach.completion == pytest.approx(1.0)
     assert reach.evidence == timeline["subgoals"][0]["evidence"]
@@ -184,6 +189,8 @@ def test_report_aggregates_evaluated_subgoals_and_preserves_evidence() -> None:
     assert grasp.completion_status == "partial"
     assert grasp.evaluated is False
     assert grasp.execution_quality_status == "not_evaluated"
+    assert grasp.coverage == 1.0
+    assert grasp.validation_status == "valid"
     assert grasp.execution_quality is None
     assert grasp.completion is None
     assert grasp.evidence == timeline["subgoals"][1]["evidence"]
@@ -234,6 +241,8 @@ def test_expected_subgoals_without_annotations_or_results_stay_explicit() -> Non
     assert report.unevaluated_subgoals == ["reach", "grasp", "place", "inspect"]
     assert report.aggregate_execution_quality == pytest.approx(0.5)
     assert report.aggregate_completion == pytest.approx(0.25)
+    assert report.aggregate_coverage == pytest.approx(0.6)
+    assert report.aggregate_validation_rate == pytest.approx(0.6)
 
     wipe = entries["wipe"]
     assert wipe.completion_status == "not_evaluated"
@@ -243,7 +252,20 @@ def test_expected_subgoals_without_annotations_or_results_stay_explicit() -> Non
     assert wipe.limitation == ""
     assert wipe.reason is not None
     assert "annotation is missing" in wipe.reason
+    assert wipe.coverage == 0.0
+    assert wipe.validation_status == "unavailable"
 
+
+def test_coverage_reports_one_missing_stored_subgoal() -> None:
+    report = aggregate_subgoal_quality(
+        _timeline(), [], expected_subgoals=["reach", "grasp", "place", "inspect"]
+    )
+
+    entries = {entry.name: entry for entry in report.subgoals}
+    assert report.aggregate_coverage == pytest.approx(0.75)
+    assert report.aggregate_validation_rate == pytest.approx(0.75)
+    assert entries["inspect"].coverage == 0.0
+    assert entries["inspect"].validation_status == "unavailable"
     inspect = entries["inspect"]
     assert inspect.completion_status == "not_evaluated"
     assert inspect.evaluated is False
@@ -251,6 +273,21 @@ def test_expected_subgoals_without_annotations_or_results_stay_explicit() -> Non
     assert inspect.confidence is None
     assert inspect.limitation == ""
     assert inspect.reason == "subgoal annotation and result are missing"
+
+
+def test_validation_rate_uses_resolved_evidence_and_producer_provenance() -> None:
+    timeline = _timeline()
+    timeline["subgoals"][0]["evidence"]["resolved"] = False
+    timeline["subgoals"][0]["evidence"]["unresolved_references"] = [
+        "missing frame artifact"
+    ]
+
+    report = aggregate_subgoal_quality(timeline, [])
+
+    assert report.aggregate_coverage == 1.0
+    assert report.aggregate_validation_rate == pytest.approx(2 / 3)
+    assert report.aggregate_confidence == pytest.approx(0.6)
+    assert report.subgoals[0].validation_status == "incomplete"
 
 
 def test_report_rejects_unknown_duplicate_or_invalid_inputs() -> None:

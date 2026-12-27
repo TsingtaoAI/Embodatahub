@@ -6,6 +6,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from robot_data_studio.lerobot.reader import LeRobotDatasetReader, NotLeRobotDataset
+from robot_data_studio.quality.motioncore_signals import MotionCoreSignalStore
 
 
 SAMPLE = Path("data/samples/lerobot-pusht")
@@ -180,6 +181,31 @@ def test_reader_reads_agibot_v2_episode_frame_data(tmp_path: Path) -> None:
     assert frames[2].timestamp == pytest.approx(2 / 30)
     assert frames[2].observation_state == [1.2, 2.2]
     assert frames[2].action == [3.2, 4.2]
+
+
+def test_reader_exposes_registered_motioncore_signals(tmp_path: Path) -> None:
+    fixture = write_agibot_v2_episode_fixture(tmp_path / "motioncore-signals")
+    reader = LeRobotDatasetReader(fixture)
+    signal_root = tmp_path / "project" / "motioncore-signals"
+    reader.configure_motioncore_signals(signal_root)
+    store = MotionCoreSignalStore(signal_root.parent)
+    store.register("mc.speed", value_type="scalar", derivation="estimated")
+    store.import_episode(
+        0,
+        frame_count=4,
+        signals=[{"name": "mc.speed", "values": [0.1, 0.2, 0.3, 0.4]}],
+        lineage={
+            "provenance_ref": "motioncore/task-1/artifact-1",
+            "provenance_hash": "a" * 64,
+            "remote_task_id": "task-1",
+            "artifact_id": "artifact-1",
+            "mode": "production",
+        },
+    )
+
+    frames = reader.read_episode_frames(0)
+
+    assert [frame.derived_signals["mc.speed"] for frame in frames] == [0.1, 0.2, 0.3, 0.4]
 
 
 def test_reader_reads_episode_frame_data() -> None:

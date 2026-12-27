@@ -448,7 +448,7 @@ node --experimental-strip-types --test backend/tests/provenance/validate-fixture
 
 逐集成本汇总到清洗摘要（`total_cost`、`cost_count`），并可通过 `GET /api/projects/{project_id}/cost-table?format=json|csv` 生成按项目的成本表，经既有签名产物下载链接获取；导出复用产物目录白名单约束。主站 RDS 以 `rds_cleaning_result.cost`（可空 JSON）和 `rds_dataset.totalCost`（可空浮点）持久化，随结构化结果回写保存，旧行读取为 null，且不影响 `reviewNote`/审核留痕。迁移只新增这两列，回滚只删除它们。
 
-批处理（清洗、筛选、流水线）在调用任何模型前，先用已存 episode 元数据、配置单价与计划模型输入计算估算费用。估算超出预算时，运行在任何模型调用和状态变更前暂停：非流式请求返回 409 并附估算值与预算，流式流水线发出终态 `budget_paused` 事件并结束流（不会让前端无限等待）。工作台显示估算、暂停原因和显式“继续并接受费用”操作；继续时需记录操作者与接受的估算值，且只放行一次该运行。采样估算误差在构造样本上按低于 20% 验收；这属于功能验收，不等于对所有模型的通用保证。当前无黄金集，费用精度不以人工标注黄金集指标替代。
+主站成本查询读取 RDS 项目成本与预算事件，并同时读取该项目最新的预算校准记录：有项目级已校准记录时返回 `calibrated` 与误差边际，否则返回 `uncalibrated` 且不伪造数值。批次校准可通过 `scripts/calibrate_acceptance_budget.py --project-id <project_id>` 生成。批处理（清洗、筛选、流水线）在调用任何模型前，先用已存 episode 元数据、配置单价与计划模型输入计算估算费用。估算超出预算时，运行在任何模型调用和状态变更前暂停：非流式请求返回 409 并附估算值与预算，流式流水线发出终态 `budget_paused` 事件并结束流（不会让前端无限等待）。工作台显示估算、暂停原因和显式“继续并接受费用”操作；继续时需记录操作者与接受的估算值，且只放行一次该运行。采样估算误差在构造样本上按低于 20% 验收；这属于功能验收，不等于对所有模型的通用保证。当前无黄金集，费用精度不以人工标注黄金集指标替代。
 
 ## 10.4 执行评分、统一总分与黄金集目标
 
@@ -491,6 +491,32 @@ node --experimental-strip-types --test backend/tests/provenance/validate-fixture
 - `unavailable`：全部启用配对不可用、`enable_cross_modal=false` 或未启用任何跨模态配对，`results` 为空且 `overall_score` 为 `null`，不返回固定空报告或占位成功。
 
 工作台对齐页的跨模态控件仅维护本地选择，不保存也不提交服务端过滤配置；页面说明不宣称 CLIP/DTW 已执行、模型已就绪或已产生对齐结果。新的真实证据评估结果在 episode 阶段状态标记 `semantics_version="multimodal_alignment.v2"`；历史存储的过滤摘要、详情字段和旧占位结果保持可读且不被改写，但新评分器仅接纳 v2 标记的跨模态分数，未标记的旧占位分数不参与 `steadiness` 计算，并在因子限制中记录 `legacy_unverified_score`。
+
+## 10.6 查看确定性检查结果
+
+`checks.json` 保存每次确定性检查的结果和 v1 事件。读取接口不会重新运行检查，也不会改写已有文件。项目级接口支持按 episode 筛选并分页：
+
+```http
+GET /api/projects/{project_id}/check-runs?episode_index=3&limit=100&offset=0
+```
+
+查看某一 episode 的检查结果和事件：
+
+```http
+GET /api/projects/{project_id}/episodes/3/check-runs
+```
+
+`episode_index` 使用非负整数。逐集响应同时返回整数 `episode_index` 和规范 `episode_id`，格式为 `{project_id}/ep-{episode_index}`。检查结果保留原有状态、范围、原因和 limitations；事件保留 confidence、limitation、证据引用和 detail target。前端可按事件证据跳转：帧证据打开对应 episode/frame，时间区间证据打开对应 episode 的区间；没有帧证据时不猜造帧位置。
+
+文件缺失、损坏、格式不符、非 v1 事件、跨项目事件或 episode 身份冲突时，接口返回 `status: "unavailable"` 和原因，不会当作通过。请求不存在的 episode 返回 404。项目级接口带 `episode_index` 时，只列出含该 episode 事件的运行；没有事件不代表该 episode 检查通过。
+
+## 10.7 RDS 与主站交付边界
+
+检查运行通过 `GET /api/projects/{project_id}/episodes/{episode_index}/check-runs` 读取，响应里的 `checks` 与 `events` 是已保存产物，不会触发重跑。审核拒绝记录和告警分别由 `GET /api/projects/{project_id}/review-refusals` 与 `GET /api/projects/{project_id}/review-alerts` 提供；工作台现在显示项目级未关闭拒绝告警的 episode、尝试操作、原因和时间。它与裁决回写主站失败（`review_sync.status=failed`）是两种不同告警。`review_types` 待复核项标识为 `finding:{result_version}:{index}`、`event:{result_version}:{event_id}` 或 `mistake:{label_version}:{mistake_id}`；timeline mistake 若未带 `id`，使用其在 `mistakes` 数组中的序号字符串作为稳定标识。
+
+归档证据复核使用 `GET /api/projects/{project_id}/archive/evidence/{episode_index}`。证据清单必需成员是 `audit_report`、`label_package`、`provenance`，有已记录且校验通过的生产 MotionCore 证据时还包含可选 `motioncore` 成员；缺失成员、校验失败或旧归档会保持不完整/未验证，不会据此声称生产验收通过。MotionCore 运行状态由 `GET /api/projects/{project_id}/motioncore/runtime` 提供，按 `RDS_MOTIONCORE_MODE`（默认 `production`）、`RDS_MOTIONCORE_ENDPOINT`、`RDS_MOTIONCORE_CREDENTIAL` 与书面确认文件（`RDS_MOTIONCORE_CONFIRMATION`，默认 `contracts/motioncore/v1/confirmation.json`）解析模式；未配置或协议未确认时返回 `unavailable` 及原因，`POST /api/projects/{project_id}/motioncore/tasks` 不会提交任务并返回 503。归档元数据与下载由主站 RDS API 暴露，路径和访问限制见主站 API 文档。
+
+主站写回把 `projectUuid`（主站项目 UUID）和 `rdsProjectId`（RDS 内部项目 ID）分开保存；逐集结构化结果携带来源、provenance 文档快照、审核留痕和成本。工作台项目授权变更经 `PUT /api/projects/{project_id}/delivery/authorization` 成功后同步到主站 `POST /rds/projects/{projectUuid}/authorization-grade`，主站列表、信号 provenance、成本和归档 bundle 查询再按该项目授权等级筛选。RDS 本地证据或授权不可用时，主站不会用默认值补齐。
 
 ## 11. 验证整个流程
 

@@ -111,7 +111,7 @@ def test_signal_free_stage_subset_keeps_disabled_status() -> None:
     for stage_id, item in status.items():
         if stage_id == "visual_quality":
             continue
-        assert item.status == "skipped"
+        assert item.status == "disabled"
         assert item.skipped_reason == "disabled"
 
 

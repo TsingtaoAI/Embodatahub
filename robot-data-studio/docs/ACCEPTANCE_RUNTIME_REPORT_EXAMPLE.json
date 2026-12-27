@@ -1,0 +1,208 @@
+{
+  "report_version": "1",
+  "acceptance_id": "acceptance-racecar-unavailable",
+  "generated_at": "2026-12-27T08:55:25Z",
+  "evidence_kind": "runtime",
+  "overall_status": "unavailable",
+  "episode_scope": [
+    "c443e51e3d08/ep-0"
+  ],
+  "metrics": {
+    "cost_accounting": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 1,
+      "value": null,
+      "threshold": "cost accounting >= 100%",
+      "reasons": [
+        "cost entry evidence is missing"
+      ],
+      "failures": [
+        {
+          "episode_id": "c443e51e3d08/ep-0",
+          "reason": "missing or duplicate cost entry"
+        }
+      ],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "event_jumpability": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 0,
+      "value": null,
+      "threshold": "event jumpability >= 100%",
+      "reasons": [
+        "evidence denominator is zero"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "legacy_events": {
+      "status": "recorded",
+      "numerator": 0,
+      "denominator": 0,
+      "value": null,
+      "threshold": null,
+      "reasons": [],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "budget_error": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 0,
+      "value": null,
+      "threshold": "mean absolute relative error < 20%",
+      "reasons": [
+        "calibrated budget evidence/version is missing"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "synthetic_contamination": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 1,
+      "value": null,
+      "threshold": "0 synthetic or mixed episodes",
+      "reasons": [
+        "origin missing or unclassified: c443e51e3d08/ep-0"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "export_schema": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 0,
+      "value": null,
+      "threshold": "export schema validity >= 100%",
+      "reasons": [
+        "export evidence is missing",
+        "evidence denominator is zero"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "archive_completeness": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 1,
+      "value": null,
+      "threshold": "archive completeness >= 100%",
+      "reasons": [
+        "archive evidence is missing"
+      ],
+      "failures": [
+        {
+          "episode_id": "c443e51e3d08/ep-0",
+          "reason": "archive missing or incomplete"
+        }
+      ],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "anonymous_review_ratio": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 0,
+      "value": null,
+      "threshold": null,
+      "reasons": [
+        "review event evidence is missing"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "signal_provenance_coverage": {
+      "status": "unavailable",
+      "numerator": null,
+      "denominator": null,
+      "value": null,
+      "threshold": null,
+      "reasons": [
+        "signal provenance inventory is missing"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    },
+    "model_human_agreement": {
+      "status": "unavailable",
+      "numerator": 0,
+      "denominator": 0,
+      "value": null,
+      "threshold": "model-human agreement >= 85%",
+      "reasons": [
+        "human/model sample evidence is missing",
+        "evidence denominator is zero"
+      ],
+      "failures": [],
+      "evidence_refs": [
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_config.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filter_summary.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/cleaning_state.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/2b295d458a52/checks.json",
+        "local/rosbag2-samples/acceptance-artifacts/projects/c443e51e3d08/filters/runs/f148b254c991/checks.json"
+      ]
+    }
+  },
+  "limitations": [
+    "Candidate source, license and applicability remain unconfirmed.",
+    "Both check runs are unconfigured; the aggregate visual_quality=passed conflicts with episode 0 skipped/video_missing.",
+    "Metrics reflect only the supplied retained evidence and episode scope.",
+    "A metric with missing source evidence is unavailable and is not a pass."
+  ]
+}

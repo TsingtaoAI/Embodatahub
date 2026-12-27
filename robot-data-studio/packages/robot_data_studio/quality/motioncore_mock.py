@@ -84,6 +84,7 @@ class SubmittedTask:
     state: str = "queued"
     reason: str | None = None
     marker: str = MOCK_MARKER
+    mode: str = "mock"
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -93,6 +94,7 @@ class SubmittedTask:
             "state": self.state,
             "reason": self.reason,
             "marker": self.marker,
+            "mode": self.mode,
         }
 
 
@@ -161,7 +163,11 @@ class MockMotionCoreAdapter:
             results[stage] = {
                 "status": "completed",
                 "reason": None,
-                "artifact": {"mock_artifact": stage, "dataset_id": dataset},
+                "artifact": {
+                    "mock_artifact": stage,
+                    "dataset_id": dataset,
+                    "mode": "mock",
+                },
             }
         return task, results
 
@@ -195,6 +201,7 @@ def transition_task(
         state=state,
         reason=reason,
         marker=task.marker,
+        mode=task.mode,
     )
 
 
@@ -211,6 +218,7 @@ class InFlightArtifact:
             "stage": self.stage,
             "artifact": dict(self.artifact),
             "arrival_state": self.arrival_state,
+            "mode": "mock",
             "disposition": (
                 "discarded_after_cancel"
                 if self.arrival_state == "cancelled"
@@ -288,6 +296,7 @@ class ImportDecision:
             "signals": [signal.as_dict() for signal in self.signals],
             "lineage": self.lineage.as_dict() if self.lineage else None,
             "marker": self.marker,
+            "mode": "mock",
         }
 
 
@@ -339,6 +348,7 @@ class AugmentPackage:
             "ood_summary": dict(self.lineage.ood_summary),
             "review_status": self.lineage.review_status,
             "marker": self.marker,
+            "mode": "mock",
         }
 
 

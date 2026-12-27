@@ -898,6 +898,17 @@ test('model governance actions confirm rerun, lifecycle and gate payloads', asyn
       if (init?.method === 'POST') {
         const body = JSON.parse(String(init.body))
         postCalls.push({ url, body })
+        if (url.includes('/model-governance/reruns')) {
+          return Promise.resolve(response({
+            status: 'recorded',
+            run: {
+              run_id: 'rerun-run-1',
+              lineage: { source_run_id: 'run-a', model_version: 'm1' },
+              cost: 0.15,
+            },
+            audits: [],
+          }))
+        }
         return Promise.resolve(
           response({
             status: 'recorded',
@@ -956,31 +967,17 @@ test('model governance actions confirm rerun, lifecycle and gate payloads', asyn
   const { host, app } = mountPanels()
   await flushUi()
   await switchPanel(host, 'Model lifecycle')
-  const actions = host.querySelector('.governance-actions-card')!
-  setField(actions, 'Action reason', 'operator approved')
+  const actions = () => host.querySelector('.governance-actions-card')!
+  setField(actions(), 'Action reason', 'operator approved')
 
-  setField(actions, 'Rerun source run', 'run-a')
-  scopedButton(actions, 'Rerun version')!.click()
+  setField(actions(), 'Register model', 'vlm-x')
+  setField(actions(), 'Register version', 'v2')
+  scopedButton(actions(), 'Register model version')!.click()
   await flushUi()
   scopedButton(openModal()!, 'Confirm')!.click()
   await flushUi()
-  expect(postCalls[0].url).toContain('/model-governance/reruns')
+  expect(postCalls[0].url).toContain('/model-governance/models')
   expect(postCalls[0].body).toMatchObject({
-    source_run_id: 'run-a',
-    confirmation: {
-      action: 'rerun_model_version',
-      target: 'project-a/model-governance/reruns',
-    },
-  })
-
-  setField(actions, 'Register model', 'vlm-x')
-  setField(actions, 'Register version', 'v2')
-  scopedButton(actions, 'Register model version')!.click()
-  await flushUi()
-  scopedButton(openModal()!, 'Confirm')!.click()
-  await flushUi()
-  expect(postCalls[1].url).toContain('/model-governance/models')
-  expect(postCalls[1].body).toMatchObject({
     model: 'vlm-x',
     version: 'v2',
     confirmation: {
@@ -989,24 +986,24 @@ test('model governance actions confirm rerun, lifecycle and gate payloads', asyn
     },
   })
 
-  setField(actions, 'Model id', 'vlm-x')
-  setField(actions, 'Model version', 'v1')
-  scopedButton(actions, 'Deprecate version')!.click()
+  setField(actions(), 'Model id', 'vlm-x')
+  setField(actions(), 'Model version', 'v1')
+  scopedButton(actions(), 'Deprecate version')!.click()
   await flushUi()
   scopedButton(openModal()!, 'Confirm')!.click()
   await flushUi()
-  expect(postCalls[2].url).toContain('/model-governance/models/vlm-x/versions/v1/deprecate')
-  expect(postCalls[2].body.confirmation).toMatchObject({
+  expect(postCalls[1].url).toContain('/model-governance/models/vlm-x/versions/v1/deprecate')
+  expect(postCalls[1].body.confirmation).toMatchObject({
     action: 'deprecate_model_version',
     target: 'project-a/model-governance/models/vlm-x/versions/v1',
   })
 
-  scopedButton(actions, 'Rollback model')!.click()
+  scopedButton(actions(), 'Rollback model')!.click()
   await flushUi()
   scopedButton(openModal()!, 'Confirm')!.click()
   await flushUi()
-  expect(postCalls[3].url).toContain('/model-governance/models/vlm-x/rollback')
-  expect(postCalls[3].body).toMatchObject({
+  expect(postCalls[2].url).toContain('/model-governance/models/vlm-x/rollback')
+  expect(postCalls[2].body).toMatchObject({
     version: 'v1',
     confirmation: {
       action: 'rollback_model_version',
@@ -1014,14 +1011,14 @@ test('model governance actions confirm rerun, lifecycle and gate payloads', asyn
     },
   })
 
-  setField(actions, 'Gate baseline run', 'run-a')
-  setField(actions, 'Gate candidate run', 'run-b')
-  scopedButton(actions, 'Evaluate gate')!.click()
+  setField(actions(), 'Gate baseline run', 'run-a')
+  setField(actions(), 'Gate candidate run', 'run-b')
+  scopedButton(actions(), 'Evaluate gate')!.click()
   await flushUi()
   scopedButton(openModal()!, 'Confirm')!.click()
   await flushUi()
-  expect(postCalls[4].url).toContain('/model-governance/gate')
-  expect(postCalls[4].body).toMatchObject({
+  expect(postCalls[3].url).toContain('/model-governance/gate')
+  expect(postCalls[3].body).toMatchObject({
     baseline_run_id: 'run-a',
     candidate_run_id: 'run-b',
     confirmation: {
@@ -1029,6 +1026,22 @@ test('model governance actions confirm rerun, lifecycle and gate payloads', asyn
       target: 'project-a/model-governance/gate',
     },
   })
+
+  setField(actions(), 'Rerun source run', 'run-a')
+  scopedButton(actions(), 'Rerun version')!.click()
+  await flushUi()
+  scopedButton(openModal()!, 'Confirm')!.click()
+  await flushUi()
+  expect(postCalls[4].url).toContain('/model-governance/reruns')
+  expect(postCalls[4].body).toMatchObject({
+    source_run_id: 'run-a',
+    confirmation: {
+      action: 'rerun_model_version',
+      target: 'project-a/model-governance/reruns',
+    },
+  })
+  expect(host.textContent).toContain('rerun-run-1')
+  expect(host.textContent).toContain('source_run_id')
   settle(app, host)
 }, 40000)
 
@@ -1139,6 +1152,81 @@ test('batch actions submit resume, continue with accepted estimate, and cancel c
   settle(app, host)
 }, 40000)
 
+test('renders per-episode batch execution details and same-batch model comparison results', async () => {
+  const fetchMock = vi.fn().mockImplementation((input: string) => {
+    const url = String(input)
+    if (url.includes('/batch-jobs/job-1')) {
+      return Promise.resolve(response({
+        job_id: 'job-1',
+        status: 'running',
+        executor_state: 'production',
+        cost_total: 0.25,
+        episode_ids: ['p/ep-0', 'p/ep-1'],
+        completed_episode_ids: ['p/ep-0'],
+        pending_episode_ids: ['p/ep-1'],
+        execution_boundary: { status: 'configured', mode: 'production' },
+        records: [{
+          episode_id: 'p/ep-0',
+          status: 'failed',
+          attempt: 2,
+          executor_mode: 'production',
+          failure_stage: 'labeling',
+          error_context: { reason: 'model timeout' },
+          cost_entry: { cost: 0.25 },
+        }],
+      }))
+    }
+    if (url.includes('/batch-jobs')) return Promise.resolve(response({ jobs: [], count: 0 }))
+    if (url.includes('/model-governance/runs')) return Promise.resolve(response({ runs: [], count: 0 }))
+    if (url.includes('/model-governance/gate-config')) return Promise.resolve(response({ status: 'unavailable', reason: 'not configured' }))
+    if (url.includes('/model-governance/models')) return Promise.resolve(response({ models: [] }))
+    if (url.includes('/model-governance/comparisons')) {
+      expect(url).toContain('run_ids=run-a%2Crun-b')
+      return Promise.resolve(response({
+        status: 'recorded',
+        run_ids: ['run-a', 'run-b'],
+        agreement: 0.8,
+        compared_items: 2,
+        difference_count: 1,
+        bindings: {
+          'm1@v1': { model: 'm1', model_version: 'v1' },
+          'm2@v2': { model: 'm2', model_version: 'v2' },
+        },
+        costs: { 'm1@v1': 0.1, 'm2@v2': 0.2 },
+        differences: [{ item_id: 'p/ep-0', field: 'outcome', before: 'success', after: 'failed' }],
+      }))
+    }
+    return Promise.resolve(response({ status: 'unavailable', reason: 'not configured' }))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const { host, app } = mountPanels()
+  await flushUi()
+  await switchPanel(host, 'Batch & GPU')
+  const actions = host.querySelector('.governance-actions-card')!
+  setField(actions, 'Batch job id', 'job-1')
+  scopedButton(actions, 'Load batch detail')!.click()
+  await flushUi()
+  expect(host.textContent).toContain('model timeout')
+  expect(host.textContent).toContain('production')
+  expect(host.textContent).toContain('labeling')
+  expect(host.textContent).toContain('0.25')
+  expect(host.textContent).toContain('Execution boundary')
+  expect(host.textContent).toContain('configured')
+  expect(host.textContent).toContain('1/2 completed · 1 pending')
+  await switchPanel(host, 'Model lifecycle')
+  setField(host, 'Comparison run ids', 'run-a, run-b')
+  scopedButton(host, 'Load comparison')!.click()
+  await flushUi()
+  expect(host.textContent).toContain('run-a')
+  expect(host.textContent).toContain('m1')
+  expect(host.textContent).toContain('v2')
+  expect(host.textContent).toContain('0.2')
+  expect(host.textContent).toContain('Agreement')
+  expect(host.textContent).toContain('0.8')
+  expect(host.textContent).toContain('Per-model failure and metric details were not returned')
+  settle(app, host)
+})
+
 test('delivery authorization and package actions confirm, preserve failure and refresh on retry', async () => {
   const calls: Array<{ url: string; method: string; body: Record<string, any> | null }> = []
   const serverAudits: Array<Record<string, unknown>> = []
@@ -1174,6 +1262,7 @@ test('delivery authorization and package actions confirm, preserve failure and r
             at: '2026-01-01T00:00:00Z',
             reason: body.reason,
           })
+
           return Promise.resolve(
             response({
               status: 'assembled',
@@ -1279,3 +1368,69 @@ test('delivery authorization and package actions confirm, preserve failure and r
   expect(host.querySelector('.governance-audits')?.textContent).toContain('assemble_delivery_package')
   settle(app, host)
 }, 40000)
+
+test('multi-model execution confirms shared inputs and shows per-model result and failure details', async () => {
+  const calls: Array<{ url: string; body: Record<string, any> }> = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockImplementation((input: string, init?: RequestInit) => {
+      const url = String(input)
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        calls.push({ url, body })
+        return Promise.resolve(
+          response({
+            status: 'recorded',
+            input_snapshot: { snapshot_id: 'snapshot-123', episode_ids: ['ep-1'] },
+            model_results: [
+              {
+                source_run_id: 'run-a',
+                run_id: 'result-a',
+                binding: { model: 'vlm-a', model_version: 'v1' },
+                status: 'completed',
+                metrics: { completed_episode_rate: 1 },
+                cost: 0.25,
+                errors: [],
+              },
+              {
+                source_run_id: 'run-b',
+                run_id: 'result-b',
+                binding: { model: 'vlm-b', model_version: 'v2' },
+                status: 'partial',
+                metrics: { completed_episode_rate: 0.5 },
+                cost: 0.1,
+                errors: [{ error: 'provider timeout' }],
+              },
+            ],
+            comparison: { status: 'recorded', difference_count: 1 },
+          }),
+        )
+      }
+      return Promise.resolve(response({ status: 'unavailable', reason: 'not configured' }))
+    }),
+  )
+  const { host, app } = mountPanels()
+  await flushUi()
+  await switchPanel(host, 'Model lifecycle')
+  const actions = host.querySelector('.governance-actions-card')!
+  setField(actions, 'Action reason', 'compare candidates')
+  setField(actions, 'Comparison run ids', 'run-a, run-b')
+  scopedButton(actions, 'Run models on shared batch')!.click()
+  await flushUi()
+  const modal = openModal()!
+  expect(modal.textContent).toContain('run_multi_model_batch')
+  scopedButton(modal, 'Confirm')!.click()
+  await flushUi()
+  expect(calls).toHaveLength(1)
+  expect(calls[0].url).toContain('/model-governance/multi-model-runs')
+  expect(calls[0].body.source_run_ids).toEqual(['run-a', 'run-b'])
+  expect(calls[0].body.confirmation.acknowledged).toBe(true)
+  expect(host.textContent).toContain('snapshot-123')
+  expect(host.textContent).toContain('ep-1')
+  expect(host.textContent).toContain('result-a')
+  expect(host.textContent).toContain('result-b')
+  expect(host.textContent).toContain('vlm-a')
+  expect(host.textContent).toContain('vlm-b')
+  expect(host.textContent).toContain('provider timeout')
+  settle(app, host)
+})

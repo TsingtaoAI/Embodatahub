@@ -1208,9 +1208,9 @@ def test_stage_summary_keeps_reasons_when_mixed_with_low_score_review() -> None:
         ],
     )
 
-    assert mixed.status == "review"
-    assert mixed.skipped_reason is None
-    assert mixed.limitation_reason == "no_alignment_evidence"
+    assert mixed.status == "skipped"
+    assert mixed.skipped_reason == "no_alignment_evidence"
+    assert mixed.limitation_reason is None
 
     partial = DatasetFilterService._multimodal_alignment_stage_summary(
         "Multi-modal alignment",
@@ -1234,6 +1234,6 @@ def test_stage_summary_keeps_reasons_when_mixed_with_low_score_review() -> None:
         ],
     )
 
-    assert partial.status == "review"
-    assert partial.skipped_reason is None
-    assert partial.limitation_reason == "tactile_evidence_unavailable"
+    assert partial.status == "skipped"
+    assert partial.skipped_reason == "no_alignment_evidence"
+    assert partial.limitation_reason is None

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -51,7 +52,7 @@ from robot_data_studio.formats import (
 from robot_data_studio.fs_browse import FsListing, list_directory, roots_from_env
 from robot_data_studio.governance.annotation import AnnotationGovernanceService
 from robot_data_studio.governance.delivery import DeliveryGovernanceService
-from robot_data_studio.identity import AUTH_COOKIE, Actor, resolve_actor, token_from_cookies
+from robot_data_studio.identity import Actor, resolve_actor, token_from_cookies
 from robot_data_studio.metadata_scan import MetadataScanner, ScanResult
 from robot_data_studio.open_datasets import OpenDatasetService
 from robot_data_studio.ownership import registry_for
@@ -67,10 +68,15 @@ from robot_data_studio.projects.models import (
     ProvenanceView,
     SidecarNotesResponse,
 )
-from robot_data_studio.projects.service import ProjectService, _normalize_filesystem_path
+from robot_data_studio.projects.service import (
+    ProjectService,
+    ReviewAuthenticationError,
+    _normalize_filesystem_path,
+)
 from robot_data_studio.quality import (
     BenefitReport,
     BudgetPausedError,
+    CleaningConfig,
     CleaningRun,
     CleaningSummary,
     CostSettings,
@@ -90,7 +96,16 @@ from robot_data_studio.quality import (
     align_timeline,
 )
 from robot_data_studio.quality.audit_adapter import converted_finding_to_dict
+from robot_data_studio.quality.check_run_reader import CheckRunReadResult
 from robot_data_studio.quality.multimodal_alignment import MultimodalAlignmentEvaluation
+from robot_data_studio.quality.motioncore_contract import validate_task_request
+from robot_data_studio.quality.motioncore_http import MotionCoreHttpAdapter, MotionCoreRequestError
+from robot_data_studio.quality.motioncore_runtime import (
+    MotionCoreTaskStore,
+    configured_motioncore_runtime,
+)
+from robot_data_studio.quality.motioncore_signals import MotionCoreSignalStore
+from robot_data_studio.quality.store import CleaningConfigConflictError
 from robot_data_studio.reports import MontageError, ReportSignals, create_episode_montage
 from robot_data_studio.retention import sweep_expired_recordings
 from robot_data_studio.training.gpu import GpuUnavailableError
@@ -548,12 +563,14 @@ def create_app(
     require_admin = build_admin_guard()
 
     delivery_governance = DeliveryGovernanceService(service)
+    require_project_access = build_project_guard(service, ownership)
+    require_graded_access = build_graded_access_guard(delivery_governance)
     # 项目级端点整族挂依赖 —— 新增端点自动被覆盖, 不用记得另外补一行。
     # 分级授权在既有 ACL/归属检查之后叠加，未配置等级时保持既有可读行为。
     project_router = APIRouter(
         dependencies=[
-            Depends(build_project_guard(service, ownership)),
-            Depends(build_graded_access_guard(delivery_governance)),
+            Depends(require_project_access),
+            Depends(require_graded_access),
         ]
     )
 
@@ -1279,6 +1296,278 @@ def create_app(
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
+    def motioncore_runtime_config():
+        try:
+            return configured_motioncore_runtime(os.environ)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    def motioncore_adapter(config):
+        if config.mode.mode == "mock":
+            raise HTTPException(status_code=409, detail="mock mode has no production task API")
+        if config.mode.status != "ready":
+            raise HTTPException(
+                status_code=503,
+                detail={"status": "unavailable", "reason": config.mode.reason},
+            )
+        return MotionCoreHttpAdapter(
+            config.endpoint or "", config.credential or "", protocol_confirmed=True
+        )
+
+    def motioncore_record(
+        client_task_id: str, task: dict[str, object]
+    ) -> dict[str, object]:
+        return {
+            "client_task_id": client_task_id,
+            "task_id": task.get("task_id"),
+            "state": task.get("state"),
+            "progress": task.get("progress"),
+            "error": task.get("error"),
+            "artifacts": task.get("artifacts", []),
+            "mode": task.get("mode", "production"),
+            "cancellation": None,
+            "transport_error": None,
+        }
+
+    def motioncore_request_failure(error: MotionCoreRequestError) -> HTTPException:
+        return HTTPException(
+            status_code=502,
+            detail={"status": "failed", "kind": error.kind, "message": str(error)},
+        )
+
+    @project_router.get("/api/projects/{project_id}/motioncore/runtime")
+    def motioncore_runtime(project_id: str) -> dict[str, object]:
+        try:
+            service.project(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        config = motioncore_runtime_config()
+        store = MotionCoreTaskStore(service.project_artifact_dir(project_id))
+        return {**config.status(), "tasks": store.list()}
+
+    @project_router.post("/api/projects/{project_id}/motioncore/tasks", status_code=201)
+    def submit_motioncore_task(
+        project_id: str, payload: dict[str, object]
+    ) -> dict[str, object]:
+        try:
+            service.project(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        config = motioncore_runtime_config()
+        adapter = motioncore_adapter(config)
+        try:
+            task_request = validate_task_request(payload)
+        except ValueError as error:
+            adapter.close()
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        store = MotionCoreTaskStore(service.project_artifact_dir(project_id))
+        client_task_id = task_request["client_task_id"]
+        try:
+            task = dict(adapter.submit_task(task_request))
+        except MotionCoreRequestError as error:
+            record = motioncore_record(
+                client_task_id, {"state": "failed", "mode": config.mode.mode}
+            )
+            record["transport_error"] = {"kind": error.kind, "message": str(error)}
+            store.save(record)
+            raise motioncore_request_failure(error) from error
+        finally:
+            adapter.close()
+        record = motioncore_record(client_task_id, task)
+        store.save(record)
+        return record
+
+    @project_router.get("/api/projects/{project_id}/motioncore/tasks/{client_task_id}")
+    def read_motioncore_task(project_id: str, client_task_id: str) -> dict[str, object]:
+        try:
+            service.project(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        store = MotionCoreTaskStore(service.project_artifact_dir(project_id))
+        record = store.get(client_task_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="MotionCore task not found")
+        config = motioncore_runtime_config()
+        task_id = record.get("task_id")
+        if (
+            config.mode.mode == "production"
+            and config.mode.status == "ready"
+            and isinstance(task_id, str)
+            and task_id
+            and record.get("state") not in {"succeeded", "failed", "cancelled"}
+        ):
+            adapter = motioncore_adapter(config)
+            try:
+                task = dict(adapter.get_task(task_id))
+            except MotionCoreRequestError as error:
+                record["transport_error"] = {"kind": error.kind, "message": str(error)}
+                store.save(record)
+                raise motioncore_request_failure(error) from error
+            finally:
+                adapter.close()
+            record = {
+                **record,
+                **{
+                    key: task.get(key)
+                    for key in ("task_id", "state", "progress", "error", "artifacts", "mode")
+                },
+                "transport_error": None,
+            }
+            store.save(record)
+        return record
+
+    @project_router.post(
+        "/api/projects/{project_id}/motioncore/tasks/{client_task_id}/cancel"
+    )
+    def cancel_motioncore_task(
+        project_id: str, client_task_id: str, payload: dict[str, object]
+    ) -> dict[str, object]:
+        try:
+            service.project(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        store = MotionCoreTaskStore(service.project_artifact_dir(project_id))
+        record = store.get(client_task_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="MotionCore task not found")
+        config = motioncore_runtime_config()
+        adapter = motioncore_adapter(config)
+        task_id = record.get("task_id")
+        actor = payload.get("actor")
+        reason = payload.get("reason")
+        try:
+            if not isinstance(task_id, str) or not task_id:
+                raise HTTPException(
+                    status_code=409, detail="MotionCore task has no remote task_id"
+                )
+            if (
+                not isinstance(actor, str)
+                or not actor.strip()
+                or not isinstance(reason, str)
+                or not reason.strip()
+            ):
+                raise HTTPException(
+                    status_code=400, detail="cancel actor and reason are required"
+                )
+            cancelled = dict(adapter.cancel_task(task_id, actor=actor, reason=reason))
+        except MotionCoreRequestError as error:
+            record["transport_error"] = {"kind": error.kind, "message": str(error)}
+            store.save(record)
+            raise motioncore_request_failure(error) from error
+        finally:
+            adapter.close()
+        updated = {
+            **record,
+            "task_id": cancelled.get("task_id", task_id),
+            "state": cancelled.get("state"),
+            "cancellation": cancelled.get("cancellation"),
+            "mode": cancelled.get("mode", config.mode.mode),
+            "transport_error": None,
+        }
+        store.save(updated)
+        return updated
+
+    @project_router.get(
+        "/api/projects/{project_id}/motioncore/tasks/{client_task_id}"
+        "/artifacts/{artifact_id}"
+    )
+    def read_motioncore_artifact(
+        project_id: str, client_task_id: str, artifact_id: str
+    ) -> dict[str, object]:
+        try:
+            service.project(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        store = MotionCoreTaskStore(service.project_artifact_dir(project_id))
+        record = store.get(client_task_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="MotionCore task not found")
+        task_id = record.get("task_id")
+        if not isinstance(task_id, str) or not task_id:
+            raise HTTPException(
+                status_code=409, detail="MotionCore task has no remote task_id"
+            )
+        config = motioncore_runtime_config()
+        adapter = motioncore_adapter(config)
+        try:
+            artifact = dict(adapter.get_artifact(task_id, artifact_id))
+        except MotionCoreRequestError as error:
+            raise motioncore_request_failure(error) from error
+        finally:
+            adapter.close()
+        return {
+            "task_id": artifact["task_id"],
+            "artifact_id": artifact["artifact_id"],
+            "sha256": artifact["sha256"],
+            "mode": artifact["mode"],
+            "lineage": artifact["lineage"],
+            "cancellation": artifact.get("cancellation"),
+            "disposition": artifact["disposition"],
+            "content_base64": base64.b64encode(artifact["content"]).decode("ascii"),
+        }
+
+    @project_router.get("/api/projects/{project_id}/motioncore/signals")
+    def list_motioncore_signals(project_id: str) -> dict[str, object]:
+        try:
+            service.project(project_id)
+            registry = MotionCoreSignalStore(service.project_artifact_dir(project_id))
+            return {"signals": registry.list_registered()}
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.post(
+        "/api/projects/{project_id}/motioncore/signals", status_code=201
+    )
+    def register_motioncore_signal(
+        project_id: str, payload: dict[str, object]
+    ) -> dict[str, str]:
+        try:
+            service.project(project_id)
+            registry = MotionCoreSignalStore(service.project_artifact_dir(project_id))
+            return registry.register(
+                payload.get("name"),
+                value_type=payload.get("value_type"),
+                derivation=payload.get("derivation"),
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.post("/api/projects/{project_id}/motioncore/signals/import", status_code=201)
+    def import_motioncore_signals(
+        project_id: str, payload: dict[str, object]
+    ) -> dict[str, object]:
+        try:
+            reader = service.reader(project_id)
+            episode_index = payload.get("episode_index")
+            if not isinstance(episode_index, int) or isinstance(episode_index, bool):
+                raise ValueError("episode_index must be an integer")
+            reader.episode(episode_index)
+            frame_count = len(reader.read_episode_frames(episode_index))
+            registry = MotionCoreSignalStore(service.project_artifact_dir(project_id))
+            return registry.import_episode(
+                episode_index,
+                frame_count=frame_count,
+                signals=payload.get("signals"),
+                lineage=payload.get("lineage"),
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/motioncore/signals"
+    )
+    def read_motioncore_signals(project_id: str, episode_index: int) -> dict[str, object]:
+        try:
+            service.reader(project_id).episode(episode_index)
+            registry = MotionCoreSignalStore(service.project_artifact_dir(project_id))
+            return registry.episode(episode_index)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
     @project_router.get(
         "/api/projects/{project_id}/report-signals",
         response_model=ReportSignals,
@@ -1460,6 +1749,16 @@ def create_app(
             },
         }
 
+    @project_router.get("/api/projects/{project_id}/costs/budget-events")
+    def budget_cost_events(project_id: str) -> dict[str, object]:
+        try:
+            return {
+                "events": service.budget_events(project_id),
+                "calibration": service.cost_calibration(project_id),
+            }
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
     @project_router.get("/api/projects/{project_id}/archive/evidence/{episode_index}")
     def archive_evidence(project_id: str, episode_index: int) -> dict[str, object]:
         try:
@@ -1468,6 +1767,24 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.get("/api/projects/{project_id}/archive/{episode_index}/download")
+    def download_archive_evidence(project_id: str, episode_index: int) -> Response:
+        try:
+            content = service.download_archive_evidence(project_id, episode_index)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        return Response(
+            content=content,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="archive-bundle-{episode_index}.zip"'
+                )
+            },
+        )
 
     @app.put("/api/projects/{project_id}/archive/config")
     def set_archive_mission(project_id: str, request: ArchiveMissionRequest) -> dict[str, object]:
@@ -1518,6 +1835,38 @@ def create_app(
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
 
+    @project_router.get(
+        "/api/projects/{project_id}/cleaning/configs/{config_version}",
+        response_model=CleaningConfig,
+    )
+    def get_cleaning_config(project_id: str, config_version: str) -> CleaningConfig:
+        try:
+            return service.cleaning_config(project_id, config_version)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @project_router.put(
+        "/api/projects/{project_id}/cleaning/configs/{config_version}",
+        response_model=CleaningConfig,
+    )
+    def put_cleaning_config(
+        project_id: str,
+        config_version: str,
+        request: CleaningConfig,
+    ) -> CleaningConfig:
+        try:
+            return service.register_cleaning_config(
+                project_id, config_version, request
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except CleaningConfigConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
     @project_router.get("/api/projects/{project_id}/benefit", response_model=BenefitReport)
     def benefit(project_id: str) -> BenefitReport:
         try:
@@ -1537,6 +1886,89 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+
+    def check_run_view(
+        run_id: str,
+        result: CheckRunReadResult,
+        episode_index: int | None = None,
+    ) -> dict[str, object]:
+        artifact = result.artifact
+        if artifact is None:
+            return {
+                "run_id": run_id,
+                "status": "unavailable",
+                "reason": result.reason,
+                "checks": [],
+                "events": [],
+            }
+        if episode_index is None:
+            event_documents = artifact.report.events
+        else:
+            event_documents = list(artifact.events_by_episode.get(episode_index, ()))
+        return {
+            "run_id": artifact.report.run_id,
+            "status": "available",
+            "reason": None,
+            "checks": [check.model_dump(mode="json") for check in artifact.report.checks],
+            "events": event_documents,
+        }
+
+    @project_router.get("/api/projects/{project_id}/check-runs")
+    def check_runs(
+        project_id: str,
+        episode_index: int | None = Query(default=None, ge=0),
+        limit: int = Query(default=100, ge=1, le=1000),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, object]:
+        try:
+            total, runs = service.check_run_artifacts(
+                project_id,
+                episode_index=episode_index,
+                limit=limit,
+                offset=offset,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {
+            "project_id": project_id,
+            "episode_index": episode_index,
+            "runs": [check_run_view(run_id, result, episode_index) for run_id, result in runs],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    @project_router.get(
+        "/api/projects/{project_id}/episodes/{episode_index}/check-runs"
+    )
+    def episode_check_runs(
+        project_id: str,
+        episode_index: int,
+        limit: int = Query(default=100, ge=1, le=1000),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, object]:
+        try:
+            total, runs = service.check_run_artifacts(
+                project_id,
+                episode_index=episode_index,
+                limit=limit,
+                offset=offset,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        return {
+            "project_id": project_id,
+            "episode_index": episode_index,
+            "episode_id": f"{project_id}/ep-{episode_index}",
+            "runs": [check_run_view(run_id, result, episode_index) for run_id, result in runs],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
 
     @project_router.post("/api/projects/{project_id}/pipeline/runs/stream")
     async def stream_pipeline(
@@ -1645,14 +2077,25 @@ def create_app(
         prompt_version: str | None = None
         taxonomy_version: str | None = None
 
+    class TimelineProduceRequest(BaseModel):
+        dense_scopes: list[str] = Field(default_factory=list)
+
     @project_router.post(
         "/api/projects/{project_id}/episodes/{episode_index}/label-timeline",
         status_code=201,
     )
-    def produce_label_timeline(project_id: str, episode_index: int) -> dict[str, object]:
+    def produce_label_timeline(
+        project_id: str,
+        episode_index: int,
+        request: TimelineProduceRequest | None = None,
+    ) -> dict[str, object]:
         """Produce a validated v1 timeline; handlers only delegate to the service."""
         try:
-            return labeling.produce(project_id, episode_index).as_dict()
+            return labeling.produce(
+                project_id,
+                episode_index,
+                dense_scopes=tuple(request.dense_scopes) if request else (),
+            ).as_dict()
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
@@ -1869,7 +2312,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(error)) from error
         return {"format": format, "url": _artifact_url(filename)}
 
-    @project_router.patch(
+    @app.patch(
         "/api/projects/{project_id}/episodes/{episode_index}/decision",
         response_model=EpisodeDecisionResponse,
     )
@@ -1881,8 +2324,20 @@ def create_app(
         background: BackgroundTasks,
     ) -> EpisodeDecisionResponse:
         try:
-            # 留痕只认 authtoken cookie。认不出人也要放行 —— 记成匿名, 而不是拦住这次操作。
-            actor = resolve_actor(http_request.cookies.get(AUTH_COOKIE))
+            actor = identity.require_actor(http_request.cookies)
+            try:
+                require_project_access(project_id, http_request)
+                require_graded_access(project_id, http_request)
+            except HTTPException as error:
+                if error.status_code in (401, 403):
+                    service.record_review_refusal(
+                        project_id,
+                        episode_index,
+                        attempted_action=request.action or request.status or "unknown",
+                        reason=str(error.detail),
+                        actor=actor,
+                    )
+                raise
             timeline_producer = labeling.current_producer_snapshot(project_id, episode_index)
             updated, review_sync = service.decide_episode(
                 project_id,
@@ -1891,6 +2346,25 @@ def create_app(
                 actor,
                 timeline_producer=timeline_producer,
             )
+        except identity.Unauthenticated as error:
+            service.record_review_refusal(
+                project_id,
+                episode_index,
+                attempted_action=request.action or request.status or "unknown",
+                reason=str(error),
+            )
+            raise HTTPException(status_code=401, detail=str(error)) from error
+        except identity.IdentityUnavailable as error:
+            service.record_review_refusal(
+                project_id,
+                episode_index,
+                attempted_action=request.action or request.status or "unknown",
+                reason=str(error),
+                emit_alert=True,
+            )
+            raise HTTPException(status_code=401, detail=str(error)) from error
+        except ReviewAuthenticationError as error:
+            raise HTTPException(status_code=401, detail=str(error)) from error
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ReviewTransitionError as error:
@@ -1909,6 +2383,40 @@ def create_app(
             **updated.model_dump(),
             review_sync=review_sync,  # type: ignore[arg-type]
         )
+
+    @project_router.get("/api/projects/{project_id}/review-refusals")
+    def review_refusals(
+        project_id: str,
+        episode_index: int | None = Query(default=None, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, object]:
+        try:
+            return service.review_refusals(
+                project_id,
+                episode_index=episode_index,
+                limit=limit,
+                offset=offset,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @project_router.get("/api/projects/{project_id}/review-alerts")
+    def review_alerts(
+        project_id: str,
+        episode_index: int | None = Query(default=None, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+    ) -> dict[str, object]:
+        try:
+            return service.review_alerts(
+                project_id,
+                episode_index=episode_index,
+                limit=limit,
+                offset=offset,
+            )
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
 
     @app.get("/api/episode-media")
     def episode_media_stream(

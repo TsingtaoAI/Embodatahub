@@ -37,8 +37,12 @@ _SUMMARY_FIELDS = {
     "stages",
     "episodes",
     "checks",
+    "consistency",
 }
-_STAGE_FIELDS = {"id", "label", "count", "status", "skipped_reason", "limitation_reason"}
+_STAGE_FIELDS = {
+    "id", "label", "count", "status", "skipped_reason", "limitation_reason",
+    "status_counts", "reasons",
+}
 _CHECK_FIELDS = {
     "check_id",
     "status",
@@ -49,6 +53,8 @@ _CHECK_FIELDS = {
     "dictionary_id",
     "dictionary_version",
     "dictionary_digest",
+    "primary_camera",
+    "primary_camera_source",
     "evaluated",
     "total",
     "samples",
@@ -56,6 +62,7 @@ _CHECK_FIELDS = {
     "reason",
     "limitations",
     "event_ids",
+    "motion_evidence",
 }
 
 
@@ -256,7 +263,7 @@ def test_run_reports_mixed_check_statuses(tmp_path: Path) -> None:
     assert statuses == {
         "camera_stream": "unconfigured",
         "video_timing": "unconfigured",
-        "signal_integrity": "finding",
+        "signal_integrity": "unconfigured",
         "field_metadata": "finding",
         "instruction_consistency": "indeterminate",
     }
@@ -316,6 +323,13 @@ def test_invalid_sidecar_declaration_does_not_fall_back_to_metadata(tmp_path: Pa
 
 
 def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:
+    dictionary_store = FieldDictionaryStore(tmp_path / "field-dictionaries")
+    dictionary = dictionary_store.register(integration_dictionary_document())
+    profile = integration_profile(
+        dictionary_id=dictionary.dictionary_id,
+        dictionary_version=dictionary.version,
+        dictionary_digest=dictionary.content_digest(),
+    )
     context = EventContext(
         project_id="project-1",
         run_id="",
@@ -324,9 +338,10 @@ def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:
     )
     service = DatasetFilterService(
         JumpReader(),
-        FilterConfig(field_rules=integration_profile()),
+        FilterConfig(field_rules=profile),
         event_context=context,
         check_store_root=tmp_path / "runs",
+        field_dictionary_store=dictionary_store,
     )
 
     run = service.run()
@@ -339,10 +354,10 @@ def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:
 
     assert signal.profile_id == "check-integration"
     assert signal.profile_version == "1"
-    assert signal.profile_digest == integration_profile().content_digest()
-    assert signal.dictionary_id is None
-    assert signal.dictionary_version is None
-    assert signal.dictionary_digest is None
+    assert signal.profile_digest == profile.content_digest()
+    assert signal.dictionary_id == dictionary.dictionary_id
+    assert signal.dictionary_version == dictionary.version
+    assert signal.dictionary_digest == dictionary.content_digest()
     assert signal.evaluated == signal.total
     assert signal.total >= 1
     assert signal.event_ids
@@ -376,7 +391,7 @@ def test_findings_publish_valid_stage_mapped_events(tmp_path: Path) -> None:
     for artifact_ref in artifact_refs:
         snapshot = snapshot_store.resolve(artifact_ref)
         assert snapshot["profile"]["profile_id"] == "check-integration"
-        assert "dictionary_id" not in snapshot["profile"]
+        assert snapshot["profile"]["dictionary_id"] == dictionary.dictionary_id
         assert snapshot["check"] == "field_metadata"
 
 
@@ -460,6 +475,78 @@ def test_results_carry_dictionary_reference_without_losing_profile_fields(
     assert snapshot["profile"]["dictionary_version"] == "1.0.0"
     assert snapshot["profile"]["dictionary_digest"] == dictionary.content_digest()
     assert snapshot["expected"]["unit"] == "rad"
+
+
+def test_signal_paths_follow_dictionary_and_profile_names(tmp_path: Path) -> None:
+    document = integration_dictionary_document()
+    document["fields"][0]["path"] = "robot.joints"
+    document["fields"][1]["path"] = "robot.commands"
+    dictionary_store = FieldDictionaryStore(tmp_path / "field-dictionaries")
+    dictionary = dictionary_store.register(document)
+    profile = integration_profile(
+        dictionary_id=dictionary.dictionary_id,
+        dictionary_version=dictionary.version,
+        dictionary_digest=dictionary.content_digest(),
+        signals=[
+            {
+                "path": "robot.joints",
+                "indices": [0],
+                "semantics": "pose",
+                "step_threshold": 0.5,
+            },
+            {
+                "path": "robot.joints",
+                "indices": [1],
+                "semantics": "gripper",
+                "position_tolerance": 0.01,
+                "freeze_duration_seconds": 0.5,
+                "command_path": "robot.commands",
+                "command_indices": [1],
+                "command_delta": 0.5,
+            },
+            {"path": "robot.commands", "indices": [1], "semantics": "gripper_command"},
+        ],
+    )
+    service = DatasetFilterService(
+        JumpReader(),
+        FilterConfig(field_rules=profile),
+        field_dictionary_store=dictionary_store,
+    )
+
+    summary = service.summary()
+    signal = next(check for check in summary.checks if check.check_id == "signal_integrity")
+
+    assert signal.status == "finding"
+    assert signal.dictionary_id == dictionary.dictionary_id
+
+
+def test_signal_definition_missing_from_dictionary_is_unconfigured(tmp_path: Path) -> None:
+    dictionary_store = FieldDictionaryStore(tmp_path / "field-dictionaries")
+    dictionary = dictionary_store.register(integration_dictionary_document())
+    profile = integration_profile(
+        dictionary_id=dictionary.dictionary_id,
+        dictionary_version=dictionary.version,
+        dictionary_digest=dictionary.content_digest(),
+        signals=[
+            {
+                "path": "robot.missing_pose",
+                "indices": [0],
+                "semantics": "pose",
+                "step_threshold": 0.5,
+            }
+        ],
+    )
+    service = DatasetFilterService(
+        JumpReader(),
+        FilterConfig(field_rules=profile),
+        field_dictionary_store=dictionary_store,
+    )
+
+    summary = service.summary()
+    signal = next(check for check in summary.checks if check.check_id == "signal_integrity")
+
+    assert signal.status == "unconfigured"
+    assert "missing from field dictionary" in signal.reason
 
 
 def test_bound_profile_with_unresolvable_dictionary_reports_unavailable(
@@ -561,7 +648,7 @@ def test_service_reports_unavailable_when_episode_inputs_fail(
 ) -> None:
     service = DatasetFilterService(JumpReader(), FilterConfig(field_rules=integration_profile()))
 
-    def fail(episode: object, states: object, actions: object, profile: object) -> None:
+    def fail(episode: object, states: object, actions: object, profile: object, dictionary: object) -> None:
         raise RuntimeError("frames unavailable for checks")
 
     monkeypatch.setattr(service, "_check_episode_data", fail)

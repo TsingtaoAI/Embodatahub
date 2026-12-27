@@ -86,21 +86,21 @@
       "start_seconds": 0.0
     },
     {
-      "confidence": null,
-      "end_frame": 2,
-      "end_seconds": 0.2,
+      "confidence": 0.9,
+      "end_frame": 3,
+      "end_seconds": 0.30000000000000004,
       "evidence": {
         "artifact_ref": null,
-        "end_frame": null,
-        "end_seconds": null,
+        "end_frame": 3,
+        "end_seconds": 0.30000000000000004,
         "frame": null,
         "resolved": true,
-        "start_frame": null,
-        "start_seconds": null,
+        "start_frame": 2,
+        "start_seconds": 0.2,
         "unresolved_references": []
       },
-      "limitation": "no gripper close event",
-      "name": "indeterminate",
+      "limitation": "deterministic signal anchor",
+      "name": "grasp",
       "producer": {
         "confidence_semantics": "gripper and displacement anchors",
         "inputs": [
@@ -131,8 +131,8 @@
         "end_seconds": 0.5,
         "frame": null,
         "resolved": true,
-        "start_frame": 2,
-        "start_seconds": 0.2,
+        "start_frame": 3,
+        "start_seconds": 0.30000000000000004,
         "unresolved_references": []
       },
       "limitation": "deterministic signal anchor",
@@ -154,61 +154,25 @@
           "taxonomy_version": "label-timeline-v1"
         }
       },
-      "start_frame": 2,
-      "start_seconds": 0.2
+      "start_frame": 3,
+      "start_seconds": 0.30000000000000004
     },
     {
-      "confidence": null,
-      "end_frame": 5,
-      "end_seconds": 0.5,
-      "evidence": {
-        "artifact_ref": null,
-        "end_frame": null,
-        "end_seconds": null,
-        "frame": null,
-        "resolved": true,
-        "start_frame": null,
-        "start_seconds": null,
-        "unresolved_references": []
-      },
-      "limitation": "no gripper open event",
-      "name": "indeterminate",
-      "producer": {
-        "confidence_semantics": "gripper and displacement anchors",
-        "inputs": [
-          "observation.state",
-          "frame"
-        ],
-        "kind": "deterministic",
-        "name": "deterministic-stage",
-        "output": "annotation",
-        "provenance": {
-          "model": null,
-          "model_version": null,
-          "prompt_version": null,
-          "source": "label-timeline-acceptance",
-          "taxonomy_version": "label-timeline-v1"
-        }
-      },
-      "start_frame": 5,
-      "start_seconds": 0.5
-    },
-    {
-      "confidence": null,
+      "confidence": 0.9,
       "end_frame": 6,
       "end_seconds": 0.6000000000000001,
       "evidence": {
         "artifact_ref": null,
-        "end_frame": null,
-        "end_seconds": null,
+        "end_frame": 6,
+        "end_seconds": 0.6000000000000001,
         "frame": null,
         "resolved": true,
-        "start_frame": null,
-        "start_seconds": null,
+        "start_frame": 5,
+        "start_seconds": 0.5,
         "unresolved_references": []
       },
-      "limitation": "no release anchor for the retreat segment",
-      "name": "indeterminate",
+      "limitation": "deterministic signal anchor",
+      "name": "release",
       "producer": {
         "confidence_semantics": "gripper and displacement anchors",
         "inputs": [
@@ -228,6 +192,42 @@
       },
       "start_frame": 5,
       "start_seconds": 0.5
+    },
+    {
+      "confidence": 0.9,
+      "end_frame": 6,
+      "end_seconds": 0.6000000000000001,
+      "evidence": {
+        "artifact_ref": null,
+        "end_frame": 6,
+        "end_seconds": 0.6000000000000001,
+        "frame": null,
+        "resolved": true,
+        "start_frame": 6,
+        "start_seconds": 0.6000000000000001,
+        "unresolved_references": []
+      },
+      "limitation": "deterministic signal anchor",
+      "name": "retreat",
+      "producer": {
+        "confidence_semantics": "gripper and displacement anchors",
+        "inputs": [
+          "observation.state",
+          "frame"
+        ],
+        "kind": "deterministic",
+        "name": "deterministic-stage",
+        "output": "annotation",
+        "provenance": {
+          "model": null,
+          "model_version": null,
+          "prompt_version": null,
+          "source": "label-timeline-acceptance",
+          "taxonomy_version": "label-timeline-v1"
+        }
+      },
+      "start_frame": 6,
+      "start_seconds": 0.6000000000000001
     }
   ],
   "subgoals": [],

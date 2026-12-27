@@ -21,6 +21,10 @@ class LeRobotDatasetReader:
         self._meta_root = self._metadata_root(self.root)
         self._info = json.loads((self._meta_root / "info.json").read_text())
         self._version = str(self._info.get("codebase_version", ""))
+        self._motioncore_signals_root: Path | None = None
+
+    def configure_motioncore_signals(self, root: str | Path) -> None:
+        self._motioncore_signals_root = Path(root)
 
     @staticmethod
     def _metadata_root(root: Path) -> Path:
@@ -212,7 +216,7 @@ class LeRobotDatasetReader:
         parquet_path = self.root / episode.data_file
         table = pq.read_table(parquet_path)
         table = table.filter(pc.equal(table["episode_index"], episode_index))
-        return [
+        frames = [
             EpisodeFrame(
                 frame_index=row["frame_index"],
                 timestamp=row["timestamp"],
@@ -221,6 +225,23 @@ class LeRobotDatasetReader:
             )
             for row in table.to_pylist()
         ]
+        if self._motioncore_signals_root is None:
+            return frames
+        signal_path = (
+            self._motioncore_signals_root
+            / "episodes"
+            / f"episode-{episode_index}.json"
+        )
+        if not signal_path.is_file():
+            return frames
+        record = json.loads(signal_path.read_text(encoding="utf-8"))
+        signals = record["signals"]
+        for signal_name, values in signals.items():
+            if len(values) != len(frames):
+                raise ValueError(f"stored MotionCore signal {signal_name} has the wrong frame count")
+            for frame, value in zip(frames, values, strict=True):
+                frame.derived_signals[signal_name] = value
+        return frames
 
     def video_path(self, episode_index: int, video_key: str) -> Path:
         episode = self.episode(episode_index)

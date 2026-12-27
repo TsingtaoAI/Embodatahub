@@ -1,17 +1,17 @@
-"""Queued annotation batches with budget pause, idempotent resume and GPU admission.
+"""Queued project batches with execution mode, budget pause and GPU admission.
 
 Every state transition is explicit and additive. Completed episode processing
 records and their costs are never rewritten; resume only schedules unfinished
-work. The executor is a mock boundary and makes no production claim.
+work. Real and mock executors carry distinct mode labels.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 JOB_STATUSES = (
     "queued",
@@ -68,6 +68,8 @@ class BatchJob:
     config_version: str
     priority: int
     concurrency_limit: int
+    execution_target: str | None = None
+    target_version: str | None = None
     status: str = "queued"
     reason: str | None = None
 
@@ -79,6 +81,8 @@ class BatchJob:
             "config_version": self.config_version,
             "priority": self.priority,
             "concurrency_limit": self.concurrency_limit,
+            "execution_target": self.execution_target,
+            "target_version": self.target_version,
             "status": self.status,
             "reason": self.reason,
         }
@@ -92,6 +96,8 @@ def create_batch_job(
     config_version: str,
     priority: int,
     concurrency_limit: int,
+    execution_target: str | None = None,
+    target_version: str | None = None,
     active_count: int = 0,
 ) -> BatchJob:
     """Register a batch; over-limit jobs stay queued with an explicit reason."""
@@ -122,6 +128,8 @@ def create_batch_job(
             config_version=_nonempty_text(config_version, "config_version"),
             priority=priority,
             concurrency_limit=concurrency_limit,
+            execution_target=execution_target,
+            target_version=target_version,
             status="queued",
             reason="concurrency limit reached; job is waiting for a slot",
         )
@@ -132,6 +140,8 @@ def create_batch_job(
         config_version=_nonempty_text(config_version, "config_version"),
         priority=priority,
         concurrency_limit=concurrency_limit,
+        execution_target=execution_target,
+        target_version=target_version,
         status="running",
         reason=None,
     )
@@ -148,6 +158,11 @@ class EpisodeProcessingRecord:
     cost_entry: Mapping[str, Any] | None = None
     billed: bool = False
     error: str | None = None
+    executor_mode: str = "unconfigured"
+    target_version: str | None = None
+    failure_stage: str | None = None
+    error_context: Mapping[str, Any] | None = None
+    job_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in EPISODE_STATUSES:
@@ -157,8 +172,15 @@ class EpisodeProcessingRecord:
         if self.billed and self.cost_entry is None:
             raise EpisodeStateError("a billed record must carry a cost entry")
 
+    @property
+    def idempotency_key(self) -> tuple[str, str, str | None, int] | None:
+        if self.job_id is None:
+            return None
+        return self.job_id, self.episode_id, self.target_version, self.attempt
+
     def as_dict(self) -> dict[str, Any]:
         return {
+            "job_id": self.job_id,
             "episode_id": self.episode_id,
             "attempt": self.attempt,
             "status": self.status,
@@ -166,16 +188,54 @@ class EpisodeProcessingRecord:
             "cost_entry": dict(self.cost_entry) if self.cost_entry else None,
             "billed": self.billed,
             "error": self.error,
+            "executor_mode": self.executor_mode,
+            "production": self.executor_mode == "production",
+            "target_version": self.target_version,
+            "failure_stage": self.failure_stage,
+            "error_context": dict(self.error_context) if self.error_context else None,
+            "idempotency_key": (
+                {
+                    "job_id": self.job_id,
+                    "episode_id": self.episode_id,
+                    "target_version": self.target_version,
+                    "attempt": self.attempt,
+                }
+                if self.job_id is not None
+                else None
+            ),
         }
+
+
+class BatchExecutor(Protocol):
+    """Execution boundary for one project-scoped episode attempt."""
+
+    mode: str
+
+    def submit(
+        self,
+        episode_id: str,
+        *,
+        attempt: int,
+        project_id: str,
+        execution_target: str | None,
+        target_version: str | None,
+        config_version: str | None = None,
+    ) -> EpisodeProcessingRecord | None: ...
 
 
 def _next_attempt(
     records: Sequence[EpisodeProcessingRecord],
     episode_id: str,
+    target_version: str | None,
 ) -> int:
-    """Return the next additive attempt number for one episode."""
+    """Return the next attempt for one episode and target version."""
     return 1 + max(
-        (record.attempt for record in records if record.episode_id == episode_id),
+        (
+            record.attempt
+            for record in records
+            if record.episode_id == episode_id
+            and record.target_version == target_version
+        ),
         default=0,
     )
 
@@ -312,11 +372,33 @@ class BatchState:
     gpu_decision: Mapping[str, Any] | None = None
     budget_pause: Mapping[str, Any] | None = None
 
+    def __post_init__(self) -> None:
+        keys: set[tuple[str, str, str | None, int]] = set()
+        for record in self.records:
+            if record.job_id is not None and record.job_id != self.job.job_id:
+                raise EpisodeStateError("episode processing record belongs to another job")
+            if record.job_id is None:
+                continue
+            key = record.idempotency_key
+            assert key is not None
+            if key in keys:
+                raise EpisodeStateError("duplicate episode processing idempotency key")
+            keys.add(key)
+
     def completed(self) -> frozenset[str]:
         return frozenset(
             record.episode_id
             for record in self.records
             if record.status == "completed"
+            and record.target_version == self.job.target_version
+        )
+
+    def production_completed(self) -> frozenset[str]:
+        return frozenset(
+            record.episode_id
+            for record in self.records
+            if record.status == "completed" and record.executor_mode == "production"
+            and record.target_version == self.job.target_version
         )
 
     def pending(self) -> tuple[str, ...]:
@@ -421,6 +503,8 @@ class MockOutcome:
     result_version: str | None = None
     cost_entry: Mapping[str, Any] | None = None
     error: str | None = None
+    failure_stage: str | None = None
+    error_context: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.status not in {"completed", "failed", "cancelled"}:
@@ -434,10 +518,21 @@ class MockOutcome:
 class MockExecutor:
     """Mock executor boundary; it never invokes a training or labeling launcher."""
 
+    mode = "mock"
+
     def __init__(self, outcomes: Mapping[str, MockOutcome]) -> None:
         self._outcomes = dict(outcomes)
 
-    def submit(self, episode_id: str, *, attempt: int) -> EpisodeProcessingRecord | None:
+    def submit(
+        self,
+        episode_id: str,
+        *,
+        attempt: int,
+        project_id: str = "",
+        execution_target: str | None = None,
+        target_version: str | None = None,
+        config_version: str | None = None,
+    ) -> EpisodeProcessingRecord | None:
         outcome = self._outcomes.get(episode_id)
         if outcome is None:
             return None
@@ -450,6 +545,10 @@ class MockExecutor:
             cost_entry=dict(outcome.cost_entry) if outcome.cost_entry else None,
             billed=billed,
             error=outcome.error,
+            executor_mode=self.mode,
+            target_version=target_version,
+            failure_stage=outcome.failure_stage,
+            error_context=outcome.error_context,
         )
 
 
@@ -472,7 +571,7 @@ class ResumeResult:
 def resume_batch(
     state: BatchState,
     *,
-    executor: MockExecutor,
+    executor: BatchExecutor,
     max_attempts: int = 3,
     pending_estimates: Mapping[str, float] | None = None,
     budget: float | None = None,
@@ -523,19 +622,32 @@ def resume_batch(
     for episode_id in state.job.episode_ids:
         if episode_id in completed:
             continue
-        attempt = _next_attempt(state.records, episode_id)
-        if attempt > max_attempts:
-            marker = EpisodeProcessingRecord(
-                episode_id=episode_id,
-                attempt=attempt - 1,
-                status="failed",
-                error="retry limit reached",
-            )
-            if marker not in records:
-                exhausted.append(episode_id)
-                records.append(marker)
+        attempts_for_target = [
+            record
+            for record in state.records
+            if record.episode_id == episode_id
+            and record.target_version == state.job.target_version
+        ]
+        latest = max(attempts_for_target, key=lambda item: item.attempt, default=None)
+        if latest is not None and latest.status in {"pending", "submitted", "cancelled"}:
             continue
-        outcome = executor.submit(episode_id, attempt=attempt)
+        attempt = _next_attempt(
+            state.records,
+            episode_id,
+            state.job.target_version,
+        )
+        if attempt > max_attempts:
+            if latest is not None and latest.status == "failed":
+                exhausted.append(episode_id)
+            continue
+        outcome = executor.submit(
+            episode_id,
+            attempt=attempt,
+            project_id=state.job.project_id,
+            execution_target=state.job.execution_target,
+            target_version=state.job.target_version,
+            config_version=state.job.config_version,
+        )
         if outcome is None:
             submitted.append(episode_id)
             records.append(
@@ -543,15 +655,30 @@ def resume_batch(
                     episode_id=episode_id,
                     attempt=attempt,
                     status="pending",
+                    executor_mode=executor.mode,
+                    target_version=state.job.target_version,
+                    job_id=state.job.job_id,
                 )
             )
             continue
+        if outcome.episode_id != episode_id:
+            raise EpisodeStateError("executor returned a result for another episode")
+        if outcome.target_version not in {None, state.job.target_version}:
+            raise EpisodeStateError("executor returned a result for another target version")
+        outcome = replace(
+            outcome,
+            job_id=state.job.job_id,
+            target_version=state.job.target_version,
+            executor_mode=executor.mode,
+        )
         records.append(outcome)
-        if outcome.status == "completed":
-            submitted.append(episode_id)
+        submitted.append(episode_id)
     all_completed = all(
         any(
-            record.episode_id == episode_id and record.status == "completed"
+            record.episode_id == episode_id
+            and record.status == "completed"
+            and record.executor_mode == "production"
+            and record.target_version == state.job.target_version
             for record in records
         )
         for episode_id in state.job.episode_ids
@@ -593,24 +720,48 @@ def cancel_batch(
     pending = set(state.pending())
     for episode_id, outcome in (in_flight or {}).items():
         pending.discard(episode_id)
-        records.append(
-            EpisodeProcessingRecord(
-                episode_id=episode_id,
-                attempt=_next_attempt(state.records, episode_id),
-                status=outcome.status,
-                result_version=outcome.result_version,
-                cost_entry=dict(outcome.cost_entry) if outcome.cost_entry else None,
-                billed=outcome.cost_entry is not None,
-                error=outcome.error,
-            )
+        active_attempt = next(
+            (
+                record
+                for record in reversed(records)
+                if record.episode_id == episode_id
+                and record.target_version == state.job.target_version
+                and record.status in {"pending", "submitted"}
+            ),
+            None,
         )
+        outcome_record = EpisodeProcessingRecord(
+            episode_id=episode_id,
+            attempt=(
+                active_attempt.attempt
+                if active_attempt is not None
+                else _next_attempt(state.records, episode_id, state.job.target_version)
+            ),
+            status=outcome.status,
+            result_version=outcome.result_version,
+            cost_entry=dict(outcome.cost_entry) if outcome.cost_entry else None,
+            billed=outcome.cost_entry is not None,
+            error=outcome.error,
+            executor_mode="mock",
+            target_version=state.job.target_version,
+            failure_stage=outcome.failure_stage,
+            error_context=outcome.error_context,
+            job_id=state.job.job_id,
+        )
+        if active_attempt is None:
+            records.append(outcome_record)
+        else:
+            records[records.index(active_attempt)] = outcome_record
     for episode_id in sorted(pending):
         records.append(
             EpisodeProcessingRecord(
                 episode_id=episode_id,
-                attempt=_next_attempt(state.records, episode_id),
+                attempt=_next_attempt(state.records, episode_id, state.job.target_version),
                 status="cancelled",
                 error="batch cancelled before submission",
+                executor_mode="unconfigured",
+                target_version=state.job.target_version,
+                job_id=state.job.job_id,
             )
         )
     return BatchState(
@@ -663,6 +814,8 @@ class BatchStore:
             concurrency_limit=int(job_raw["concurrency_limit"]),
             status=str(job_raw["status"]),
             reason=job_raw.get("reason"),
+            execution_target=job_raw.get("execution_target"),
+            target_version=job_raw.get("target_version"),
         )
         records = tuple(
             EpisodeProcessingRecord(
@@ -677,6 +830,15 @@ class BatchStore:
                 ),
                 billed=bool(item.get("billed", False)),
                 error=item.get("error"),
+                executor_mode=str(item.get("executor_mode", "unconfigured")),
+                target_version=item.get("target_version"),
+                failure_stage=item.get("failure_stage"),
+                error_context=(
+                    dict(item["error_context"])
+                    if isinstance(item.get("error_context"), Mapping)
+                    else None
+                ),
+                job_id=item.get("job_id"),
             )
             for item in raw.get("records", [])
             if isinstance(item, Mapping)

@@ -85,6 +85,7 @@ services:
 
         environment:
             DEVBUILD: 'true'
+            RDS_BACKEND_URL: ${RDS_BACKEND_URL:-http://rds-backend:8000}
             S3_ENDPOINT_INTERNAL: 'seaweedfs'
             S3_METRICS_ENDPOINT: 'http://seaweedfs:9324/metrics'
             REDIS_HOST: redis

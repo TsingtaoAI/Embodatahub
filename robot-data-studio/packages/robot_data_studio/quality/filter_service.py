@@ -47,6 +47,7 @@ from robot_data_studio.quality.filter_models import (
     VisualQualityEvidenceFrame,
     VisualQualityIncident,
     VisualQualityMetricSample,
+    aggregate_stage_statuses,
 )
 from robot_data_studio.quality.metadata_completeness import (
     analyze_metadata_completeness,
@@ -146,6 +147,7 @@ class DatasetDeclarations:
     instruction_language: str | None = None
     instruction_task_type: str | None = None
     cameras: Mapping[str, CameraDeclaration] = field(default_factory=dict)
+    primary_camera: str | None = None
 
 
 def _declared_text(value: object) -> str | None:
@@ -247,7 +249,7 @@ class DatasetFilterService:
     def _disabled_stage_status() -> EpisodeFilterStageStatus:
         return EpisodeFilterStageStatus(
             count=0,
-            status="skipped",
+            status="disabled",
             score=None,
             skipped_reason="disabled",
         )
@@ -322,6 +324,17 @@ class DatasetFilterService:
             stage_id: [] for stage_id in STAGE_LABELS
         }
         check_profile = self.config.field_rules
+        resolution = (
+            resolve_dictionary_reference(
+                self._field_dictionary_store,
+                check_profile.dictionary_id,
+                check_profile.dictionary_version,
+                check_profile.dictionary_digest,
+            )
+            if check_profile is not None
+            else None
+        )
+        field_dictionary = None if resolution is None else resolution.dictionary
         check_data: list[EpisodeCheckData] = []
         check_errors: dict[int, str] = {}
         self._last_check_events = ()
@@ -363,7 +376,9 @@ class DatasetFilterService:
                 if check_profile is not None:
                     try:
                         check_data.append(
-                            self._check_episode_data(episode, states, actions, check_profile)
+                            self._check_episode_data(
+                                episode, states, actions, check_profile, field_dictionary
+                            )
                         )
                     except Exception as error:  # noqa: BLE001
                         check_errors[episode.episode_index] = (
@@ -371,16 +386,6 @@ class DatasetFilterService:
                         )
                 if on_progress is not None:
                     on_progress(total_episodes + index, total_units)
-            resolution = (
-                resolve_dictionary_reference(
-                    self._field_dictionary_store,
-                    check_profile.dictionary_id,
-                    check_profile.dictionary_version,
-                    check_profile.dictionary_digest,
-                )
-                if check_profile is not None
-                else None
-            )
             composition = run_deterministic_checks(
                 check_profile,
                 check_data,
@@ -422,27 +427,23 @@ class DatasetFilterService:
         signal_free: bool,
         episode_statuses: list[EpisodeFilterStageStatus] | None = None,
     ) -> FilterStageSummary:
-        if stage_id == "multimodal_alignment" and self._is_stage_enabled(stage_id):
-            return self._multimodal_alignment_stage_summary(
-                label,
-                count,
-                episode_statuses or [],
-            )
         skipped_reason = self._default_skipped_reason(stage_id)
         if signal_free and stage_id != "visual_quality" and self._is_stage_enabled(stage_id):
             skipped_reason = NO_SIGNAL_SKIP_REASON
-        if count:
-            status = "review"
-        elif skipped_reason:
-            status = "skipped"
-        else:
-            status = self._default_stage_status(stage_id)
+        status, status_counts, reasons = aggregate_stage_statuses(
+            episode_statuses or [], enabled_stage=self._is_stage_enabled(stage_id)
+        )
+        if skipped_reason and skipped_reason not in reasons:
+            reasons.append(skipped_reason)
         return FilterStageSummary(
             id=stage_id,
             label=label,
             count=count,
             status=status,
-            skipped_reason=skipped_reason,
+            skipped_reason=skipped_reason if status == "skipped" else None,
+            limitation_reason=next(iter(reasons), None) if status not in ("passed", "disabled") else None,
+            status_counts=status_counts,
+            reasons=reasons,
         )
 
     @staticmethod
@@ -451,51 +452,16 @@ class DatasetFilterService:
         count: int,
         episode_statuses: list[EpisodeFilterStageStatus],
     ) -> FilterStageSummary:
-        if not episode_statuses:
-            return FilterStageSummary(
-                id="multimodal_alignment",
-                label=label,
-                count=count,
-                status="skipped",
-                skipped_reason="no_alignment_evidence",
-            )
-        statuses = {item.status for item in episode_statuses}
-        skipped_reason: str | None = None
-        limitation_reason: str | None = None
-        if statuses == {"passed"}:
-            status: FilterStatus = "passed"
-        elif statuses == {"skipped"}:
-            status = "skipped"
-            skipped_reason = next(
-                (item.skipped_reason for item in episode_statuses if item.skipped_reason),
-                None,
-            )
-        else:
-            status = "review"
-            limitation_reason = next(
-                (
-                    item.limitation_reason
-                    for item in episode_statuses
-                    if item.limitation_reason
-                ),
-                None,
-            )
-            if limitation_reason is None:
-                limitation_reason = next(
-                    (
-                        item.skipped_reason
-                        for item in episode_statuses
-                        if item.skipped_reason
-                    ),
-                    None,
-                )
+        status, counts, reasons = aggregate_stage_statuses(episode_statuses)
         return FilterStageSummary(
             id="multimodal_alignment",
             label=label,
             count=count,
             status=status,
-            skipped_reason=skipped_reason,
-            limitation_reason=limitation_reason,
+            skipped_reason=reasons[0] if status == "skipped" and reasons else None,
+            limitation_reason=reasons[0] if status not in ("passed", "disabled", "skipped") and reasons else None,
+            status_counts=counts,
+            reasons=reasons,
         )
 
     def detail(self, stage_id: FilterStageId, episode_index: int) -> FilterDetail:
@@ -1099,6 +1065,7 @@ class DatasetFilterService:
         language: str | None = None
         task_type: str | None = None
         cameras: dict[str, CameraDeclaration] = {}
+        primary_camera: str | None = None
         notes = load_sidecar_notes(self.reader.root)
         for note in notes.notes:
             extra = note.extra_fields
@@ -1118,12 +1085,14 @@ class DatasetFilterService:
                 for camera, value in declared_cameras.items():
                     if isinstance(camera, str) and camera:
                         cameras[camera] = _declared_camera(value)
+            primary_camera = _declared_text(extra.get("primary_camera")) or primary_camera
 
         result = DatasetDeclarations(
             signals=signals,
             instruction_language=language,
             instruction_task_type=task_type,
             cameras=cameras,
+            primary_camera=primary_camera,
         )
         self._resolved_dataset_declarations = result
         return result
@@ -1134,6 +1103,7 @@ class DatasetFilterService:
         states: np.ndarray,
         actions: np.ndarray,
         profile: FieldRuleProfile,
+        field_dictionary,
     ) -> EpisodeCheckData:
         """Prepare the normalized inputs the pure detectors consume."""
         metadata = self.reader.metadata()
@@ -1195,12 +1165,20 @@ class DatasetFilterService:
             min_run=self.config.visual_quality.freeze_min_run,
             has_motion=has_signal_motion(states, actions),
         )
+        signal_arrays = {}
+        signal_declarations = dict(declarations.signals)
+        if field_dictionary is not None:
+            signal_arrays = {
+                declaration.path: actions if declaration.action_target else states
+                for declaration in field_dictionary.fields
+            }
         return EpisodeCheckData(
             episode_index=episode.episode_index,
             states=states,
             actions=actions,
             timestamps=timestamps,
             duration_seconds=float(getattr(episode, "duration_seconds", 0.0)),
+            signal_arrays=signal_arrays,
             tasks=tuple(
                 str(task) for task in (getattr(episode, "tasks", None) or ())
             ),
@@ -1208,9 +1186,11 @@ class DatasetFilterService:
             camera_identities=camera_identities,
             camera_spans=camera_spans,
             freeze=freeze,
-            signal_declarations=declarations.signals,
+            signal_declarations=signal_declarations,
             instruction_language=declarations.instruction_language,
             instruction_task_type=declarations.instruction_task_type,
+            primary_camera=declarations.primary_camera,
+            camera_names=tuple(video_files),
         )
 
     def _camera_identity(

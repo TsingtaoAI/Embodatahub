@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from robot_data_studio.labeling.validator import validate_document
 
 EvaluationStatus = Literal["available", "not_evaluated"]
+DenseValidationStatus = Literal["valid", "incomplete", "unavailable"]
 
 
 class SubgoalReportError(ValueError):
@@ -64,13 +65,15 @@ class SubgoalQualityResult(BaseModel):
 
 
 class SubgoalQualityEntry(BaseModel):
-    """Per-subgoal completion and quality evidence preserved in the report."""
+    """Per-subgoal coverage, validation, confidence and optional evaluator result."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     completion_status: str
     evaluated: bool
+    coverage: float
+    validation_status: DenseValidationStatus
     execution_quality_status: EvaluationStatus
     execution_quality: float | None = None
     completion: float | None = None
@@ -84,13 +87,16 @@ class SubgoalQualityEntry(BaseModel):
 
 
 class SubgoalAggregationReport(BaseModel):
-    """Episode-level report aggregating explicit subgoal-level results."""
+    """Episode-level metrics computed from stored subgoal annotations and provenance."""
 
     model_config = ConfigDict(extra="forbid")
 
     episode_id: str
     total_subgoals: int
     evaluated_subgoals: int
+    aggregate_coverage: float | None = None
+    aggregate_validation_rate: float | None = None
+    aggregate_confidence: float | None = None
     unevaluated_subgoals: list[str] = Field(default_factory=list)
     completion_status_counts: dict[str, int] = Field(default_factory=dict)
     aggregate_execution_quality: float | None = None
@@ -119,7 +125,7 @@ def aggregate_subgoal_quality(
     *,
     expected_subgoals: Sequence[str] = (),
 ) -> SubgoalAggregationReport:
-    """Aggregate explicit subgoal results bound to a validated v1 timeline."""
+    """Compute coverage, validation and confidence from a validated stored timeline."""
     if not isinstance(timeline, Mapping):
         raise SubgoalReportError("timeline must be an object")
     validation = validate_document(timeline)
@@ -212,6 +218,21 @@ def aggregate_subgoal_quality(
     for name in ordered_names:
         annotation = annotations.get(name)
         result = result_map.get(name)
+        evidence = annotation["evidence"] if annotation else None
+        producer = annotation["producer"] if annotation else None
+        if annotation is None:
+            validation_status: DenseValidationStatus = "unavailable"
+        elif (
+            isinstance(evidence, Mapping)
+            and evidence.get("resolved") is True
+            and isinstance(producer, Mapping)
+            and isinstance(producer.get("name"), str)
+            and isinstance(producer.get("kind"), str)
+            and isinstance(producer.get("provenance"), Mapping)
+        ):
+            validation_status = "valid"
+        else:
+            validation_status = "incomplete"
         annotation_audit = annotation["audit_event_ids"] if annotation else []
         audit_event_ids = list(annotation_audit)
         if result is not None:
@@ -232,6 +253,8 @@ def aggregate_subgoal_quality(
                 name=name,
                 completion_status=annotation["status"] if annotation else "not_evaluated",
                 evaluated=result is not None,
+                coverage=1.0 if annotation is not None else 0.0,
+                validation_status=validation_status,
                 execution_quality_status="available" if result is not None else "not_evaluated",
                 execution_quality=result.execution_quality if result is not None else None,
                 completion=result.completion if result is not None else None,
@@ -276,10 +299,35 @@ def aggregate_subgoal_quality(
         aggregate_completion = None
         completion_limitation = "no numeric subgoal completion values were recorded"
     status_counts = Counter(entry.completion_status for entry in entries)
+    aggregate_coverage = (
+        round(sum(entry.coverage for entry in entries) / len(entries), 6)
+        if entries
+        else None
+    )
+    aggregate_validation_rate = (
+        round(
+            sum(entry.validation_status == "valid" for entry in entries) / len(entries),
+            6,
+        )
+        if entries
+        else None
+    )
+    confidence_values = [
+        entry.confidence
+        for entry in entries
+        if entry.validation_status == "valid" and entry.confidence is not None
+    ]
     return SubgoalAggregationReport(
         episode_id=episode_id,
         total_subgoals=len(entries),
         evaluated_subgoals=len(evaluated_entries),
+        aggregate_coverage=aggregate_coverage,
+        aggregate_validation_rate=aggregate_validation_rate,
+        aggregate_confidence=(
+            round(sum(confidence_values) / len(confidence_values), 6)
+            if confidence_values
+            else None
+        ),
         unevaluated_subgoals=unevaluated,
         completion_status_counts=dict(sorted(status_counts.items())),
         aggregate_execution_quality=aggregate_quality,

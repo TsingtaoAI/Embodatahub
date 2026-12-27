@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub/contracts/motioncore/v1/task-cancel-request.schema.json",
+  "title": "MotionCore task cancellation request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["actor", "reason"],
+  "properties": {
+    "actor": { "type": "string", "minLength": 1 },
+    "reason": { "type": "string", "minLength": 1 }
+  }
+}

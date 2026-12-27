@@ -1,0 +1,55 @@
+{
+  "register_version": "1",
+  "items": [
+    {
+      "item_id": "R1.1-F9.1",
+      "question": "未分类来源的处理口径，以及来源未分类时是否 fail-closed。",
+      "status": "pending",
+      "disposition": null,
+      "confirmer": null,
+      "confirmed_at": null,
+      "evidence_refs": [],
+      "pending_reason": "需求方口径尚未确认"
+    },
+    {
+      "item_id": "F4.4",
+      "question": "数据访问与交付权限按客户级还是项目级隔离。",
+      "status": "pending",
+      "disposition": null,
+      "confirmer": null,
+      "confirmed_at": null,
+      "evidence_refs": [],
+      "pending_reason": "需求方口径尚未确认"
+    },
+    {
+      "item_id": "R3.1-R4.2-R4.3",
+      "question": "训练器职责边界、支持的训练器以及数据/模型交接边界。",
+      "status": "pending",
+      "disposition": null,
+      "confirmer": null,
+      "confirmed_at": null,
+      "evidence_refs": [],
+      "pending_reason": "需求方口径尚未确认"
+    },
+    {
+      "item_id": "F2.3",
+      "question": "训练或评估算法的选择口径及其适用范围。",
+      "status": "pending",
+      "disposition": null,
+      "confirmer": null,
+      "confirmed_at": null,
+      "evidence_refs": [],
+      "pending_reason": "需求方口径尚未确认"
+    },
+    {
+      "item_id": "F9.4",
+      "question": "MotionCore 生产证据的范围、有效性和验收依据。",
+      "status": "pending",
+      "disposition": null,
+      "confirmer": null,
+      "confirmed_at": null,
+      "evidence_refs": [],
+      "pending_reason": "需求方口径尚未确认"
+    }
+  ]
+}

@@ -24,11 +24,14 @@ Follow existing module boundaries and keep changes focused. Prettier uses four-s
 
 ## Code Design Standards
 
+- Implement only behavior required by the current task and its approved spec. Keep adjacent findings out of the patch unless the user approves expanding scope.
+- Prefer the existing module boundaries and patterns. Add an abstraction only for a demonstrated need in the current requirements; avoid speculative extension points, compatibility layers, fallback paths, and broad refactors.
 - Apply object-oriented design where objects clarify domain responsibilities and behavior; give each class a focused purpose and maintain its invariants.
 - Keep related behavior together and dependencies minimal. Define clear boundaries between domain logic, API handlers, persistence, and UI; communicate through explicit interfaces or data contracts.
 - Organize code into cohesive modules with small, readable functions. Prefer descriptive names and straightforward control flow; do not compress business logic into dense expressions.
-- Practice rigorous defensive programming at trust boundaries: validate external inputs, handle expected failures explicitly, preserve useful error context, and fail safely when required data is missing or invalid. Do not silently hide errors or invent fallback values.
+- Validate untrusted input at the owning trust boundary and enforce each domain invariant in its owning module. Avoid repeating the same validation across layers, speculative defensive branches, catch-all exception handling, and retries or fallback values that the task/spec does not require. Handle documented failures explicitly with useful context; do not silently hide errors or invent success values.
 - Avoid overdesign. Introduce abstractions, extension points, and compatibility paths only for demonstrated needs; reuse existing patterns when they fit and keep the implementation proportional to the problem.
+- Keep API handlers focused on request/response coordination, domain services on business decisions, persistence modules on storage, and UI components on presentation. Use explicit contracts between layers instead of duplicating business rules.
 
 ## Frontend Component Standards
 

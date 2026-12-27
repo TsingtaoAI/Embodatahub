@@ -111,8 +111,25 @@ def _profile(**dictionary: str | None) -> FieldRuleProfile:
             {
                 "path": "observation.state",
                 "semantics": "pose",
-                "step_threshold": 1.0,
-            }
+                "indices": [0, 1, 2],
+                "step_threshold": 0.02,
+            },
+            {
+                "path": "observation.state",
+                "semantics": "gripper",
+                "indices": [6],
+                "position_tolerance": 0.01,
+                "freeze_duration_seconds": 0.5,
+                "command_path": "action",
+                "command_indices": [0],
+                "command_delta": 0.5,
+                "closed_threshold": 0.5,
+            },
+            {
+                "path": "action",
+                "indices": [0],
+                "semantics": "gripper_command",
+            },
         ],
     }
     document.update(dictionary)
@@ -134,7 +151,7 @@ def _service(
     monkeypatch.setattr(
         LabelingBoundaryService,
         "_semantic_result",
-        lambda self, project_id, episode_index, anchors, frames, declarations: (
+        lambda self, project_id, episode_index, anchors, frames, declarations, dense_scopes=(), execution_binding=None: (
             LabelTimelineSemanticResult(False, "semantic provider unavailable")
         ),
     )
@@ -225,12 +242,12 @@ def test_missing_dictionary_declaration_marks_derived_relations_indeterminate(
     produced = labeling.produce("project-1", 0, publish_current=False)
     timeline = produced.timeline
 
-    assert timeline["field_dictionary"]["status"] == "missing_declaration"
+    assert timeline["field_dictionary"]["status"] == "resolved"
     assert timeline["field_dictionary"]["dictionary_version"] == "1.0.0"
-    assert "observation.state" in timeline["field_dictionary"]["limitation"]
+    assert timeline["field_dictionary"]["limitation"] == ""
     assert [stage["name"] for stage in timeline["stages"]] == ["indeterminate"]
     assert timeline["stages"][0]["confidence"] is None
-    assert "observation.state" in timeline["stages"][0]["limitation"]
+    assert "missing from the field dictionary" in timeline["stages"][0]["limitation"]
     assert all(subgoal["status"] == "indeterminate" for subgoal in timeline["subgoals"])
     assert all(subgoal["confidence"] is None for subgoal in timeline["subgoals"])
     assert timeline["outcome"]["status"] == "indeterminate"

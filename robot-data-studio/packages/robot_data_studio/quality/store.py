@@ -24,6 +24,7 @@ from .models import (
     VlmSettings,
     utc_now,
 )
+from .filter_models import aggregate_stage_statuses
 
 
 class CleaningStateStore:
@@ -160,6 +161,49 @@ class BudgetContinuationStore:
             return None
 
 
+class CleaningConfigConflictError(ValueError):
+    """A cleaning configuration version already exists with different content."""
+
+
+class CleaningConfigVersionStore:
+    """Write-once versioned cleaning configurations resolved by batch jobs."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    @staticmethod
+    def _version(version: str) -> str:
+        value = version.strip() if isinstance(version, str) else ""
+        if not value or not all(char.isalnum() or char in "._-" for char in value):
+            raise ValueError("config_version contains unsupported characters")
+        return value
+
+    def _path(self, version: str) -> Path:
+        return self.root / f"{self._version(version)}.json"
+
+    def save(self, version: str, config: CleaningConfig) -> CleaningConfig:
+        path = self._path(version)
+        if path.is_file():
+            existing = CleaningConfig.model_validate_json(path.read_text(encoding="utf-8"))
+            if existing == config:
+                return existing
+            raise CleaningConfigConflictError(
+                f"cleaning config version {version!r} already exists with different content"
+            )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            config.model_dump_json(indent=2, exclude_unset=True),
+            encoding="utf-8",
+        )
+        return config
+
+    def load(self, version: str) -> CleaningConfig:
+        path = self._path(version)
+        if not path.is_file():
+            raise KeyError(f"cleaning config version {version!r} is not registered")
+        return CleaningConfig.model_validate_json(path.read_text(encoding="utf-8"))
+
+
 def continuation_filename(project_id: str) -> str:
     """Map a project id to a filesystem-safe continuation filename."""
     digest = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:32]
@@ -188,6 +232,25 @@ def build_summary(
             )
         complete_results.append(result)
     complete_results.sort(key=lambda item: item.episode_index)
+    stage_ids = dict.fromkeys(
+        stage_id
+        for result in complete_results
+        for stage_id in result.filter_stage_status
+    )
+    stage_statuses: dict[str, dict[str, object]] = {}
+    for stage_id in stage_ids:
+        episode_statuses = [
+            result.filter_stage_status[stage_id]
+            for result in complete_results
+            if stage_id in result.filter_stage_status
+        ]
+        status, counts, reasons = aggregate_stage_statuses(episode_statuses)
+        stage_statuses[stage_id] = {
+            "status": status,
+            "episode_count": len(episode_statuses),
+            "status_counts": counts,
+            "reasons": reasons,
+        }
     return CleaningSummary(
         total=len(complete_results),
         passed_count=sum(1 for result in complete_results if result.status == "passed"),
@@ -198,4 +261,5 @@ def build_summary(
         config=config,
         scorer_version=scorer_version,
         total_cost=round(sum(result.cost.cost for result in complete_results if result.cost), 8),
+        stage_statuses=stage_statuses,
     )

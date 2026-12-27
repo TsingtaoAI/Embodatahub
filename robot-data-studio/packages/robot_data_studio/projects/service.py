@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import io
 import logging
 import math
 import threading
+import zipfile
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from robot_data_studio.archive_client import (
@@ -24,7 +28,8 @@ from robot_data_studio.archive_client import (
 from robot_data_studio.audit import provenance
 from robot_data_studio.formats import ExportResult, FormatRegistry
 from robot_data_studio.formats.models import DatasetAdapter
-from robot_data_studio.identity import ANONYMOUS, Actor
+from robot_data_studio.lerobot.reader import LeRobotDatasetReader
+from robot_data_studio.identity import Actor
 from robot_data_studio.lerobot.features import feature_dim_names
 from robot_data_studio.quality import (
     BenefitReport,
@@ -54,6 +59,8 @@ from robot_data_studio.quality.artifact_reader import (
     load_filter_summary_artifact,
 )
 from robot_data_studio.quality.audit_adapter import EventContext, converted_finding_to_dict
+from robot_data_studio.quality.model_governance import GateConfigStore
+from robot_data_studio.quality.motioncore_signals import MotionCoreSignalStore
 from robot_data_studio.quality.field_dictionary import (
     DICTIONARY_REFERENCE_KEYS,
     FieldDictionary,
@@ -65,6 +72,10 @@ from robot_data_studio.quality.filter_models import (
     FilterCheckReport,
     MultiModalAlignmentConfig,
     not_run_check_results,
+)
+from robot_data_studio.quality.check_run_reader import (
+    CheckRunReadResult,
+    load_check_run_artifact,
 )
 from robot_data_studio.quality.filter_service import (
     DatasetFilterService,
@@ -85,6 +96,7 @@ from robot_data_studio.quality.review_trace import (
 )
 from robot_data_studio.quality.store import (
     BudgetContinuationStore,
+    CleaningConfigVersionStore,
     CleaningStateStore,
     CostSettingsStore,
     VlmSettingsStore,
@@ -101,6 +113,7 @@ from .archive_evidence import (
     ArchiveEvidenceError,
     ArchiveEvidenceStore,
     assemble_archive_bundle,
+    canonical_bytes,
     validate_archive_report,
     validate_bundle_manifest,
     validate_provenance_member,
@@ -163,6 +176,7 @@ def _build_stage_decision(
         at=utc_now(),
         note=request.note,
         basis_event_ids=list(trace.basis_event_ids) if trace else [],
+        resolution_refs=list(request.resolution_refs or []),
         basis_events=list(trace.basis_events) if trace else [],
         producer_snapshots=list(trace.producer_snapshots) if trace else [],
         vlm_snapshot=trace.vlm_snapshot if trace else None,
@@ -217,6 +231,29 @@ def _append_gate_reasons(note: str | None, reasons: tuple[str, ...]) -> str:
     """Add a compact gate explanation without dropping an existing review note."""
     detail = "passed gate denied: " + "; ".join(reasons)
     return f"{note}; {detail}" if note else detail
+
+
+def _matches_review_selector(selector: Mapping[str, object], item: Mapping[str, object]) -> bool:
+    kind = selector.get("kind")
+    value = selector.get("value")
+    resolved = selector.get("resolved")
+    if not isinstance(resolved, Mapping):
+        return False
+    if kind == "event":
+        return item.get("item_kind") == "event" and item.get("code") == resolved.get("code")
+    if kind == "category":
+        return item.get("item_kind") == "event" and item.get("category") == resolved.get("category")
+    if kind == "severity":
+        return item.get("item_kind") == "event" and item.get("severity") in resolved.get("matched_severities", [])
+    if kind == "finding":
+        return item.get("item_kind") == "finding" and item.get("type") == value
+    if kind == "mistake":
+        return item.get("item_kind") == "mistake" and item.get("type") == value
+    return item.get("type") == value or item.get("code") == value
+
+
+class ReviewAuthenticationError(Exception):
+    """Raised when an unauthenticated caller attempts to change review state."""
 
 
 def _normalize_filesystem_path(path: str) -> str:
@@ -287,6 +324,10 @@ class ProjectService:
             generator_version=_optional_declaration_text(generator_version),
         )
         self.project_artifact_dir(project.id).mkdir(parents=True, exist_ok=True)
+        if isinstance(reader, LeRobotDatasetReader):
+            reader.configure_motioncore_signals(
+                self.project_artifact_dir(project.id) / "motioncore-signals"
+            )
         self._projects[project.id] = (project, reader)
         self._remember_filter_config(project.id, self.filter_config(project.id))
         # 上传时声明过的来源, 到这里才算真正落到项目上 —— 必须按路径认领, 而不是
@@ -859,7 +900,10 @@ class ProjectService:
         if manifest is not None:
             members = manifest.get("members")
             if isinstance(members, Mapping):
-                for role in ("audit_report", "label_package", "provenance"):
+                roles = ["audit_report", "label_package", "provenance"]
+                if "motioncore" in members:
+                    roles.append("motioncore")
+                for role in roles:
                     raw_member = members.get(role)
                     member = raw_member if isinstance(raw_member, Mapping) else {}
                     if role == "audit_report":
@@ -878,8 +922,14 @@ class ProjectService:
                             episode_index=episode_index,
                             entry=entry,
                         )
-                    else:
+                    elif role == "provenance":
                         member_errors = self._verify_provenance_member(store, member)
+                    else:
+                        member_errors = self._verify_motioncore_member(
+                            store,
+                            member,
+                            episode_index=episode_index,
+                        )
                     member_results.append(
                         {
                             "role": role,
@@ -899,6 +949,77 @@ class ProjectService:
             "members": member_results,
             "verification": {"valid": valid, "errors": errors},
         }
+
+    def download_archive_evidence(self, project_id: str, episode_index: int) -> bytes:
+        verification = self.verify_archive_evidence(project_id, episode_index)
+        if verification["bundle_status"] != "complete":
+            raise ValueError(
+                "; ".join(verification["verification"].get("errors", []))
+                or "archive evidence bundle is not complete"
+            )
+        manifest = verification["manifest"]
+        if not isinstance(manifest, Mapping):
+            raise ValueError("archive evidence bundle manifest is missing")
+
+        store = ArchiveEvidenceStore(self.artifact_root)
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("manifest.json", canonical_bytes(manifest))
+            members = manifest["members"]
+            for role in ("audit_report", "provenance", "motioncore"):
+                member = members.get(role)
+                if not isinstance(member, Mapping):
+                    continue
+                content = store.read_bytes(
+                    str(member["ref"]),
+                    expected_sha256=str(member["sha256"]),
+                    label=role,
+                )
+                bundle.writestr(f"{role}.json", content)
+
+            label = members["label_package"]
+            label_package = self._labeling_boundary()._packages.resolve(
+                str(label["ref"])
+            )
+            label_bytes = canonical_bytes(label_package)
+            if hashlib.sha256(label_bytes).hexdigest() != label["sha256"]:
+                raise ArchiveEvidenceError("label_package: content hash mismatch")
+            bundle.writestr("label_package.json", label_bytes)
+        return output.getvalue()
+
+    @staticmethod
+    def _verify_motioncore_member(
+        store: ArchiveEvidenceStore,
+        member: Mapping[str, object],
+        *,
+        episode_index: int,
+    ) -> list[str]:
+        try:
+            reference = member.get("ref")
+            sha256 = member.get("sha256")
+            if not isinstance(reference, str) or not isinstance(sha256, str):
+                raise ArchiveEvidenceError("motioncore: member reference is invalid")
+            data = store.read_bytes(reference, expected_sha256=sha256, label="motioncore")
+            try:
+                document = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as error:
+                raise ArchiveEvidenceError("motioncore: member is not valid JSON") from error
+            if not isinstance(document, Mapping) or canonical_bytes(document) != data:
+                raise ArchiveEvidenceError("motioncore: member must be a canonical object")
+            lineage = document.get("lineage")
+            if (
+                document.get("episode_index") != episode_index
+                or document.get("mode") != "production"
+                or not isinstance(document.get("signals"), Mapping)
+                or not document["signals"]
+                or not isinstance(lineage, Mapping)
+                or lineage.get("mode") != "production"
+                or lineage.get("remote_task_id") != member.get("remote_task_id")
+            ):
+                raise ArchiveEvidenceError("motioncore: production lineage or episode scope is invalid")
+        except (ArchiveEvidenceError, ValueError, TypeError) as error:
+            return [str(error)]
+        return []
 
     def _verify_audit_report_member(
         self,
@@ -1123,6 +1244,23 @@ class ProjectService:
             self._labeling = LabelingBoundaryService(self, self.artifact_root)
         return self._labeling
 
+    def produce_label_timeline(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        execution_binding: Mapping[str, Any] | None = None,
+        publish_current: bool = True,
+    ) -> Any:
+        """Run the configured labeling pipeline for one project episode."""
+        self.project(project_id)
+        return self._labeling_boundary().produce(
+            project_id,
+            episode_index,
+            execution_binding=execution_binding,
+            publish_current=publish_current,
+        )
+
     def _assemble_episode_bundle(
         self,
         project_id: str,
@@ -1147,6 +1285,14 @@ class ProjectService:
                 converted_finding_to_dict(finding)
                 for finding in self.episode_normalized_events(project_id, episode_index)
             ]
+            motioncore_store = MotionCoreSignalStore(
+                self.project_artifact_dir(project_id)
+            )
+            motioncore_record = motioncore_store.episode(episode_index)
+            has_motioncore_values = bool(motioncore_record.get("signals"))
+            motioncore_mode = motioncore_record.get("mode")
+            if has_motioncore_values and motioncore_mode not in {"mock", "production"}:
+                raise ArchiveEvidenceError("motioncore: stored artifact mode is invalid")
             return assemble_archive_bundle(
                 project_id=project_id,
                 episode_index=episode_index,
@@ -1160,6 +1306,10 @@ class ProjectService:
                 label_sha256=label.sha256,
                 provenance_record=provenance,
                 archived_at=archived_at,
+                motioncore_record=(
+                    motioncore_record if motioncore_mode == "production" else None
+                ),
+                motioncore_required=(has_motioncore_values and motioncore_mode == "mock"),
             )
         except ArchiveEvidenceError:
             raise
@@ -1502,6 +1652,17 @@ class ProjectService:
             )
         return summary
 
+    def episode_cost_entry(self, project_id: str, episode_index: int) -> dict[str, object] | None:
+        """Return a recorded cost entry for one episode, without estimating it."""
+        summary = self._cleaning_store(project_id).load()
+        if summary is None:
+            return None
+        result = next(
+            (item for item in summary.results if item.episode_index == episode_index),
+            None,
+        )
+        return result.cost.model_dump(mode="json") if result and result.cost else None
+
     def benefit_report(self, project_id: str) -> BenefitReport:
         """修复收益只是 findings 的一个视图, 每次现算, 不落盘也不改 scorer_version。"""
         summary = self.cleaning_summary(project_id)
@@ -1580,7 +1741,7 @@ class ProjectService:
         prompt: str,
         image_count: int,
         duration_seconds: float,
-    ) -> None:
+    ) -> dict[str, object] | None:
         """Record a labeling-chain cost entry without rewriting an existing measured one.
 
         Both VLM paths cost money. A successful labeling call without usable usage still
@@ -1598,6 +1759,7 @@ class ProjectService:
             )
         results = []
         changed = False
+        cost_entry: dict[str, object] | None = None
         for result in summary.results:
             if result.episode_index != episode_index:
                 results.append(result)
@@ -1619,10 +1781,12 @@ class ProjectService:
                     )
                 }
             )
+            if result.cost is not None:
+                cost_entry = result.cost.model_dump(mode="json")
             changed = True
             results.append(result)
         if not changed:
-            return
+            return None
         updated = summary.model_copy(
             update={
                 "results": results,
@@ -1630,6 +1794,7 @@ class ProjectService:
             }
         )
         store.save(updated)
+        return cost_entry
 
     def budget_preflight(
         self,
@@ -1687,6 +1852,16 @@ class ProjectService:
                     "actor": record.actor.model_dump(mode="json"),
                     "accepted_at": record.accepted_at.isoformat(),
                 }
+        if consume_continuation:
+            self._record_budget_event(
+                project_id,
+                {
+                    "event": "paused",
+                    "estimate": estimate,
+                    "budget": settings.budget,
+                    "at": utc_now().isoformat(),
+                },
+            )
         raise BudgetPausedError(estimate, settings.budget)
 
     def continue_budget(
@@ -1710,6 +1885,16 @@ class ProjectService:
         )
         with self._budget_continuation_lock(project_id):
             self._budget_continuation_store(project_id).save(record)
+            self._record_budget_event(
+                project_id,
+                {
+                    "event": "continued",
+                    "estimate": accepted_estimate,
+                    "actor": actor.model_dump(mode="json"),
+                    "accepted_at": record.accepted_at.isoformat(),
+                    "at": record.accepted_at.isoformat(),
+                },
+            )
             self._budget_continuations[project_id] = {
                 "estimate": accepted_estimate,
                 "actor": actor.model_dump(mode="json"),
@@ -1723,6 +1908,86 @@ class ProjectService:
             "accepted_at": record.accepted_at.isoformat(),
         }
 
+    def budget_events(self, project_id: str) -> list[dict[str, object]]:
+        self.project(project_id)
+        path = self._budget_event_path(project_id)
+        if not path.is_file():
+            return []
+        return [
+            event
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+            for event in [json.loads(line)]
+        ]
+
+    def cost_calibration(self, project_id: str) -> dict[str, object]:
+        """Return the latest project-scoped budget calibration state if recorded."""
+        self.project(project_id)
+        acceptance_root = self.artifact_root / "governance" / "acceptance"
+        best: tuple[str, int, Mapping[str, Any]] | None = None
+        if acceptance_root.is_dir():
+            for acceptance_dir in sorted(acceptance_root.iterdir()):
+                directory = acceptance_dir / "budget-calibration"
+                if not directory.is_dir():
+                    continue
+                for path in directory.glob("v*.json"):
+                    if not path.stem[1:].isdigit():
+                        continue
+                    try:
+                        record = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        continue
+                    payload = record.get("payload")
+                    if (
+                        not isinstance(payload, Mapping)
+                        or payload.get("project_id") != project_id
+                    ):
+                        continue
+                    created_at = record.get("created_at")
+                    version = record.get("version")
+                    if not isinstance(created_at, str) or not isinstance(version, int):
+                        continue
+                    key = (created_at, version)
+                    if best is None or key > best[:2]:
+                        best = (*key, payload)
+        if best is None:
+            return {
+                "status": "uncalibrated",
+                "calibration_version": None,
+                "error_margin": None,
+            }
+        payload = best[2]
+        status = payload.get("status")
+        version = payload.get("calibration_version")
+        margin = payload.get("error_margin")
+        if (
+            status != "calibrated"
+            or not isinstance(version, str)
+            or not version.strip()
+            or isinstance(margin, bool)
+            or not isinstance(margin, (int, float))
+            or not math.isfinite(float(margin))
+            or float(margin) < 0
+        ):
+            return {
+                "status": "uncalibrated",
+                "calibration_version": None,
+                "error_margin": None,
+            }
+        return {
+            "status": "calibrated",
+            "calibration_version": version,
+            "error_margin": float(margin),
+        }
+
+    def _record_budget_event(
+        self, project_id: str, event: dict[str, object]
+    ) -> None:
+        path = self._budget_event_path(project_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+
     def run_cleaning(
         self,
         project_id: str,
@@ -1730,10 +1995,12 @@ class ProjectService:
         on_progress: ProgressCallback | None = None,
         filter_summary: FilterSummary | None = None,
         *,
+        episode_indexes: list[int] | None = None,
         fidelity_evidence_by_episode: Mapping[int, Mapping[str, object]] | None = None,
         _skip_budget_check: bool = False,
     ) -> CleaningRun:
-        episode_indexes = getattr(config, "episode_indexes", None)
+        if episode_indexes is None:
+            episode_indexes = getattr(config, "episode_indexes", None)
         if not _skip_budget_check:
             self.budget_preflight(project_id, config)
         scoring_config = CleaningConfig.model_validate(
@@ -1783,6 +2050,7 @@ class ProjectService:
             filter_summary=filter_summary,
             signal_derivations_by_episode=signal_derivations_by_episode,
             fidelity_evidence_by_episode=fidelity_evidence_by_episode,
+            field_rules=self.filter_config(project_id).field_rules,
         )
         if not config.overwrite_manual:
             results = [
@@ -1808,6 +2076,10 @@ class ProjectService:
                 provenance_by_episode_id.get(str(result.episode_index), {}),
                 relevant_signals=_EXPORT_REQUIRED_SIGNALS,
             )
+            review_reasons = self._review_gate_reasons(project_id, result)
+            if status == "passed" and review_reasons:
+                status = "review"
+                reasons = (*reasons, *review_reasons)
             if status == result.status:
                 gated_results.append(result)
                 continue
@@ -1867,26 +2139,47 @@ class ProjectService:
         *,
         timeline_producer: dict[str, object] | None = None,
     ) -> EpisodeQualityResult:
+        action = request.action or request.status or "unknown"
+        if actor is None or actor.anonymous:
+            reason = "review decisions require an authenticated actor"
+            self.record_review_refusal(
+                project_id,
+                episode_index,
+                attempted_action=action,
+                reason=reason,
+                actor=actor,
+            )
+            raise ReviewAuthenticationError(reason)
         reader = self.reader(project_id)
         reader.episode(episode_index)
         summary = self.cleaning_summary(project_id)
         by_index = {result.episode_index: result for result in summary.results}
         existing = by_index[episode_index]
-        actor = actor or ANONYMOUS
         citation_ids = list(request.basis_event_ids or [])
         findings = (
             self.episode_normalized_events(project_id, episode_index)
             if citation_ids
             else []
         )
-        trace = build_review_trace_parts(
-            basis_event_ids=citation_ids,
-            findings=findings,
-            project_id=project_id,
-            episode_index=episode_index,
-            vlm_config=summary.config.vlm,
-            timeline_producer=timeline_producer,
-        )
+        try:
+            trace = build_review_trace_parts(
+                basis_event_ids=citation_ids,
+                findings=findings,
+                project_id=project_id,
+                episode_index=episode_index,
+                vlm_config=summary.config.vlm,
+                timeline_producer=timeline_producer,
+            )
+        except ValueError as error:
+            self.record_review_refusal(
+                project_id,
+                episode_index,
+                attempted_action=action,
+                reason=str(error),
+                actor=actor,
+                emit_alert=False,
+            )
+            raise
         # 核验不改 status: 它只是「我看过了」, 不构成对数据的裁决。真要改 status 的是
         # 批准(收下)和驳回(剔除) —— 这样一集原本 passed 的数据不会被核验降级回 review。
         status = request.status
@@ -1903,15 +2196,58 @@ class ProjectService:
             provenance_by_episode_id.get(str(episode_index), {}),
             relevant_signals=_EXPORT_REQUIRED_SIGNALS,
         )
+        if requested_status == "passed":
+            result_version = existing.result_version or existing.updated_at.isoformat()
+            cited_items = list(request.resolution_refs or [])
+            prior_decisions = (
+                (existing.review.verification, existing.review.approval, existing.review.manual)
+                if existing.review is not None
+                else ()
+            )
+            for prior in prior_decisions:
+                if prior is None:
+                    continue
+                cited_items.extend(prior.resolution_refs)
+                cited_items.extend(
+                    f"event:{result_version}:{event_id}" for event_id in prior.basis_event_ids
+                )
+            cited_items.extend(
+                f"event:{result_version}:{event_id}" for event_id in citation_ids
+            )
+            review_reasons = self._review_gate_reasons(
+                project_id, existing, cited_items
+            )
+            if review_reasons:
+                status = "review"
+                reasons = (*reasons, *review_reasons)
+                self.record_review_refusal(
+                    project_id,
+                    episode_index,
+                    attempted_action=action,
+                    reason="; ".join(review_reasons),
+                    actor=actor,
+                    emit_alert=False,
+                )
         denial_reasons = tuple(reasons) if status != requested_status else ()
-        review = _advance_review(
-            existing.review,
-            request,
-            actor,
-            trace=trace,
-            effective_status=status,
-            gate_denial_reasons=denial_reasons,
-        )
+        try:
+            review = _advance_review(
+                existing.review,
+                request,
+                actor,
+                trace=trace,
+                effective_status=status,
+                gate_denial_reasons=denial_reasons,
+            )
+        except ReviewTransitionError as error:
+            self.record_review_refusal(
+                project_id,
+                episode_index,
+                attempted_action=action,
+                reason=str(error),
+                actor=actor,
+                emit_alert=False,
+            )
+            raise
         note = request.note
         if status != requested_status:
             note = _append_gate_reasons(note, reasons)
@@ -1933,6 +2269,102 @@ class ProjectService:
         )
         self._cleaning_store(project_id).save(new_summary)
         return updated
+
+    def record_review_refusal(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        attempted_action: str,
+        reason: str,
+        actor: Actor | None = None,
+        emit_alert: bool = True,
+    ) -> dict[str, object]:
+        """Persist an authentication refusal without touching review state."""
+        record: dict[str, object] = {
+            "schema_version": 1,
+            "event": "review_write_refused",
+            "dataset_id": project_id,
+            "episode_index": episode_index,
+            "attempted_action": attempted_action,
+            "reason": reason,
+            "actor": actor.model_dump(mode="json") if actor is not None else {"anonymous": True},
+            "at": utc_now().isoformat(),
+        }
+        directory = self.artifact_root / "review-refusals"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{uuid4().hex}.json"
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        if emit_alert:
+            alert = {
+                **record,
+                "alert_type": "unauthenticated_review_write",
+                "status": "open",
+            }
+            alert_directory = self.artifact_root / "review-alerts"
+            alert_directory.mkdir(parents=True, exist_ok=True)
+            (alert_directory / f"{uuid4().hex}.json").write_text(
+                json.dumps(alert, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        return record
+
+    def review_refusals(
+        self,
+        project_id: str,
+        *,
+        episode_index: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, object]:
+        """Read persisted authentication refusals for one project."""
+        self.project(project_id)
+        if episode_index is not None:
+            self.reader(project_id).episode(episode_index)
+        records = [
+            json.loads(path.read_text(encoding="utf-8"))
+            for path in (self.artifact_root / "review-refusals").glob("*.json")
+        ] if (self.artifact_root / "review-refusals").exists() else []
+        scoped = [
+            record for record in records
+            if record.get("dataset_id") == project_id
+            and (episode_index is None or record.get("episode_index") == episode_index)
+        ]
+        scoped.sort(key=lambda record: str(record.get("at", "")), reverse=True)
+        return {
+            "items": scoped[offset : offset + limit],
+            "total": len(scoped),
+            "limit": limit,
+            "offset": offset,
+        }
+
+    def review_alerts(
+        self,
+        project_id: str,
+        *,
+        episode_index: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, object]:
+        """Read open authentication alerts for one project."""
+        self.project(project_id)
+        if episode_index is not None:
+            self.reader(project_id).episode(episode_index)
+        directory = self.artifact_root / "review-alerts"
+        records = [
+            json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.json")
+        ] if directory.exists() else []
+        scoped = [
+            record for record in records
+            if record.get("dataset_id") == project_id
+            and (episode_index is None or record.get("episode_index") == episode_index)
+        ]
+        scoped.sort(key=lambda record: str(record.get("at", "")), reverse=True)
+        return {
+            "items": scoped[offset : offset + limit],
+            "total": len(scoped),
+            "limit": limit,
+            "offset": offset,
+        }
 
     def run_filters(
         self,
@@ -2026,6 +2458,61 @@ class ProjectService:
             if finding_matches_episode(finding, project_id, episode_index)
         ]
 
+    def _review_gate_reasons(
+        self,
+        project_id: str,
+        result: EpisodeQualityResult,
+        resolution_refs: Iterable[str] = (),
+    ) -> tuple[str, ...]:
+        config = GateConfigStore(self.project_artifact_dir(project_id)).state(project_id)
+        if config is None:
+            config = GateConfigStore(self.artifact_root).state(project_id)
+        selectors = (config or {}).get("current", {}).get("review_selector_snapshot", [])
+        if not selectors:
+            return ()
+
+        version = result.result_version or result.updated_at.isoformat()
+        items: list[dict[str, object]] = []
+        for index, finding in enumerate(result.findings):
+            items.append({
+                "item_id": f"finding:{version}:{index}",
+                "item_kind": "finding",
+                "type": finding.code,
+            })
+        for finding in self.episode_normalized_events(project_id, result.episode_index):
+            event = finding.event
+            if not hasattr(event, "event_id"):
+                continue
+            items.append({
+                "item_id": f"event:{version}:{event.event_id}",
+                "item_kind": "event",
+                "code": event.code,
+                "category": event.category.value,
+                "severity": event.severity.value,
+            })
+        try:
+            timeline = self._labeling_boundary().read(project_id, result.episode_index)
+        except KeyError:
+            timeline = None
+        if isinstance(timeline, Mapping):
+            label_version = timeline.get("label_version")
+            if isinstance(label_version, str):
+                for index, mistake in enumerate(timeline.get("mistakes") or []):
+                    if not isinstance(mistake, Mapping):
+                        continue
+                    mistake_id = mistake.get("id") or str(index)
+                    items.append({
+                        "item_id": f"mistake:{label_version}:{mistake_id}",
+                        "item_kind": "mistake",
+                        "type": mistake.get("type"),
+                    })
+        matched = [
+            item for item in items
+            if any(_matches_review_selector(selector, item) for selector in selectors)
+        ]
+        pending = decision_gate.pending_review_item_ids(matched, resolution_refs)
+        return tuple(f"review item {item_id} requires a cited human resolution" for item_id in pending)
+
     def filter_detail(self, project_id: str, stage_id: str, episode_index: int) -> FilterDetail:
         self.reader(project_id).episode(episode_index)
         allowed = {
@@ -2102,6 +2589,26 @@ class ProjectService:
             dictionary_id,
             dictionary_version,
             dictionary_digest,
+        )
+
+    def register_cleaning_config(
+        self,
+        project_id: str,
+        config_version: str,
+        config: CleaningConfig,
+    ) -> CleaningConfig:
+        """Register one immutable cleaning configuration version for batch jobs."""
+        self.project(project_id)
+        return self._cleaning_config_store(project_id).save(config_version, config)
+
+    def cleaning_config(self, project_id: str, config_version: str) -> CleaningConfig:
+        """Resolve a registered cleaning configuration version fail-closed."""
+        self.project(project_id)
+        return self._cleaning_config_store(project_id).load(config_version)
+
+    def _cleaning_config_store(self, project_id: str) -> CleaningConfigVersionStore:
+        return CleaningConfigVersionStore(
+            self.project_artifact_dir(project_id) / "cleaning-configs"
         )
 
     def _field_dictionary_store(self, project_id: str) -> FieldDictionaryStore:
@@ -2308,6 +2815,7 @@ class ProjectService:
                 "cleaning_summary": cleaning_summary,
                 "filter_summary": filter_summary,
                 "project_uuid": project_uuid,
+                "rds_project_id": project_id,
                 # 主站 saveResults 对每一集强制要求 origin; 未声明来源的集会在
                 # save_structured_results 里直接拒绝, 而不是发出去被 400 吞掉。
                 "provenance_index": self.provenance_index(project_id),
@@ -2365,6 +2873,13 @@ class ProjectService:
             / continuation_filename(project_id)
         )
         return BudgetContinuationStore(path)
+
+    def _budget_event_path(self, project_id: str) -> Path:
+        return (
+            self.project_artifact_dir(project_id)
+            / "budget-continuations"
+            / f"{continuation_filename(project_id)}.events.jsonl"
+        )
 
     def _vlm_settings_store(self, project_id: str) -> VlmSettingsStore:
         return VlmSettingsStore(self.project_artifact_dir(project_id) / "vlm_settings.json")
@@ -2437,11 +2952,51 @@ class ProjectService:
 
     def filter_check_report(self, project_id: str, run_id: str) -> FilterCheckReport | None:
         """Return the deterministic check results and events for one run."""
+        result = self.check_run_artifact(project_id, run_id)
+        return result.artifact.report if result.artifact is not None else None
+
+    def check_run_artifact(self, project_id: str, run_id: str) -> CheckRunReadResult:
+        """Read one validated check artifact within the requested project."""
         self.project(project_id)
-        path = self._filter_run_dir(project_id, run_id) / "checks.json"
-        if not path.is_file():
-            return None
-        return FilterCheckReport.model_validate_json(path.read_text(encoding="utf-8"))
+        return load_check_run_artifact(
+            self._filter_run_dir(project_id, run_id) / "checks.json",
+            project_id=project_id,
+        )
+
+    def check_run_artifacts(
+        self,
+        project_id: str,
+        *,
+        episode_index: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[int, list[tuple[str, CheckRunReadResult]]]:
+        """List stored check runs, optionally retaining only runs with episode events."""
+        self.project(project_id)
+        if episode_index is not None:
+            self.reader(project_id).episode(episode_index)
+
+        runs_root = self.project_artifact_dir(project_id) / "filters" / "runs"
+        if not runs_root.is_dir():
+            return 0, []
+
+        run_paths = sorted(
+            (path for path in runs_root.iterdir() if path.is_dir()),
+            key=lambda path: (-path.stat().st_mtime_ns, path.name),
+        )
+        matching: list[tuple[str, CheckRunReadResult]] = []
+        for path in run_paths:
+            result = load_check_run_artifact(path / "checks.json", project_id=project_id)
+            if (
+                episode_index is not None
+                and result.artifact is not None
+                and episode_index not in result.artifact.events_by_episode
+            ):
+                continue
+            matching.append((path.name, result))
+
+        total = len(matching)
+        return total, matching[offset : offset + limit]
 
     def _infer_kinematics_config(self, project_id: str) -> FilterKinematicsConfig:
         metadata = self.project(project_id).dataset

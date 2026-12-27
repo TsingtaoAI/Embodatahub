@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import hashlib
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -30,6 +31,7 @@ from robot_data_studio.quality.model_governance import (
     compare_models_on_batch,
     diff_annotation_versions,
     evaluate_regression_gate,
+    resolve_review_type_selectors,
 )
 
 from .common import (
@@ -46,7 +48,6 @@ from .common import (
 from .storage import GovernanceJsonStore
 
 MODEL_DIR = "governance/model-governance"
-_REVIEW_TYPE_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789_-")
 
 
 class RerunBody(GovernanceWritePayload):
@@ -59,6 +60,12 @@ class RerunBody(GovernanceWritePayload):
     package_id: Any = None
     new_package_id: Any = None
     new_run_id: Any = None
+
+
+class MultiModelBody(GovernanceWritePayload):
+    model_config = ConfigDict(extra="ignore")
+
+    source_run_ids: Any = None
 
 
 class RegisterModelBody(GovernanceWritePayload):
@@ -517,6 +524,29 @@ class ModelGovernanceService:
         ]
         return dict(matching[-1]) if matching else None
 
+    def require_gate_verdict(self, project_id: str, candidate_version: str) -> dict[str, Any]:
+        """Require a passing verdict for this version on an available frozen golden set."""
+        result = self._gates_store(project_id).read()
+        gates = result.data.get("gates", []) if result.status == "recorded" else []
+        matching = [
+            entry
+            for entry in gates
+            if isinstance(entry, Mapping)
+            and entry.get("candidate_version") == candidate_version
+        ]
+        gate = dict(matching[-1]) if matching else None
+        if gate is None:
+            raise GovernanceConflictError(
+                f"activation of version {candidate_version!r} requires a passing frozen golden gate; no verdict is recorded",
+                conflicts=(candidate_version,),
+            )
+        if gate.get("status") != "passed" or gate.get("corpus_status") != "available":
+            raise GovernanceConflictError(
+                f"activation of version {candidate_version!r} is blocked by gate {gate.get('gate_id')}: {gate.get('reason') or gate.get('corpus_reason') or gate.get('status')}",
+                conflicts=(candidate_version,),
+            )
+        return gate
+
     def list_runs(self, project_id: str) -> dict[str, Any]:
         runs, status, reason = self._load_runs(project_id)
         lifecycle, lifecycle_audits, lifecycle_error = self._load_lifecycle(project_id)
@@ -753,6 +783,7 @@ class ModelGovernanceService:
         model = _text(body.model if body.model is not None else body.model_id, "model")
         version = _text(body.version, "version")
         assert model is not None and version is not None
+        self.require_gate_verdict(project_id, version)
         lifecycle, audits, error = self._load_lifecycle(project_id)
         if error is not None:
             raise GovernanceUnavailableError(error)
@@ -859,6 +890,12 @@ class ModelGovernanceService:
             )
         except ModelGovernanceError as exc:
             raise GovernanceConflictError(str(exc), conflicts=(f"{model}@{ver}",)) from exc
+        activated_version = updated.active_version(model)
+        if (
+            activated_version is not None
+            and activated_version != lifecycle.active_version(model)
+        ):
+            self.require_gate_verdict(project_id, activated_version)
         audit = build_audit_event(
             action="deprecate_model_version",
             confirmation_action=decision.action,
@@ -936,6 +973,7 @@ class ModelGovernanceService:
                 )
         except ModelGovernanceError as exc:
             raise GovernanceConflictError(str(exc), conflicts=(model,)) from exc
+        self.require_gate_verdict(project_id, activated)
         audit = build_audit_event(
             action="rollback_model_version",
             confirmation_action=decision.action,
@@ -1009,6 +1047,15 @@ class ModelGovernanceService:
             return False, (f"model {binding.model}@{binding.model_version}",)
         return True, ()
 
+    @staticmethod
+    def _episode_index(episode_id: str) -> int | None:
+        tail = episode_id.rsplit("/", 1)[-1]
+        if tail.startswith("ep-"):
+            tail = tail[3:]
+        if not tail.isdecimal():
+            return None
+        return int(tail)
+
     def rerun(
         self, project_id: str, payload: object, actor: Any
     ) -> dict[str, Any]:
@@ -1047,6 +1094,19 @@ class ModelGovernanceService:
                 missing=(source_id,),
             )
         binding = _binding_from_run(source)
+        gate = self._latest_gate_for_run(project_id, source["run_id"])
+        if gate is None or gate.get("status") != "passed" or gate.get("corpus_status") != "available":
+            raise GovernanceConflictError(
+                f"recorded gate verdict for source run {source['run_id']!r} is missing or not passing on a frozen golden set",
+                conflicts=(source["run_id"],),
+            )
+        producer_versions = source.get("producer_versions")
+        operator = producer_versions.get("operator") if isinstance(producer_versions, Mapping) else None
+        if not isinstance(operator, Mapping) or not isinstance(operator.get("manifest_version"), str):
+            raise GovernanceConflictError(
+                f"recorded operator version for source run {source['run_id']!r} is unavailable",
+                conflicts=(source["run_id"],),
+            )
         lifecycle, _audits, lifecycle_error = self._load_lifecycle(project_id)
         if lifecycle_error is not None:
             raise GovernanceUnavailableError(lifecycle_error)
@@ -1077,26 +1137,85 @@ class ModelGovernanceService:
         assert new_run_id is not None
         while new_run_id in runs:
             new_run_id = f"run-{uuid4().hex[:12]}"
-        new_run = deepcopy(source)
-        new_run.update(
-            {
-                "run_id": new_run_id,
-                "package_id": package_id,
-                "parent_run_id": source["run_id"],
-                "source_run_id": source["run_id"],
-                "rerun_of": source["run_id"],
-                "binding": binding.as_dict(),
-                "cost": 0.0,
-                "cost_basis": "no execution cost was recorded for this rerun",
-                "recorded_at": at,
-                "rerun": {
-                    "status": "recorded",
-                    "reused_versions": binding.as_dict(),
-                    "source_package_id": source["package_id"],
-                    "package_id": package_id,
-                },
-            }
+        episode_results: dict[str, dict[str, Any]] = {}
+        execution_errors: list[dict[str, str]] = []
+        execution_binding = dict(binding.as_dict())
+        execution_binding["operator_version"] = operator["manifest_version"]
+        for episode_id in source["episode_ids"]:
+            episode_index = self._episode_index(episode_id)
+            if episode_index is None:
+                execution_errors.append(
+                    {"episode_id": episode_id, "stage": "resolve_input", "error": "episode id does not identify a project episode"}
+                )
+                continue
+            try:
+                production = self.projects.produce_label_timeline(
+                    project_id,
+                    episode_index,
+                    execution_binding=execution_binding,
+                    publish_current=False,
+                )
+                timeline = production.timeline
+                outcome = timeline.get("outcome")
+                cost_entry = production.cost_entry
+                episode_results[episode_id] = {
+                    "status": "success",
+                    "timeline_ref": production.reference,
+                    "label_version": production.label_version,
+                    "outcome": outcome,
+                    "subgoals": timeline.get("subgoals", []),
+                    "producer_versions": production.artifact.get("producer_versions"),
+                    "cost": cost_entry,
+                }
+            except (KeyError, OSError, RuntimeError, ValueError) as error:
+                execution_errors.append(
+                    {"episode_id": episode_id, "stage": "labeling", "error": str(error)}
+                )
+        completed = len(episode_results)
+        total = len(source["episode_ids"])
+        episode_costs: dict[str, Any] = {}
+        total_cost = 0.0
+        for episode_id, episode_result in episode_results.items():
+            cost_entry = episode_result.get("cost")
+            if isinstance(cost_entry, Mapping):
+                episode_costs[episode_id] = dict(cost_entry)
+                cost = cost_entry.get("cost")
+                if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                    total_cost += float(cost)
+        execution_status = (
+            "completed" if completed == total else "partial" if completed else "failed"
         )
+        new_run = {
+            "run_id": new_run_id,
+            "package_id": package_id,
+            "parent_run_id": source["run_id"],
+            "source_run_id": source["run_id"],
+            "rerun_of": source["run_id"],
+            "binding": binding.as_dict(),
+            "episode_ids": list(source["episode_ids"]),
+            "items": episode_results,
+            "metrics": {
+                "completed_episode_rate": completed / total if total else 0.0,
+                "completed_episode_count": float(completed),
+            },
+            "cost": round(total_cost, 8),
+            "cost_basis": "episode labeling cost entries" if episode_costs else "cost unavailable",
+            "episode_costs": episode_costs,
+            "executor_mode": "production",
+            "recorded_at": at,
+            "rerun": {
+                "status": execution_status,
+                "reused_versions": binding.as_dict(),
+                "operator_version": execution_binding.get("operator_version"),
+                "gate_id": gate.get("gate_id") if gate else None,
+                "gate_config_version": gate.get("config_version") if gate else None,
+                "gate_evidence": gate,
+                "input_episode_ids": list(source["episode_ids"]),
+                "source_package_id": source["package_id"],
+                "package_id": package_id,
+                "errors": execution_errors,
+            },
+        }
         self._save_run(project_id, new_run)
         audit = build_audit_event(
             action="rerun_model_version",
@@ -1115,7 +1234,13 @@ class ModelGovernanceService:
                 "package_id": package_id,
                 "binding": binding.as_dict(),
             },
-            details={"source_run_id": source["run_id"], "run_id": new_run_id},
+            details={
+                "source_run_id": source["run_id"],
+                "run_id": new_run_id,
+                "execution_status": execution_status,
+                "completed_episodes": completed,
+                "failed_episodes": len(execution_errors),
+            },
         ).as_dict()
         audits, _ = self._append_audit(
             project_id, audit, store_name="rerun-audits.json"
@@ -1131,6 +1256,110 @@ class ModelGovernanceService:
             "source_package_id": source["package_id"],
             "audit": audit,
             "audits": audits,
+            "confirmation_target": target,
+        }
+
+    def run_multi_model_batch(
+        self, project_id: str, payload: object, actor: Any
+    ) -> dict[str, Any]:
+        body = parse_model_payload(MultiModelBody, payload)
+        target = f"{project_id}/model-governance/multi-model-runs"
+        decision = validate_confirmation(
+            body,
+            allowed_actions=("run_multi_model_batch",),
+            allowed_targets=(target,),
+            canonical_action="run_multi_model_batch",
+            require_reason=True,
+        )
+        if not isinstance(body.source_run_ids, list) or len(body.source_run_ids) < 2:
+            raise GovernanceValidationError(
+                "source_run_ids must contain at least two recorded run ids",
+                field="source_run_ids",
+            )
+        identifiers = [_text(value, "source_run_ids") for value in body.source_run_ids]
+        source_ids = [value for value in identifiers if value is not None]
+        if len(set(source_ids)) != len(source_ids):
+            raise GovernanceValidationError(
+                "source_run_ids must not contain duplicates", field="source_run_ids"
+            )
+        runs, status, reason = self._load_runs(project_id)
+        if status == "unavailable":
+            raise GovernanceUnavailableError(reason or "model governance runs are unavailable")
+        sources = [self._find_run(runs, identifier) for identifier in source_ids]
+        missing = [identifier for identifier, source in zip(source_ids, sources) if source is None]
+        if missing:
+            raise GovernanceNotFoundError(
+                "one or more model results are not recorded", missing=missing
+            )
+        resolved = [source for source in sources if source is not None]
+        snapshot = list(resolved[0]["episode_ids"])
+        if any(list(source["episode_ids"]) != snapshot for source in resolved[1:]):
+            raise GovernanceConflictError(
+                "multi-model execution requires one shared episode input snapshot",
+                conflicts=("episode_ids",),
+            )
+        bindings = [_binding_from_run(source) for source in resolved]
+        labels = [
+            f"{binding.model}@{binding.model_version}"
+            for binding in bindings
+            if binding.kind == "model"
+        ]
+        if len(labels) != len(resolved) or len(set(labels)) != len(labels):
+            raise GovernanceValidationError(
+                "multi-model execution requires distinct model version bindings",
+                field="source_run_ids",
+            )
+        snapshot_id = hashlib.sha256(
+            "\n".join(snapshot).encode("utf-8")
+        ).hexdigest()
+        model_results: list[dict[str, Any]] = []
+        for source in resolved:
+            rerun_body = {
+                "confirmation": {
+                    "action": "rerun_model_version",
+                    "target": self.reruns_target(project_id),
+                    "acknowledged": True,
+                },
+                "reason": decision.reason,
+                "source_run_id": source["run_id"],
+                "new_package_id": f"{source['package_id']}-multi-{uuid4().hex[:8]}",
+            }
+            try:
+                result = self.rerun(project_id, rerun_body, actor)
+                run = result["run"]
+                model_results.append(
+                    {
+                        "source_run_id": source["run_id"],
+                        "run_id": run["run_id"],
+                        "binding": run["binding"],
+                        "status": run["rerun"]["status"],
+                        "metrics": run["metrics"],
+                        "cost": run["cost"],
+                        "cost_basis": run["cost_basis"],
+                        "errors": run["rerun"]["errors"],
+                    }
+                )
+            except (GovernanceConflictError, GovernanceNotFoundError, GovernanceUnavailableError, GovernanceValidationError) as error:
+                model_results.append(
+                    {
+                        "source_run_id": source["run_id"],
+                        "binding": source["binding"],
+                        "status": "failed",
+                        "metrics": {},
+                        "cost": 0.0,
+                        "cost_basis": "no execution cost",
+                        "errors": [{"stage": "preflight", "error": str(error)}],
+                    }
+                )
+        completed_runs = [result["run_id"] for result in model_results if result.get("run_id")]
+        comparison: dict[str, Any] = {"status": "unavailable", "reason": "no model rerun completed"}
+        if len(completed_runs) >= 2:
+            comparison = self.compare_runs(project_id, ",".join(completed_runs))
+        return {
+            "status": "recorded",
+            "input_snapshot": {"snapshot_id": snapshot_id, "episode_ids": snapshot},
+            "model_results": model_results,
+            "comparison": comparison,
             "confirmation_target": target,
         }
 
@@ -1218,34 +1447,11 @@ class ModelGovernanceService:
         return thresholds
 
     def _parse_review_types(self, raw: Any) -> tuple[str, ...]:
-        if not isinstance(raw, list):
-            raise GovernanceValidationError(
-                "review_types must be an array of strings", field="review_types"
-            )
-        cleaned: list[str] = []
-        for index, item in enumerate(raw):
-            if not isinstance(item, str) or not item.strip():
-                raise GovernanceValidationError(
-                    f"review_types[{index}] must be a non-empty string",
-                    field=f"review_types[{index}]",
-                )
-            token = item.strip()
-            if any(char not in _REVIEW_TYPE_CHARS for char in token) or not token[0].isalpha():
-                raise GovernanceValidationError(
-                    f"review_types[{index}] contains unsupported characters",
-                    field=f"review_types[{index}]",
-                )
-            if token in cleaned:
-                raise GovernanceValidationError(
-                    f"review_types contains duplicate type {token!r}",
-                    field="review_types",
-                )
-            cleaned.append(token)
-        if not cleaned:
-            raise GovernanceValidationError(
-                "review_types must declare at least one type", field="review_types"
-            )
-        return tuple(cleaned)
+        try:
+            selectors = resolve_review_type_selectors(raw)
+        except GateConfigurationError as error:
+            raise GovernanceValidationError(str(error), field="review_types") from error
+        return tuple(selector["selector"] for selector in selectors)
 
     def create_gate_config_version(
         self, project_id: str, payload: object, actor: Any

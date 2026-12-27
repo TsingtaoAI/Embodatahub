@@ -123,7 +123,7 @@ def test_event_links_split_by_dataset_context() -> None:
 
 def test_all_semantic_field_kinds_have_explicit_unavailable_state() -> None:
     producer = _producer()
-    anchors = derive_stage_anchors([], gripper_index=6)
+    anchors = derive_stage_anchors([])
     stages = stages_from_anchors(anchors, producer)
     assert all(stage.name == "indeterminate" and stage.confidence is None for stage in stages)
 

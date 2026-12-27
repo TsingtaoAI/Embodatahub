@@ -5,14 +5,17 @@ import {
     IsIn,
     IsInt,
     IsNumber,
+    IsObject,
     IsOptional,
     IsString,
     IsUUID,
     Matches,
+    Max,
+    Min,
     ValidateNested,
 } from 'class-validator';
-import { RdsReviewTraceDto } from './rds-review-trace.dto';
 import { RdsCostEntryDto } from './rds-cost.dto';
+import { RdsReviewTraceDto } from './rds-review-trace.dto';
 
 export class CreateRdsDatasetDto {
     @ApiProperty({ description: '数据集名称' })
@@ -48,7 +51,11 @@ export class CreateRdsDatasetDto {
     robotType!: string;
 
     // unclassified is a legacy read representation only; write validation rejects it.
-    @ApiProperty({ description: '数据来源', required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @ApiProperty({
+        description: '数据来源',
+        required: false,
+        enum: ['real', 'synthetic', 'mixed'],
+    })
     @IsOptional()
     @IsIn(['real', 'synthetic', 'mixed'])
     origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
@@ -63,6 +70,11 @@ export class CreateRdsDatasetDto {
     @IsString()
     @Matches(/^[0-9a-f]{64}$/)
     provenanceSha256?: string | null;
+
+    @ApiProperty({ description: 'RDS 内部项目标识', required: false })
+    @IsOptional()
+    @IsString()
+    rdsProjectId?: string | null;
 
     @ApiProperty({ description: '场景标识', required: false })
     @IsOptional()
@@ -108,7 +120,11 @@ export class CreateRdsEpisodeDto {
     length!: number;
 
     // unclassified is a legacy read representation only; write validation rejects it.
-    @ApiProperty({ description: '数据来源', required: false, enum: ['real', 'synthetic', 'mixed'] })
+    @ApiProperty({
+        description: '数据来源',
+        required: false,
+        enum: ['real', 'synthetic', 'mixed'],
+    })
     @IsOptional()
     @IsIn(['real', 'synthetic', 'mixed'])
     origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
@@ -160,6 +176,52 @@ export class CreateRdsCleaningResultDto {
     @IsString()
     source!: string;
 
+    @ApiProperty({
+        description: '数据来源分类',
+        required: false,
+        enum: ['real', 'synthetic', 'mixed'],
+    })
+    @IsOptional()
+    @IsIn(['real', 'synthetic', 'mixed'])
+    origin?: 'real' | 'synthetic' | 'mixed' | null;
+
+    @ApiProperty({ description: 'provenance 工件引用', required: false })
+    @IsOptional()
+    @IsString()
+    provenanceRef?: string | null;
+
+    @ApiProperty({ description: 'provenance 内容 SHA-256', required: false })
+    @IsOptional()
+    @IsString()
+    @Matches(/^[0-9a-f]{64}$/)
+    provenanceSha256?: string | null;
+
+    @ApiProperty({ description: '版本化信号 provenance 文档', required: false })
+    @IsOptional()
+    @IsObject()
+    provenanceDocument?: Record<string, unknown> | null;
+
+    @ApiProperty({ description: '数据保真度值 (0-1)', required: false })
+    @IsOptional()
+    @IsNumber()
+    @Min(0)
+    @Max(1)
+    fidelityValue?: number | null;
+
+    @ApiProperty({
+        description: '数据保真度状态',
+        required: false,
+        enum: ['recorded', 'unavailable', 'unverified'],
+    })
+    @IsOptional()
+    @IsIn(['recorded', 'unavailable', 'unverified'])
+    fidelityStatus?: 'recorded' | 'unavailable' | 'unverified' | null;
+
+    @ApiProperty({ description: '保真度状态说明', required: false })
+    @IsOptional()
+    @IsString()
+    fidelityReason?: string | null;
+
     @ApiProperty({ description: '各属性维度分数', required: false })
     @IsOptional()
     perAttributeScores?: Record<string, number> | null;
@@ -183,7 +245,11 @@ export class CreateRdsCleaningResultDto {
     @Type(() => RdsReviewTraceDto)
     reviewTrace?: RdsReviewTraceDto | null;
 
-    @ApiProperty({ description: '逐集模型调用成本', required: false, type: () => RdsCostEntryDto })
+    @ApiProperty({
+        description: '逐集模型调用成本',
+        required: false,
+        type: () => RdsCostEntryDto,
+    })
     @IsOptional()
     @ValidateNested()
     @Type(() => RdsCostEntryDto)

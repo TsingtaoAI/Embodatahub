@@ -63,6 +63,21 @@ from .models import (
     ProducerDeclaration,
     TargetFrameRecord,
 )
+from .operator_registry import (
+    AnnotationOperatorManifest,
+    AnnotationOperatorRegistry,
+    OperatorManifestError,
+    OperatorNotFound,
+    OperatorResolveRequest,
+    OperatorVersionConflict,
+    builtin_operator_manifests,
+)
+from .prompt_registry import (
+    PromptTemplateError,
+    PromptTemplateNotFound,
+    PromptTemplateRegistry,
+    PromptVersionConflict,
+)
 from .store import PublishResult, TimelinePackageStore
 from .validator import ValidationResult, validate_document
 from .windows import (
@@ -72,7 +87,9 @@ from .windows import (
     WindowProcessingError,
     WindowProcessingLedger,
     WindowProcessingRecord,
+    WindowRequestError,
     WindowStitchingError,
+    execute_window_plan,
     split_episode_windows,
     stitch_window_annotations,
 )
@@ -80,6 +97,8 @@ from .windows import (
 __all__ = [
     'CSV_COLUMNS',
     'DENSE_FIELD_NAMES',
+    'AnnotationOperatorManifest',
+    'AnnotationOperatorRegistry',
     'EXPORT_SCHEMA_VERSION',
     'MULTIMODAL_MODALITIES',
     'MULTIMODAL_REFERENCE_KINDS',
@@ -99,8 +118,16 @@ __all__ = [
     'MultimodalEvidenceRecord',
     'ObjectStateRecord',
     'ObjectStateTransition',
+    'OperatorManifestError',
+    'OperatorNotFound',
+    'OperatorResolveRequest',
+    'OperatorVersionConflict',
     'ProducerDeclaration',
     'ProducerRegistry',
+    'PromptTemplateError',
+    'PromptTemplateNotFound',
+    'PromptTemplateRegistry',
+    'PromptVersionConflict',
     'PublishResult',
     'ReplayPlan',
     'SemanticVerdict',
@@ -116,7 +143,9 @@ __all__ = [
     'WindowProcessingError',
     'WindowProcessingLedger',
     'WindowProcessingRecord',
+    'WindowRequestError',
     'WindowStitchingError',
+    'execute_window_plan',
     'annotate_mistakes',
     'apply_stage_names',
     'build_annotation_records',
@@ -125,6 +154,7 @@ __all__ = [
     'build_jsonl_export',
     'build_lerobot_csv',
     'build_manifest',
+    'builtin_operator_manifests',
     'build_multimodal_evidence',
     'build_object_state_record',
     'build_object_state_transition',

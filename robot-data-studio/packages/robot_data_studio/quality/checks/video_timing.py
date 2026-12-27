@@ -138,6 +138,7 @@ def evaluate_video_timing_check(
     camera: str = "video",
     scope: str = "episode",
     sampling_rate: float | None = None,
+    motion_evidence: dict[str, object] | None = None,
 ) -> VideoTimingCheckResult:
     """Run the video timing checks for one inspected video stream."""
     if not camera.strip():
@@ -175,6 +176,7 @@ def evaluate_video_timing_check(
         camera,
         rate,
         has_source_timestamps=frame_timestamps is not None,
+        motion_evidence=motion_evidence,
     )
     outcomes = (speed, gap, repetition)
 
@@ -185,6 +187,8 @@ def evaluate_video_timing_check(
         )
     )
     statuses = [outcome.status for outcome in outcomes]
+    if motion_evidence is not None and motion_evidence.get("status") != "available":
+        statuses.append("indeterminate")
     if findings:
         statuses.append("finding")
     status = aggregate_status(statuses)
@@ -194,6 +198,8 @@ def evaluate_video_timing_check(
         if freeze is None or freeze.has_motion
         else (_VIDEO_TIMING_LIMITATION, _FREEZE_MOTION_LIMITATION, *notes)
     )
+    if motion_evidence is not None and motion_evidence.get("reason"):
+        limitations = (*limitations, str(motion_evidence["reason"]))
     coverage = CheckCoverage(
         evaluated=sum(1 for outcome in outcomes if outcome.evaluated),
         total=3,
@@ -215,6 +221,7 @@ def evaluate_video_timing_check(
         coverage=coverage,
         limitations=_unique(limitations),
         findings=findings,
+        motion_evidence=motion_evidence,
     )
 
 
@@ -439,6 +446,7 @@ def _repetition_outcome(
     sampling_rate: float | None,
     *,
     has_source_timestamps: bool,
+    motion_evidence: dict[str, object] | None = None,
 ) -> _Outcome:
     if not has_source_timestamps:
         return _Outcome(
@@ -518,6 +526,21 @@ def _repetition_outcome(
                 "touches a video boundary, so no frame outside it can establish motion"
             )
             continue
+        if motion_evidence is not None:
+            if motion_evidence.get("status") != "available":
+                indeterminate = True
+                notes.append(
+                    f"repeated run {sampled[start_index].frame}-{sampled[end_index].frame} "
+                    "has no usable decoded-frame optical-flow evidence"
+                )
+                continue
+            if motion_evidence.get("motion_detected") is not True:
+                indeterminate = True
+                notes.append(
+                    f"repeated run {sampled[start_index].frame}-{sampled[end_index].frame} "
+                    "has no optical-flow motion outside it; a static scene is not a repeated-frame finding"
+                )
+                continue
         motion = frame_change(sampled[start_index - 1].image, sampled[end_index + 1].image)
         if motion is None:
             indeterminate = True
@@ -565,6 +588,18 @@ def _repetition_outcome(
                         "external_motion",
                         motion,
                         timing.repeated_frame_motion_delta,
+                    ),
+                    *(
+                        (
+                            CheckMeasurement(
+                                "optical_flow_mean_magnitude_px",
+                                float(motion_evidence["mean_magnitude_px"]),
+                                float(motion_evidence["motion_threshold_px"]),
+                            ),
+                        )
+                        if motion_evidence is not None
+                        and isinstance(motion_evidence.get("mean_magnitude_px"), (int, float))
+                        else ()
                     ),
                 ),
                 summary=(

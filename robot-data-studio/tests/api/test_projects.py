@@ -401,6 +401,36 @@ def test_run_cleaning_pipeline_and_fetch_summary(tmp_path: Path) -> None:
     assert stored.json()["total"] == 206
 
 
+def test_cleaning_config_versions_are_registered_and_resolved(tmp_path: Path) -> None:
+    client = TestClient(create_app(artifact_root=tmp_path))
+    project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
+    base = f"/api/projects/{project['id']}/cleaning/configs"
+    payload = {"pass_threshold": 0.9, "review_threshold": 0.7}
+
+    missing = client.get(f"{base}/config-v1")
+    assert missing.status_code == 404
+
+    registered = client.put(f"{base}/config-v1", json=payload)
+    assert registered.status_code == 200, registered.text
+    assert registered.json()["pass_threshold"] == 0.9
+    assert registered.json()["review_threshold"] == 0.7
+
+    stored = client.get(f"{base}/config-v1")
+    assert stored.status_code == 200
+    assert stored.json()["pass_threshold"] == 0.9
+
+    same = client.put(f"{base}/config-v1", json=payload)
+    assert same.status_code == 200
+
+    conflict = client.put(
+        f"{base}/config-v1", json={**payload, "pass_threshold": 0.95}
+    )
+    assert conflict.status_code == 409
+
+    invalid_version = client.put(f"{base}/bad!version", json=payload)
+    assert invalid_version.status_code == 400
+
+
 def test_run_cleaning_accepts_enabled_filters_and_quality_weights(tmp_path: Path) -> None:
     client = TestClient(create_app(artifact_root=tmp_path))
     project = client.post("/api/projects", json={"path": str(SAMPLE)}).json()
@@ -953,6 +983,10 @@ def test_budget_continuation_is_persisted_recorded_and_consumed_once(
 
     with pytest.raises(BudgetPausedError):
         service.budget_preflight(project.id, CleaningConfig())
+    assert [event["event"] for event in service.budget_events(project.id)] == [
+        "continued",
+        "paused",
+    ]
 
 
 def test_run_filters_budget_estimate_uses_selected_episodes(

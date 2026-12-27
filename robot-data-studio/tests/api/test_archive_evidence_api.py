@@ -23,6 +23,7 @@ from robot_data_studio.quality.models import (
     CleaningSummary,
     EpisodeQualityResult,
 )
+from robot_data_studio.quality.motioncore_signals import MotionCoreSignalStore
 
 from apps.api.main import create_app
 
@@ -253,6 +254,23 @@ def _evidence(client: TestClient, project_id: str, episode_index: int) -> dict[s
     return response.json()
 
 
+def _import_motioncore_signal(artifacts: Path, project_id: str, *, mode: str) -> None:
+    store = MotionCoreSignalStore(artifacts / "projects" / project_id)
+    store.register("mc.speed", value_type="scalar", derivation="estimated")
+    store.import_episode(
+        0,
+        frame_count=4,
+        signals=[{"name": "mc.speed", "values": [0.1, 0.2, 0.3, 0.4]}],
+        lineage={
+            "provenance_ref": "motioncore/task-1/artifact-1",
+            "provenance_hash": "a" * 64,
+            "remote_task_id": "task-1",
+            "artifact_id": "artifact-1",
+            "mode": mode,
+        },
+    )
+
+
 def _member_result(
     evidence: dict[str, Any], role: str
 ) -> dict[str, Any]:
@@ -365,6 +383,39 @@ def test_missing_quality_and_legacy_provenance_reject_without_bundle(
     assert evidence["verification"]["errors"] == [
         "audit_report: quality result is missing"
     ]
+
+
+def test_production_motioncore_artifact_is_archived_and_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, project_id, artifacts, _transport = _project(tmp_path, monkeypatch)
+    _produce_label(client, project_id, 0)
+    _seed_quality(artifacts, project_id, [_quality(0)])
+    _import_motioncore_signal(artifacts, project_id, mode="production")
+
+    result = _archive(client, project_id, [0])[0]
+    assert result["status"] == "archived"
+    evidence = _evidence(client, project_id, 0)
+    member = evidence["manifest"]["members"]["motioncore"]
+    assert member["mode"] == "production"
+    assert member["remote_task_id"] == "task-1"
+    assert any(item["role"] == "motioncore" and item["valid"] for item in evidence["members"])
+
+
+def test_mock_motioncore_is_excluded_and_missing_production_is_visible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, project_id, artifacts, transport = _project(tmp_path, monkeypatch)
+    _produce_label(client, project_id, 0)
+    _seed_quality(artifacts, project_id, [_quality(0)])
+    _import_motioncore_signal(artifacts, project_id, mode="mock")
+
+    result = _archive(client, project_id, [0])[0]
+    assert result["status"] == "failed"
+    assert result["bundle_status"] == "incomplete"
+    assert result["missing_members"] == ["motioncore"]
+    assert "production artifact is missing" in result["bundle_error"]
+    assert transport.confirms == []
 
 
 def test_legacy_unclassified_provenance_is_rejected(

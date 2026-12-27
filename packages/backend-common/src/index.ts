@@ -18,11 +18,12 @@ export * from './entities/file/ingestion-job.entity';
 export * from './entities/metadata/metadata.entity';
 export * from './entities/mission/mission.entity';
 export * from './entities/project/project.entity';
+export * from './entities/rds/rds-access-audit.entity';
 export * from './entities/rds/rds-cleaning-result.entity';
-export * from './entities/settings/setting.entity';
 export * from './entities/rds/rds-dataset.entity';
 export * from './entities/rds/rds-episode.entity';
 export * from './entities/rds/rds-filter-result.entity';
+export * from './entities/settings/setting.entity';
 export * from './entities/tagType/tag-type.entity';
 export * from './entities/topic/topic.entity';
 export * from './entities/usage/usage-event.entity';
@@ -61,6 +62,7 @@ import { IngestionJobEntity } from './entities/file/ingestion-job.entity';
 import { MetadataEntity } from './entities/metadata/metadata.entity';
 import { MissionEntity } from './entities/mission/mission.entity';
 import { ProjectEntity } from './entities/project/project.entity';
+import { RdsAccessAuditEntity } from './entities/rds/rds-access-audit.entity';
 import { RdsCleaningResultEntity } from './entities/rds/rds-cleaning-result.entity';
 import { RdsDatasetEntity } from './entities/rds/rds-dataset.entity';
 import { RdsEpisodeEntity } from './entities/rds/rds-episode.entity';
@@ -92,6 +94,7 @@ export const ALL_ENTITIES = [
     MissionEntity,
     ProjectEntity,
     RdsCleaningResultEntity,
+    RdsAccessAuditEntity,
     RdsDatasetEntity,
     RdsEpisodeEntity,
     RdsFilterResultEntity,

@@ -45,14 +45,13 @@ from robot_data_studio.quality.checks import (
     evaluate_signal_integrity_check,
     evaluate_video_timing_check,
 )
+from robot_data_studio.quality.checks.optical_flow import estimate_optical_flow
 from robot_data_studio.quality.declaration_snapshot import DeclarationSnapshotStore
 from robot_data_studio.quality.field_dictionary import FieldDictionary
 from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.filter_models import ALL_FILTER_CHECK_IDS, FilterCheckResult
 
 _CHECK_IDS = ALL_FILTER_CHECK_IDS
-_STATE_PATHS = frozenset({"observation.state", "state"})
-_ACTION_PATHS = frozenset({"action", "actions"})
 
 
 @dataclass(frozen=True)
@@ -73,6 +72,7 @@ class EpisodeCheckData:
     actions: np.ndarray
     timestamps: tuple[float, ...]
     duration_seconds: float
+    signal_arrays: Mapping[str, np.ndarray] | None = None
     tasks: tuple[str, ...] = ()
     camera_frames: Mapping[str, tuple[CameraFrameSample, ...]] | None = None
     camera_identities: Mapping[str, CameraIdentityReference | None] | None = None
@@ -81,6 +81,8 @@ class EpisodeCheckData:
     signal_declarations: Mapping[str, SignalDeclaration] | None = None
     instruction_language: str | None = None
     instruction_task_type: str | None = None
+    primary_camera: str | None = None
+    camera_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,6 +107,8 @@ def _profile_fields(identity: object) -> dict[str, str | None]:
             "dictionary_id": None,
             "dictionary_version": None,
             "dictionary_digest": None,
+            "primary_camera": None,
+            "primary_camera_source": None,
         }
     return {
         "profile_id": getattr(identity, "profile_id", None),
@@ -113,6 +117,8 @@ def _profile_fields(identity: object) -> dict[str, str | None]:
         "dictionary_id": getattr(identity, "dictionary_id", None),
         "dictionary_version": getattr(identity, "dictionary_version", None),
         "dictionary_digest": getattr(identity, "dictionary_digest", None),
+        "primary_camera": getattr(identity, "primary_camera", None),
+        "primary_camera_source": getattr(identity, "primary_camera_source", None),
     }
 
 
@@ -131,6 +137,18 @@ def _unavailable(check_id: str, reason: str) -> CheckResult:
     return CheckResult(
         check_id=check_id,  # type: ignore[arg-type]
         status="unavailable",
+        identity=None,
+        scope="dataset",
+        reason=reason,
+        coverage=CheckCoverage(evaluated=0, total=0),
+        limitations=(reason,),
+    )
+
+
+def _unconfigured(check_id: str, reason: str) -> CheckResult:
+    return CheckResult(
+        check_id=check_id,  # type: ignore[arg-type]
+        status="unconfigured",
         identity=None,
         scope="dataset",
         reason=reason,
@@ -184,6 +202,11 @@ def _merge_results(
         for limitation in part.result.limitations:
             if limitation not in limitations:
                 limitations.append(limitation)
+    motion_evidence = [
+        part.result.motion_evidence
+        for part in collected
+        if part.result.motion_evidence is not None
+    ]
     evaluated = sum(part.result.coverage.evaluated for part in collected)
     total = sum(part.result.coverage.total for part in collected)
     samples = sum(part.result.coverage.samples for part in collected)
@@ -225,6 +248,7 @@ def _merge_results(
         reason=reason,
         limitations=limitations,
         event_ids=event_ids,
+        motion_evidence=motion_evidence,
     )
 
 
@@ -232,11 +256,8 @@ def _series_for(
     data: EpisodeCheckData,
     path: str,
 ) -> SignalSeries | None:
-    if path in _STATE_PATHS:
-        array = data.states
-    elif path in _ACTION_PATHS:
-        array = data.actions
-    else:
+    array = (data.signal_arrays or {}).get(path)
+    if array is None:
         return None
     if array.ndim != 2 or array.shape[0] != len(data.timestamps) or array.shape[1] == 0:
         return None
@@ -269,6 +290,15 @@ def _signal_paths(profile: FieldRuleProfile) -> list[str]:
     for rule in profile.metadata or ():
         if rule.path not in paths:
             paths.append(rule.path)
+    return paths
+
+
+def _signal_rule_paths(profile: FieldRuleProfile) -> list[str]:
+    paths: list[str] = []
+    for rule in profile.signals or ():
+        for path in (rule.path, rule.command_path):
+            if path is not None and path not in paths:
+                paths.append(path)
     return paths
 
 
@@ -309,6 +339,8 @@ def _run_camera(
         _camera_views(data, profile),
         profile,
         sampling_rate=None,
+        dataset_primary_camera=data.primary_camera,
+        stream_names=data.camera_names,
     )
     return _convert(result, camera_stream_finding_to_event, context)
 
@@ -346,6 +378,12 @@ def _run_video(
             SampledFrame(frame=item.frame, timestamp=item.timestamp, image=item.image)
             for item in frames
         )
+        flow = estimate_optical_flow(
+            tuple(item.image for item in sampled),
+            motion_threshold_px=profile.timing.flow_motion_threshold_px,
+            minimum_coverage=profile.timing.flow_minimum_coverage,
+        )
+        flow_record = {**flow.as_dict(), "episode_index": data.episode_index, "camera": camera}
         result = evaluate_video_timing_check(
             frame_timestamps=frame_timestamps or None,
             sampled_frames=sampled,
@@ -355,9 +393,11 @@ def _run_video(
             freeze=data.freeze,
             camera=camera,
             sampling_rate=None,
+            motion_evidence=flow_record,
         )
         results.append(_convert(result, video_timing_finding_to_event, context))
     if not results:
+        flow = estimate_optical_flow([])
         results.append(
             _EpisodeResult(
                 result=evaluate_video_timing_check(
@@ -367,6 +407,11 @@ def _run_video(
                     video_span_seconds=None,
                     profile=profile,
                     camera="video",
+                    motion_evidence={
+                        **flow.as_dict(),
+                        "episode_index": data.episode_index,
+                        "camera": "video",
+                    },
                 )
             )
         )
@@ -395,8 +440,28 @@ def _timebase(profile: FieldRuleProfile, data: EpisodeCheckData) -> TimebaseRefe
 
 
 def _run_signal(
-    data: EpisodeCheckData, profile: FieldRuleProfile, context: EventContext | None
+    data: EpisodeCheckData,
+    profile: FieldRuleProfile,
+    context: EventContext | None,
+    field_dictionary: FieldDictionary | None,
+    dictionary_error: str | None,
 ) -> _EpisodeResult:
+    if profile.dictionary_id is None:
+        return _EpisodeResult(result=_unconfigured(
+            "signal_integrity", "signal integrity requires a field dictionary reference"
+        ))
+    if field_dictionary is None:
+        return _EpisodeResult(result=_unconfigured(
+            "signal_integrity", dictionary_error or "configured field dictionary is unavailable"
+        ))
+    missing = [
+        path for path in _signal_rule_paths(profile)
+        if field_dictionary.declaration_for(path) is None
+    ]
+    if missing:
+        return _EpisodeResult(result=_unconfigured(
+            "signal_integrity", f"signal paths are missing from field dictionary: {', '.join(missing)}"
+        ))
     result = evaluate_signal_integrity_check(profile, _signal_series(data, profile))
     return _convert(result, signal_integrity_finding_to_event, context)
 
@@ -539,7 +604,9 @@ def run_deterministic_checks(
                 )
             )
         try:
-            signal_parts.append(_run_signal(item, profile, episode_context))
+            signal_parts.append(
+                _run_signal(item, profile, episode_context, field_dictionary, dictionary_error)
+            )
         except Exception as error:  # noqa: BLE001
             signal_parts.append(
                 _EpisodeResult(

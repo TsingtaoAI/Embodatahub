@@ -4,10 +4,11 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from robot_data_studio.lerobot.models import DatasetMetadata, EpisodeFrame, EpisodeSummary
+from robot_data_studio.quality.field_rules import FieldRuleProfile
 from robot_data_studio.quality.models import (
     CleaningConfig,
     EpisodeQualityResult,
@@ -222,6 +223,7 @@ def test_evaluator_prefers_high_camera_and_passes_trajectory_frames(tmp_path, mo
         settings,
         trajectory_frames=None,
         supplemental_video_paths=None,
+        field_rules=None,
     ):
         captured["video_path"] = video_path
         captured["trajectory_frames"] = trajectory_frames
@@ -244,7 +246,40 @@ def test_evaluator_prefers_high_camera_and_passes_trajectory_frames(tmp_path, mo
     assert len(captured["trajectory_frames"]) == 3
 
 
-def test_keyframe_times_include_gripper_events_and_final_frame() -> None:
+def _gripper_profile(
+    *,
+    path: str = "observation.state",
+    indices: list[int] | None = None,
+    closed_threshold: float | None = 0.5,
+) -> FieldRuleProfile:
+    rule: dict[str, object] = {
+        "path": path,
+        "semantics": "gripper",
+        "indices": indices or [6, 13],
+        "position_tolerance": 0.01,
+        "freeze_duration_seconds": 0.5,
+        "command_path": "action",
+        "command_delta": 0.5,
+    }
+    if closed_threshold is not None:
+        rule["closed_threshold"] = closed_threshold
+    return FieldRuleProfile.model_validate(
+        {
+            "profile_id": "test-profile",
+            "version": "1",
+            "signals": [
+                rule,
+                {
+                    "path": "action",
+                    "indices": [0],
+                    "semantics": "gripper_command",
+                },
+            ],
+        }
+    )
+
+
+def _gripper_frames() -> list[EpisodeFrame]:
     frames = []
     for index in range(1100):
         state = [0.0] * 14
@@ -262,10 +297,89 @@ def test_keyframe_times_include_gripper_events_and_final_frame() -> None:
                 action=state,
             )
         )
+    return frames
 
-    times = VlmTaskSuccessEvaluator()._keyframe_times(frames, sample_frames=4)
+
+def test_keyframe_times_include_profile_gripper_events_and_final_frame() -> None:
+    times = VlmTaskSuccessEvaluator()._keyframe_times(
+        _gripper_frames(),
+        sample_frames=4,
+        field_rules=_gripper_profile(),
+    )
 
     assert times == pytest.approx([0.0, 12.12, 20.7, 21.98], abs=0.02)
+
+
+def test_keyframe_times_do_not_guess_gripper_indices_without_profile() -> None:
+    times = VlmTaskSuccessEvaluator()._keyframe_times(
+        _gripper_frames(),
+        sample_frames=4,
+    )
+
+    assert 12.12 not in times
+    assert 20.7 not in times
+    assert times == pytest.approx([0.0, 14.653, 21.98], abs=0.02)
+
+
+def test_keyframe_times_require_declared_gripper_threshold() -> None:
+    times = VlmTaskSuccessEvaluator()._keyframe_times(
+        _gripper_frames(),
+        sample_frames=4,
+        field_rules=_gripper_profile(closed_threshold=None),
+    )
+
+    assert 12.12 not in times
+    assert 20.7 not in times
+
+
+def test_keyframe_times_use_dictionary_declared_signal_path() -> None:
+    frames = [
+        SimpleNamespace(
+            timestamp=index * 0.1,
+            signals={"robot.grip": (0.1 if index < 3 else 0.9,)},
+        )
+        for index in range(6)
+    ]
+
+    times = VlmTaskSuccessEvaluator()._keyframe_times(
+        frames,
+        sample_frames=3,
+        field_rules=_gripper_profile(path="robot.grip", indices=[0]),
+    )
+
+    assert times == pytest.approx([0.0, 0.3, 0.5])
+
+
+class CapturingFieldRulesEvaluator:
+    def __init__(self) -> None:
+        self.field_rules = None
+
+    def evaluate(
+        self,
+        reader,
+        episode_index: int,
+        settings: VlmSettings,
+        *,
+        field_rules: FieldRuleProfile | None = None,
+    ) -> VlmEvaluation:
+        self.field_rules = field_rules
+        return VlmEvaluation(success=True, score=1.0, reason="ok")
+
+
+def test_scorer_forwards_field_rules_to_vlm_evaluator() -> None:
+    evaluator = CapturingFieldRulesEvaluator()
+    profile = _gripper_profile()
+    result = EpisodeQualityScorer(vlm_evaluator=evaluator).score_episode(
+        FakeReader(),
+        0,
+        0.3,
+        0.3,
+        CleaningConfig(vlm=VlmSettings(enabled=True, provider="OpenAI")),
+        field_rules=profile,
+    )
+
+    assert result.task_success_score == 1.0
+    assert evaluator.field_rules is profile
 
 
 class RaisingVlmEvaluator:

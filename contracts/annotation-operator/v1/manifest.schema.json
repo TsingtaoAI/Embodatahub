@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://embodatahub.local/contracts/annotation-operator/v1/manifest.schema.json",
+  "title": "Annotation operator manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest_version",
+    "operator_id",
+    "version",
+    "name",
+    "description",
+    "inputs",
+    "outputs",
+    "confidence",
+    "provenance_requirements",
+    "capabilities"
+  ],
+  "properties": {
+    "manifest_version": { "const": "1" },
+    "operator_id": { "type": "string", "pattern": "^[a-z][a-z0-9._-]*$" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:[-+][a-zA-Z0-9.-]+)?$" },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "inputs": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field_path", "value_type", "description"],
+        "properties": {
+          "field_path": { "type": "string", "minLength": 1 },
+          "value_type": { "type": "string", "minLength": 1 },
+          "description": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "confidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minimum", "maximum", "meaning"],
+      "properties": {
+        "minimum": { "type": "number", "minimum": 0, "maximum": 1 },
+        "maximum": { "type": "number", "minimum": 0, "maximum": 1 },
+        "meaning": { "type": "string", "minLength": 1 }
+      }
+    },
+    "provenance_requirements": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["windowed", "multi_frame", "signal", "visual", "gpu"],
+      "properties": {
+        "windowed": { "type": "boolean" },
+        "multi_frame": { "type": "boolean" },
+        "signal": { "type": "boolean" },
+        "visual": { "type": "boolean" },
+        "gpu": { "type": "boolean" }
+      }
+    }
+  }
+}

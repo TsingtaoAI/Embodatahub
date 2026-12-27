@@ -261,8 +261,8 @@ assert collect_evidence_paths(timeline) == ("artifacts/label-timeline/thumb.json
 
 ## Deterministic generation inputs
 
-Stage boundaries are derived from gripper open/close transitions and displacement in
-`observation.state`; a VLM may only name or confirm an already-derived interval. A
+Stage boundaries are derived from the configured pose and gripper signal rules after
+their paths resolve through the field dictionary; a VLM may only name or confirm an already-derived interval. A
 proposal without a matching deterministic anchor is discarded and recorded in the
 stage limitation. Subgoal status and overall result are derived from supported stages;
 an unsupported outcome is `indeterminate`. An execution score is `null` unless a
@@ -271,6 +271,7 @@ producer actually emitted it.
 ```python
 from robot_data_studio.labeling.generator import (
     TrajectoryFrame,
+    StageSignalConfig,
     build_execution_score,
     derive_outcome,
     derive_stage_anchors,
@@ -288,15 +289,16 @@ producer = ProducerDeclaration(
     source="docs",
 )
 frames = [
-    TrajectoryFrame(0, 0.0, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)),
-    TrajectoryFrame(1, 0.1, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)),
-    TrajectoryFrame(2, 0.2, (0.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
-    TrajectoryFrame(3, 0.3, (0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
-    TrajectoryFrame(4, 0.4, (0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)),
-    TrajectoryFrame(5, 0.5, (0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)),
-    TrajectoryFrame(6, 0.6, (0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)),
+    TrajectoryFrame(0, 0.0, (), signals={"robot.pose": (0.0, 0.0, 0.0), "robot.gripper": (1.0,)}),
+    TrajectoryFrame(1, 0.1, (), signals={"robot.pose": (0.0, 0.0, 0.0), "robot.gripper": (1.0,)}),
+    TrajectoryFrame(2, 0.2, (), signals={"robot.pose": (0.1, 0.0, 0.0), "robot.gripper": (0.0,)}),
+    TrajectoryFrame(3, 0.3, (), signals={"robot.pose": (0.2, 0.0, 0.0), "robot.gripper": (0.0,)}),
+    TrajectoryFrame(4, 0.4, (), signals={"robot.pose": (0.3, 0.0, 0.0), "robot.gripper": (0.0,)}),
+    TrajectoryFrame(5, 0.5, (), signals={"robot.pose": (0.3, 0.0, 0.0), "robot.gripper": (1.0,)}),
+    TrajectoryFrame(6, 0.6, (), signals={"robot.pose": (0.3, 0.0, 0.0), "robot.gripper": (1.0,)}),
 ]
-anchors = derive_stage_anchors(frames)
+signal_config = StageSignalConfig("robot.pose", (0, 1, 2), 0.02, "robot.gripper", 0, 0.5)
+anchors = derive_stage_anchors(frames, signal_config=signal_config)
 assert [(a.name, a.start_frame, a.end_frame) for a in anchors] == [
     ("approach", 0, 2),
     ("grasp", 2, 3),
@@ -305,7 +307,7 @@ assert [(a.name, a.start_frame, a.end_frame) for a in anchors] == [
     ("retreat", 6, 6),
 ]
 stages = stages_from_anchors(anchors, producer)
-subgoals = derive_subgoals(anchors, frames, producer)
+subgoals = derive_subgoals(anchors, frames, producer, signal_config=signal_config)
 outcome = derive_outcome(subgoals, producer)
 assert outcome.status == "success"
 missing_score = build_execution_score(None, None)

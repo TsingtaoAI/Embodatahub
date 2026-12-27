@@ -4,7 +4,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from robot_data_studio.labeling.models import ProducerDeclaration
+from robot_data_studio.projects.labeling_vlm import (
+    LabelTimelineSemanticResult,
+    LabelTimelineVlmAdapter,
+)
 from robot_data_studio.labeling.store import TimelinePackageStore
 
 from apps.api.main import create_app
@@ -455,6 +461,98 @@ def test_label_windows_validates_parameters_and_reports_unavailable_ledger(
     assert body["cost_records"]["status"] == "unavailable"
 
 
+def test_execute_label_windows_calls_vlm_for_each_window_and_records_coverage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, root = _client(tmp_path)
+    project_id = _create_project(client)
+    base = f"/api/projects/{project_id}/episodes/0"
+    producer = ProducerDeclaration(
+        name="label-timeline-vlm",
+        kind="model",
+        inputs=("frame",),
+        output="window annotation",
+        confidence_semantics="model confidence",
+        source="test",
+        model="test-model",
+        model_version="v1",
+        prompt_version="p1",
+    )
+    calls: list[dict[str, Any] | None] = []
+    monkeypatch.setattr(LabelTimelineVlmAdapter, "availability_reason", lambda self: None)
+
+    def analyze(adapter: LabelTimelineVlmAdapter) -> LabelTimelineSemanticResult:
+        calls.append(adapter._window_context)
+        return LabelTimelineSemanticResult(available=True, producer=producer)
+
+    monkeypatch.setattr(LabelTimelineVlmAdapter, "analyze", analyze)
+
+    response = client.post(
+        f"{base}/label-windows",
+        params={"window_seconds": 1.0, "overlap_seconds": 0.2},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["execution"]["status"] == "completed", body["execution"].get(
+        "failure_reason",
+        [
+            (item["window_id"], item["status"], item["failure_reason"])
+            for item in body["execution"]["windows"]
+            if item["status"] != "completed"
+        ],
+    )
+    assert len(calls) == body["planned_windows"]
+    assert [item["status"] for item in body["execution"]["windows"]] == [
+        "completed"
+    ] * body["planned_windows"]
+    assert body["windows"][0]["processing"]["coverage"]["start_frame"] == 0
+    assert body["windows"][0]["processing"]["annotation_counts"]["stages"] > 0
+    assert body["execution"]["stitched"]["window_ids"] == [
+        item["window_id"] for item in body["windows"]
+    ]
+    assert (
+        _project_dir(root, project_id)
+        / "governance"
+        / "dense-annotation"
+        / "window-ledger.json"
+    ).is_file()
+
+
+def test_execute_label_windows_reports_unavailable_without_model_requests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _ = _client(tmp_path)
+    project_id = _create_project(client)
+    base = f"/api/projects/{project_id}/episodes/0"
+    calls = 0
+    monkeypatch.setattr(
+        LabelTimelineVlmAdapter,
+        "availability_reason",
+        lambda self: "VLM provider is not configured",
+    )
+
+    def analyze(adapter: LabelTimelineVlmAdapter) -> LabelTimelineSemanticResult:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("unavailable provider must not receive a request")
+
+    monkeypatch.setattr(LabelTimelineVlmAdapter, "analyze", analyze)
+
+    response = client.post(
+        f"{base}/label-windows",
+        params={"window_seconds": 1.0},
+    )
+
+    assert response.status_code == 200, response.text
+    execution = response.json()["execution"]
+    assert execution["status"] == "unavailable"
+    assert calls == 0
+    assert all(item["status"] == "unavailable" for item in execution["windows"])
+
+
 def test_subgoal_report_evaluates_results_and_marks_missing_subgoals(
     tmp_path: Path,
 ) -> None:
@@ -527,6 +625,9 @@ def test_subgoal_report_without_results_keeps_every_subgoal_unevaluated(
     body = response.json()
     assert body["status"] == "recorded"
     assert body["results_status"] == "not_recorded"
+    assert body["aggregate_coverage"] == 1.0
+    assert body["aggregate_validation_rate"] == 1.0
+    assert body["aggregate_confidence"] == 0.9
     assert body["evaluated_subgoals"] == 0
     assert body["unevaluated_subgoals"] == ["reach", "grasp", "place"]
     assert body["aggregate_execution_quality"] is None
@@ -553,6 +654,14 @@ def test_subgoal_report_is_unavailable_without_timeline_or_with_corrupt_results(
     assert "timeline" in body["reason"]
     assert body["subgoals"] == []
     assert body["aggregate_execution_quality"] is None
+
+    empty_timeline = _base_timeline(project_id)
+    empty_timeline["subgoals"] = []
+    _publish_timeline(root, project_id, empty_timeline)
+    empty = client.get(f"{base}/subgoal-report")
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["status"] == "unavailable"
+    assert "no stored dense subgoal output" in empty.json()["reason"]
 
     _publish_timeline(root, project_id, _base_timeline(project_id))
     project_dir = _project_dir(root, project_id)

@@ -63,4 +63,8 @@ export class ProjectEntity extends BaseEntity {
 
     @Column({ default: false })
     autoConvert?: boolean;
+
+    /** RDS project authorization grade synchronized from the RDS governance policy. */
+    @Column({ type: 'character varying', nullable: true })
+    rdsAuthorizationGrade!: 'real_only' | 'synthetic_only' | null;
 }

@@ -17,6 +17,7 @@ from urllib.error import HTTPError, URLError
 from robot_data_studio.formats.models import DatasetAdapter
 
 from .cost import extract_token_usage, normalize_provider_response, normalize_token_usage
+from .field_rules import FieldRuleProfile, SignalRule
 from .models import VlmEvaluation, VlmSettings
 
 
@@ -45,6 +46,8 @@ class VlmTaskSuccessEvaluator:
         reader: DatasetAdapter,
         episode_index: int,
         settings: VlmSettings,
+        *,
+        field_rules: FieldRuleProfile | None = None,
     ) -> VlmEvaluation:
         episode = reader.episode(episode_index)
         task = episode.tasks[0] if episode.tasks else "No task description provided."
@@ -63,6 +66,7 @@ class VlmTaskSuccessEvaluator:
             settings,
             trajectory_frames=reader.read_episode_frames(episode_index),
             supplemental_video_paths=supplemental_video_paths,
+            field_rules=field_rules,
         )
 
     def _evaluate_local(self, video_path: Path, task: str) -> VlmEvaluation:
@@ -113,11 +117,16 @@ class VlmTaskSuccessEvaluator:
         settings: VlmSettings,
         trajectory_frames: list[Any] | None = None,
         supplemental_video_paths: list[tuple[str, Path]] | None = None,
+        field_rules: FieldRuleProfile | None = None,
     ) -> VlmEvaluation:
         api_key = settings.api_key or os.environ.get("OPENAI_API_KEY")
         if not api_key:
             raise VlmEvaluationError("Set OPENAI_API_KEY or enter an API key to use OpenAI VLM scoring.")
-        sample_times = self._keyframe_times(trajectory_frames or [], settings.sample_frames)
+        sample_times = self._keyframe_times(
+            trajectory_frames or [],
+            settings.sample_frames,
+            field_rules=field_rules,
+        )
         sampled_frames = self._sample_video_frames(
             video_path,
             duration_seconds,
@@ -308,7 +317,13 @@ class VlmTaskSuccessEvaluator:
 
         return sorted(candidates, key=priority)
 
-    def _keyframe_times(self, trajectory_frames: list[Any], sample_frames: int) -> list[float]:
+    def _keyframe_times(
+        self,
+        trajectory_frames: list[Any],
+        sample_frames: int,
+        *,
+        field_rules: FieldRuleProfile | None = None,
+    ) -> list[float]:
         if not trajectory_frames or sample_frames <= 0:
             return []
         timestamps = [float(frame.timestamp) for frame in trajectory_frames]
@@ -316,7 +331,7 @@ class VlmTaskSuccessEvaluator:
         if sample_frames == 1:
             return [final_time]
 
-        gripper_times = self._last_gripper_event_times(trajectory_frames)
+        gripper_times = self._last_gripper_event_times(trajectory_frames, field_rules)
         anchors = [timestamps[0], *gripper_times, final_time]
         deduped = []
         for timestamp in anchors:
@@ -335,37 +350,59 @@ class VlmTaskSuccessEvaluator:
         return sorted(deduped)
 
     @staticmethod
-    def _frame_observation_state(frame: Any) -> Any:
-        return getattr(frame, "observation_state", None) or getattr(frame, "state", None)
+    def _frame_signal_values(frame: Any, path: str) -> Any:
+        signals = getattr(frame, "signals", None)
+        if isinstance(signals, Mapping) and path in signals:
+            return signals[path]
+        if path == "observation.state":
+            return getattr(frame, "observation_state", None) or getattr(frame, "state", None)
+        if path == "action":
+            return getattr(frame, "action", None)
+        return None
 
-    def _last_gripper_event_times(self, trajectory_frames: list[Any]) -> list[float]:
-        first_values = self._frame_observation_state(trajectory_frames[0]) or trajectory_frames[0].action
-        if not first_values:
+    def _gripper_rules(
+        self, field_rules: FieldRuleProfile | None
+    ) -> list[SignalRule]:
+        if field_rules is None or field_rules.signals is None:
             return []
-        gripper_indices = [index for index in range(6, len(first_values), 7)]
-        event_times = []
-        for gripper_index in gripper_indices:
-            values = []
-            for frame in trajectory_frames:
-                source = self._frame_observation_state(frame) or frame.action
-                if len(source) <= gripper_index:
-                    break
-                values.append(float(source[gripper_index]))
-            if len(values) < 2:
+        rules: list[SignalRule] = []
+        for rule in field_rules.signals:
+            if (
+                rule.semantics != "gripper"
+                or not rule.indices
+                or rule.closed_threshold is None
+            ):
                 continue
-            diffs = [abs(values[index] - values[index - 1]) for index in range(1, len(values))]
-            threshold = max(0.003, self._robust_change_threshold(diffs))
-            event_indexes = [index + 1 for index, diff in enumerate(diffs) if diff >= threshold]
-            if event_indexes:
-                event_times.append(float(trajectory_frames[event_indexes[-1]].timestamp))
-        return event_times
+            rules.append(rule)
+        return rules
 
-    def _robust_change_threshold(self, values: list[float]) -> float:
-        ordered = sorted(values)
-        median_value = ordered[len(ordered) // 2]
-        deviations = sorted(abs(value - median_value) for value in values)
-        mad = deviations[len(deviations) // 2]
-        return median_value + 6 * 1.4826 * mad
+    def _last_gripper_event_times(
+        self,
+        trajectory_frames: list[Any],
+        field_rules: FieldRuleProfile | None = None,
+    ) -> list[float]:
+        event_times: list[float] = []
+        for rule in self._gripper_rules(field_rules):
+            assert rule.closed_threshold is not None
+            for gripper_index in rule.indices or ():
+                values: list[float] = []
+                for frame in trajectory_frames:
+                    source = self._frame_signal_values(frame, rule.path)
+                    if source is None or len(source) <= gripper_index:
+                        values = []
+                        break
+                    values.append(float(source[gripper_index]))
+                if len(values) < 2:
+                    continue
+                event_index: int | None = None
+                for index in range(1, len(values)):
+                    was_closed = values[index - 1] >= rule.closed_threshold
+                    is_closed = values[index] >= rule.closed_threshold
+                    if was_closed != is_closed:
+                        event_index = index
+                if event_index is not None:
+                    event_times.append(float(trajectory_frames[event_index].timestamp))
+        return event_times
 
     def _keyframe_labels(self, count: int) -> list[str]:
         if count == 1:

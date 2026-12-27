@@ -33,6 +33,8 @@ def _job(**overrides: Any) -> Any:
         "project_id": "project-1",
         "episode_ids": ("ep-1", "ep-2"),
         "config_version": "config-v1",
+        "execution_target": "cleaning",
+        "target_version": "clean-v2",
         "priority": 50,
         "concurrency_limit": 2,
     }
@@ -54,6 +56,9 @@ def _completed(episode_id: str, cost: float = 1.0) -> EpisodeProcessingRecord:
         result_version="v1",
         cost_entry={"cost": cost, "episode_index": episode_id},
         billed=True,
+        executor_mode="production",
+        target_version="clean-v2",
+        job_id="batch-1",
     )
 
 
@@ -120,12 +125,96 @@ def test_resume_skips_completed_records_and_cost() -> None:
     assert result.submitted == ("ep-2",)
     assert sum(1 for record in result.state.records if record.episode_id == "ep-1") == 1
     assert result.state.cost_total() == 3.5
-    assert result.state.job.status == "completed"
+    assert result.state.job.status == "running"
+    assert result.state.production_completed() == frozenset({"ep-1"})
 
     second = resume_batch(result.state, executor=executor, max_attempts=2)
     assert second.skipped_completed == ("ep-1", "ep-2")
     assert second.submitted == ()
     assert second.state.cost_total() == 3.5
+
+
+def test_resume_scopes_completion_and_cost_to_target_version() -> None:
+    old_target = EpisodeProcessingRecord(
+        episode_id="ep-1",
+        attempt=1,
+        status="completed",
+        result_version="clean-v1",
+        cost_entry={"cost": 1.0},
+        billed=True,
+        executor_mode="production",
+        target_version="clean-v1",
+        job_id="batch-1",
+    )
+    state = _state(records=(old_target,))
+    executor = MockExecutor(
+        {
+            episode_id: MockOutcome(
+                episode_id=episode_id,
+                status="completed",
+                result_version="clean-v2",
+                cost_entry={"cost": 2.0},
+            )
+            for episode_id in ("ep-1", "ep-2")
+        }
+    )
+
+    result = resume_batch(state, executor=executor, max_attempts=2)
+
+    assert result.skipped_completed == ()
+    assert result.submitted == ("ep-1", "ep-2")
+    ep1_records = [record for record in result.state.records if record.episode_id == "ep-1"]
+    assert [record.target_version for record in ep1_records] == ["clean-v1", "clean-v2"]
+    assert ep1_records[-1].idempotency_key == ("batch-1", "ep-1", "clean-v2", 1)
+    assert result.state.cost_total() == 5.0
+
+    repeated = resume_batch(result.state, executor=executor, max_attempts=2)
+    assert repeated.skipped_completed == ("ep-1", "ep-2")
+    assert repeated.submitted == ()
+    assert repeated.state.cost_total() == 5.0
+
+
+def test_resume_retries_failure_once_and_keeps_failure_context_queryable() -> None:
+    failed = EpisodeProcessingRecord(
+        episode_id="ep-1",
+        attempt=1,
+        status="failed",
+        error="operator unavailable",
+        executor_mode="production",
+        target_version="clean-v2",
+        failure_stage="labeling",
+        error_context={"provider": "local-operator"},
+        job_id="batch-1",
+    )
+    result = resume_batch(
+        _state(records=(failed,)),
+        executor=MockExecutor(
+            {
+                "ep-1": MockOutcome(
+                    episode_id="ep-1",
+                    status="completed",
+                    result_version="clean-v2",
+                    cost_entry={"cost": 1.25},
+                )
+            }
+        ),
+        max_attempts=2,
+    )
+    retried = [record for record in result.state.records if record.episode_id == "ep-1"]
+    assert [record.attempt for record in retried] == [1, 2]
+    assert retried[-1].idempotency_key == ("batch-1", "ep-1", "clean-v2", 2)
+    assert retried[-1].cost_entry == {"cost": 1.25}
+    assert result.state.cost_total() == 1.25
+    assert result.state.as_dict()["records"][0]["failure_stage"] == "labeling"
+    assert result.state.as_dict()["records"][0]["error_context"] == {
+        "provider": "local-operator"
+    }
+
+
+def test_batch_rejects_duplicate_idempotency_keys() -> None:
+    record = _completed("ep-1")
+    with pytest.raises(EpisodeStateError, match="duplicate episode processing idempotency key"):
+        _state(records=(record, record))
 
 
 def test_resume_enforces_retry_limit_without_billing_failures() -> None:
@@ -134,6 +223,8 @@ def test_resume_enforces_retry_limit_without_billing_failures() -> None:
         attempt=1,
         status="failed",
         error="provider error",
+        target_version="clean-v2",
+        job_id="batch-1",
     )
     state = _state(records=(failed,))
     result = resume_batch(
@@ -148,7 +239,7 @@ def test_resume_enforces_retry_limit_without_billing_failures() -> None:
         for record in result.state.records
         if record.episode_id == "ep-2" and record.status == "failed"
     ]
-    assert failed_records[-1].error == "retry limit reached"
+    assert failed_records[-1].error == "provider error"
     assert all(not record.billed for record in failed_records)
 
 
@@ -200,7 +291,8 @@ def test_resume_requires_explicit_budget_acceptance_and_preflights_before_calls(
         budget=3.0,
     )
     assert resumed.submitted == ("ep-1", "ep-2")
-    assert resumed.state.job.status == "completed"
+    assert resumed.state.job.status == "running"
+    assert resumed.state.production_completed() == frozenset()
 
 
 def test_resume_does_not_duplicate_exhausted_marker() -> None:
@@ -212,21 +304,23 @@ def test_resume_does_not_duplicate_exhausted_marker() -> None:
                 attempt=1,
                 status="failed",
                 error="provider error",
+                target_version="clean-v2",
+                job_id="batch-1",
             ),
         )
     )
     first = resume_batch(state, executor=MockExecutor({}), max_attempts=1)
     assert first.exhausted == ("ep-2",)
     second = resume_batch(first.state, executor=MockExecutor({}), max_attempts=1)
-    assert second.exhausted == ()
+    assert second.exhausted == ("ep-2",)
     markers = [
         record
         for record in second.state.records
         if record.episode_id == "ep-2"
         and record.status == "failed"
-        and record.error == "retry limit reached"
     ]
     assert len(markers) == 1
+    assert second.exhausted == ("ep-2",)
 
 
 def test_cancellation_records_in_flight_outcome_honestly() -> None:
@@ -267,9 +361,17 @@ def test_cancellation_records_in_flight_outcome_honestly() -> None:
 def test_cancellation_uses_actual_attempt_numbers() -> None:
     state = _state(
         records=(
-            EpisodeProcessingRecord("ep-1", 1, "failed", error="provider error"),
-            EpisodeProcessingRecord("ep-1", 2, "submitted"),
-            EpisodeProcessingRecord("ep-2", 1, "failed", error="provider error"),
+                EpisodeProcessingRecord(
+                    "ep-1", 1, "failed", error="provider error", target_version="clean-v2",
+                    job_id="batch-1",
+                ),
+                EpisodeProcessingRecord(
+                    "ep-1", 2, "submitted", target_version="clean-v2", job_id="batch-1"
+                ),
+                EpisodeProcessingRecord(
+                    "ep-2", 1, "failed", error="provider error", target_version="clean-v2",
+                    job_id="batch-1",
+                ),
         )
     )
     cancelled = cancel_batch(
@@ -287,7 +389,7 @@ def test_cancellation_uses_actual_attempt_numbers() -> None:
         },
     )
     ep1 = [record for record in cancelled.records if record.episode_id == "ep-1"]
-    assert ep1[-1].attempt == 3
+    assert ep1[-1].attempt == 2
     assert ep1[-1].status == "completed"
     ep2 = [record for record in cancelled.records if record.episode_id == "ep-2"]
     assert ep2[-1].attempt == 2
@@ -358,6 +460,7 @@ def test_batch_store_round_trips_additive_state(tmp_path: Path) -> None:
     loaded = store.load("batch-1")
     assert loaded.job.status == state.job.status
     assert loaded.records[0].cost_entry == {"cost": 1.5, "episode_index": "ep-1"}
+    assert loaded.records[0].idempotency_key == ("batch-1", "ep-1", "clean-v2", 1)
     result = resume_batch(
         loaded,
         executor=MockExecutor(
@@ -375,4 +478,22 @@ def test_batch_store_round_trips_additive_state(tmp_path: Path) -> None:
     store.save(result.state)
     again = store.load("batch-1")
     assert again.cost_total() == 3.5
-    assert again.job.status == "completed"
+    assert again.job.status == "running"
+    assert again.production_completed() == frozenset({"ep-1"})
+
+    failed = EpisodeProcessingRecord(
+        episode_id="ep-2",
+        attempt=1,
+        status="failed",
+        error="operator unavailable",
+        executor_mode="production",
+        target_version="clean-v2",
+        failure_stage="labeling",
+        error_context={"provider": "local-operator"},
+        job_id="batch-1",
+    )
+    store.save(_state(records=(failed,)))
+    persisted_failure = store.load("batch-1").records[0]
+    assert persisted_failure.failure_stage == "labeling"
+    assert persisted_failure.error_context == {"provider": "local-operator"}
+    assert persisted_failure.idempotency_key == ("batch-1", "ep-2", "clean-v2", 1)

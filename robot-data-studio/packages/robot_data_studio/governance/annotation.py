@@ -19,6 +19,7 @@ from robot_data_studio.labeling.store import TimelinePackageError
 from robot_data_studio.labeling.windows import (
     EpisodeWindow,
     WindowPlanError,
+    WindowProcessingLedger,
     WindowProcessingRecord,
     split_episode_windows,
 )
@@ -385,6 +386,12 @@ class AnnotationGovernanceService:
                 "cost_status": "recorded" if record.cost is not None else "not_recorded",
                 "failure_reason": None,
                 "annotation_recorded": record.annotation is not None,
+                "coverage": record.annotation.get("coverage")
+                if record.annotation is not None
+                else None,
+                "annotation_counts": record.annotation.get("annotation_counts")
+                if record.annotation is not None
+                else None,
                 "window_id": record.window_id,
             }
         return {
@@ -395,6 +402,8 @@ class AnnotationGovernanceService:
             "cost_status": "not_recorded",
             "failure_reason": record.reason,
             "annotation_recorded": False,
+            "coverage": None,
+            "annotation_counts": None,
             "window_id": record.window_id,
         }
 
@@ -674,6 +683,72 @@ class AnnotationGovernanceService:
             "stitching": self._stitching_summary(windows, int(frame_count)),
         }
 
+    def execute_label_windows(
+        self,
+        project_id: str,
+        episode_index: int,
+        *,
+        window_seconds: float | None = None,
+        overlap_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Run planned windows through the configured VLM and record each result."""
+        plan = self.label_windows(
+            project_id,
+            episode_index,
+            window_seconds=window_seconds,
+            overlap_seconds=overlap_seconds,
+        )
+        if plan["status"] != "recorded":
+            return {**plan, "execution": {"status": "unavailable", "windows": [], "stitched": None}}
+        windows = tuple(
+            EpisodeWindow(
+                episode_id=plan["episode_id"],
+                index=item["index"],
+                start_frame=item["start_frame"],
+                end_frame=item["end_frame"],
+                start_seconds=item["start_seconds"],
+                end_seconds=item["end_seconds"],
+            )
+            for item in plan["windows"]
+        )
+        ledger_path = (
+            self._project_dir(project_id)
+            / "governance"
+            / "dense-annotation"
+            / "window-ledger.json"
+        )
+        ledger = WindowProcessingLedger(ledger_path)
+        execution = self._labeling.execute_window_annotations(
+            project_id,
+            episode_index,
+            windows,
+            completed_annotations=ledger.completed_annotations(plan["episode_id"]),
+        )
+        windows_by_id = {window.window_id: window for window in windows}
+        for result in execution["windows"]:
+            if result.get("reused"):
+                continue
+            window = windows_by_id[result["window_id"]]
+            if result["status"] == "completed":
+                ledger.record_completed(
+                    window,
+                    annotation={
+                        "coverage": result["coverage"],
+                        "annotation_counts": result["annotation_counts"],
+                        "window_id": window.window_id,
+                        "annotation": result["annotation"],
+                    },
+                )
+            elif result["status"] == "failed":
+                ledger.record_failed(window, reason=result["failure_reason"])
+        recorded_plan = self.label_windows(
+            project_id,
+            episode_index,
+            window_seconds=window_seconds,
+            overlap_seconds=overlap_seconds,
+        )
+        return {**recorded_plan, "execution": execution}
+
     # ── subgoal report ─────────────────────────────────────────────────
     @staticmethod
     def _parse_results_entry(
@@ -797,6 +872,9 @@ class AnnotationGovernanceService:
             "reason": reason,
             "total_subgoals": 0,
             "evaluated_subgoals": 0,
+            "aggregate_coverage": None,
+            "aggregate_validation_rate": None,
+            "aggregate_confidence": None,
             "unevaluated_subgoals": [],
             "completion_status_counts": {},
             "aggregate_execution_quality": None,
@@ -837,6 +915,13 @@ class AnnotationGovernanceService:
                 episode_index=episode_index,
                 episode_id=episode_id,
                 reason=f"label timeline is unavailable: {error}",
+            )
+        if not timeline.get("subgoals"):
+            return self._unavailable_subgoal_report(
+                project_id=project_id,
+                episode_index=episode_index,
+                episode_id=episode_id,
+                reason="no stored dense subgoal output is recorded for this episode",
             )
         loaded, results_status, results_reason = self._load_subgoal_results(
             project_id, episode_index, episode_id

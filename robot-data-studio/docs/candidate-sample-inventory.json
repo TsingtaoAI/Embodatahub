@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "inventory_date": "2026-12-27",
+  "inventory_status": "inventory_only",
+  "confirmation": {
+    "confirmed_by": null,
+    "confirmed_at": null
+  },
+  "notes": [
+    "Hash and filesystem observations were recorded locally; they do not confirm source, license, consent, or suitability.",
+    "All unconfirmed candidates are excluded from formal acceptance scoring until an owner confirms their provenance and scope.",
+    "Paths are repository-relative. Secrets and the local signing key are intentionally excluded."
+  ],
+  "candidates": [
+    {
+      "id": "droid_100",
+      "display_name": "DROID 100 episode sample",
+      "source": {
+        "status": "unconfirmed",
+        "reference": "https://github.com/droid-dataset/droid/blob/main/docs/the-droid-dataset.md",
+        "note": "The upstream guide documents a 100-episode RLDS debugging sample. The local files are LeRobot v3 and have no conversion source/revision record."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No dataset-specific license record is attached to the local converted files."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "Local info.json reports robot_type=unknown; source and intended evaluation scope are not confirmed."
+      },
+      "anomalies": [
+        {
+          "status": "observed",
+          "detail": "meta/info.json reports robot_type=unknown; total_episodes=100 and total_frames=32212."
+        }
+      ],
+      "files": [
+        {
+          "path": "local/real_samples/droid_100/data/chunk-000/file-000.parquet",
+          "size_bytes": 2696695,
+          "sha256": "8ce5831e998d9e9b1d743fe42f91dbb654e4172069354de50aa0de874b3bebc8"
+        },
+        {
+          "path": "local/real_samples/droid_100/meta/episodes/chunk-000/file-000.parquet",
+          "size_bytes": 137686,
+          "sha256": "a22cd872be7140555b7f8dfa6c34ff64642b0308d933c9aa658a89b69746fbbb"
+        },
+        {
+          "path": "local/real_samples/droid_100/meta/info.json",
+          "size_bytes": 3183,
+          "sha256": "6718973f1f5a5ca76cfdfdddafc177da83636d1a38e50aedca37c090991d5d78"
+        },
+        {
+          "path": "local/real_samples/droid_100/meta/tasks.parquet",
+          "size_bytes": 3939,
+          "sha256": "c4c787266cddb69cf90814ff6cfb9da7478176f6a219090a1502d6ffa908a9bf"
+        },
+        {
+          "path": "local/real_samples/droid_100/videos/observation.images.exterior_image_1_left/chunk-000/file-000.mp4",
+          "size_bytes": 174908873,
+          "sha256": "6ef76cd3ee4b7da229339ff9d4cec03c05b750ce5857f8c0cfc38747815be3d3"
+        },
+        {
+          "path": "local/real_samples/droid_100/videos/observation.images.exterior_image_2_left/chunk-000/file-000.mp4",
+          "size_bytes": 175958000,
+          "sha256": "92d4ed033f667ba871ef742338be1a2ebcd3405aa4121b7441afcf2d657f62da"
+        },
+        {
+          "path": "local/real_samples/droid_100/videos/observation.images.wrist_image_left/chunk-000/file-000.mp4",
+          "size_bytes": 110307437,
+          "sha256": "ca8e4e013dbfd46b5a6c89df299aa806385e1ccd7733d88057a331085ab663bf"
+        }
+      ]
+    },
+    {
+      "id": "robodojo_real",
+      "display_name": "RoboDojo real HDF5 sample",
+      "source": {
+        "status": "unconfirmed",
+        "reference": "https://huggingface.co/datasets/RoboDojo-Benchmark/RoboDojo",
+        "note": "Only one HDF5 episode file is present and no source revision or export manifest accompanies it."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": "https://huggingface.co/datasets/RoboDojo-Benchmark/RoboDojo",
+        "note": "The upstream page declares Apache-2.0, but the local HDF5 file is not provenance-linked to that release."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "The local file has no provenance sidecar, task scope, or robot declaration."
+      },
+      "anomalies": [
+        {
+          "status": "observed",
+          "detail": "One HDF5 file is present; there is no local provenance or licensing sidecar."
+        }
+      ],
+      "files": [
+        {
+          "path": "local/real_samples/robodojo_real/episode_0000000.hdf5",
+          "size_bytes": 123477072,
+          "sha256": "ee4c916d644bc790cfd17eb00792be2fdf841b8823cea5af2348603bf5d7f637"
+        }
+      ]
+    },
+    {
+      "id": "robodojo_official_lerobot",
+      "display_name": "RoboDojo LeRobot v3 sample",
+      "source": {
+        "status": "unconfirmed",
+        "reference": "https://huggingface.co/datasets/RoboDojo-Benchmark/RoboDojo",
+        "note": "Local meta/source.json and an upstream revision are absent. Local info.json reports 3500 episodes and 1856102 frames, while only eight physical files are present."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": "https://huggingface.co/datasets/RoboDojo-Benchmark/RoboDojo",
+        "note": "The upstream page declares Apache-2.0, but the local subset/revision mapping is not recorded."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "The local size/coverage discrepancy and source revision must be resolved before acceptance use."
+      },
+      "anomalies": [
+        {
+          "status": "observed",
+          "detail": "Local metadata claims 3500 episodes and 1856102 frames, but the local tree has eight files, including only three video files; completeness is unverified."
+        }
+      ],
+      "files": [
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/data/chunk-000/file-000.parquet",
+          "size_bytes": 105732754,
+          "sha256": "36281ffcad6dfd5e728564e1c310e4f298300abdfe785e49e6e7d206824ef83e"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/meta/episodes/chunk-000/file-000.parquet",
+          "size_bytes": 10129194,
+          "sha256": "51c5eddb631975864d138376b8484075d73d9e76100ada57030cbe452d1b1472"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/meta/info.json",
+          "size_bytes": 4576,
+          "sha256": "f4127d038f020c851112d234249998e2abf775604c7d58c57a9672717d5b54e7"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/meta/stats.json",
+          "size_bytes": 20933,
+          "sha256": "10eacf8824ee92aecdb1e2c1f6a965e77ec3172a668ad78d070e3c075ba39e49"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/meta/tasks.parquet",
+          "size_bytes": 4663,
+          "sha256": "3e769907908432954385ffad40b3ecf42f18143710e21195510fad8f25e1cc78"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/videos/observation.images.cam_high/chunk-000/file-000.mp4",
+          "size_bytes": 204187826,
+          "sha256": "3effcbb044e611bdab7a1ca48d72336cbe3049cfea5be170b5e14d7f2701f25e"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/videos/observation.images.cam_left_wrist/chunk-000/file-000.mp4",
+          "size_bytes": 208048841,
+          "sha256": "b8875646b91a9f2f84f06d2f014f5939653e5645350832e411a8175771429120"
+        },
+        {
+          "path": "local/real_samples/robodojo_official_lerobot/videos/observation.images.cam_right_wrist/chunk-000/file-000.mp4",
+          "size_bytes": 209100950,
+          "sha256": "f647598b05170b7c3a63018287be52333607874a25701e14984fc2dfc40da034"
+        }
+      ]
+    },
+    {
+      "id": "rosbag2_mr_radio",
+      "display_name": "ROS bag mr-radio sample",
+      "source": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No source URL, collection record, or revision is present in local metadata."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No license record accompanies the bag files or archive."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "Bag schema and source/license terms have not been confirmed for the acceptance checks."
+      },
+      "anomalies": [],
+      "files": [
+        {
+          "path": "local/rosbag2-samples/mr-radio/experiment1_gt_v2/experiment1_gt_v2_0.db3",
+          "size_bytes": 160013824,
+          "sha256": "359ee24642f0c90aa3d4c07b71806c6372dcb9ba57bffa7992f1fd9bcf11a842"
+        },
+        {
+          "path": "local/rosbag2-samples/mr-radio/experiment1_gt_v2/metadata.yaml",
+          "size_bytes": 25797,
+          "sha256": "b8e66fd37cd250a9e0aca00c2c16bc922d9f37ac9a133fb46596466ae6d38291"
+        },
+        {
+          "path": "local/rosbag2-samples/mr_radio_dataset.tar.gz.parallel",
+          "size_bytes": 2176211282,
+          "sha256": "49f24d935e76c213daf1a99f661b3a52e38d5302f876c796c34b96512bbc13e9"
+        }
+      ]
+    },
+    {
+      "id": "rosbag2_lidar",
+      "display_name": "ROS bag lidar sample",
+      "source": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "A standalone DB3 file is present without a source record."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No license record accompanies the file."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "No bag metadata or confirmed check profile accompanies this file."
+      },
+      "anomalies": [
+        {
+          "status": "observed",
+          "detail": "Only a DB3 file is present for this candidate; no adjacent metadata.yaml was found."
+        }
+      ],
+      "files": [
+        {
+          "path": "local/rosbag2-samples/lidar-gt-clip-012.db3",
+          "size_bytes": 1093435392,
+          "sha256": "8bf802141d525e98285f865fb132cacc2c88107ad3e471dad6acdbda9473b5cd"
+        }
+      ]
+    },
+    {
+      "id": "rosbag2_racecar",
+      "display_name": "ROS bag racecar sample",
+      "source": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "Local metadata identifies a bag timestamp but no source URL or collection record."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No license record accompanies the bag."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "The recorded acceptance checks are unconfigured; this candidate cannot count as passing."
+      },
+      "anomalies": [
+        {
+          "status": "observed",
+          "detail": "Both available checks.json files and filter_summary.json report the checks as unconfigured."
+        },
+        {
+          "status": "unconfirmed",
+          "detail": "The task notes a video_missing aggregate/episode contradiction, but the original report is absent here and the available racecar checks contain no video_missing event."
+        }
+      ],
+      "files": [
+        {
+          "path": "local/rosbag2-samples/racecar-ros2/rosbags/20261111_221343_drive_tnitgv0b/20261111_221343_drive_tnitgv0b_0.db3",
+          "size_bytes": 405504,
+          "sha256": "3edc2909f7f32594d6991c2ede67bf934fa3c31423e996101315eb3d2da55358"
+        },
+        {
+          "path": "local/rosbag2-samples/racecar-ros2/rosbags/20261111_221343_drive_tnitgv0b/metadata.yaml",
+          "size_bytes": 1687,
+          "sha256": "577161942be53b1b9482d4fe6c6188ebbde04d5ebcb8a3bb2d4c842e7846944f"
+        }
+      ]
+    },
+    {
+      "id": "video_quality_samples",
+      "display_name": "Video quality samples",
+      "source": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No collection source or generated-fixture record is present in the sample directory."
+      },
+      "license": {
+        "status": "unconfirmed",
+        "reference": null,
+        "note": "No license or consent record accompanies the video files."
+      },
+      "applicability": {
+        "status": "unconfirmed",
+        "reason": "Video metadata and collection/license provenance are absent."
+      },
+      "anomalies": [
+        {
+          "status": "observed",
+          "detail": "Five video files are present, but there is no sidecar metadata, license, or consent record."
+        }
+      ],
+      "files": [
+        {
+          "path": "local/video-quality-samples/all/assets/demo.mp4",
+          "size_bytes": 7895576,
+          "sha256": "fcb4a96e91feb237a1921bf426534c001269f725c063cdcc4392c39182959685"
+        },
+        {
+          "path": "local/video-quality-samples/all/videos/observation.images.ego/chunk-000/file-000.mp4",
+          "size_bytes": 208338550,
+          "sha256": "a4324446dea88f6fc338993f1a727d8e17d4f5d1537279f528d09c5d3c078ad5"
+        },
+        {
+          "path": "local/video-quality-samples/all/videos/observation.images.ego/chunk-000/file-001.mp4",
+          "size_bytes": 208152382,
+          "sha256": "c55880735a150f791e2249c44916c6d67b3f640d76c7b78554a053df2f6d9476"
+        },
+        {
+          "path": "local/video-quality-samples/all/videos/observation.images.ego/chunk-000/file-002.mp4",
+          "size_bytes": 139116255,
+          "sha256": "7fec4b52e9916f5f0ccac9745f8579d06fb80d92922d3010cca7d3df59c64d46"
+        },
+        {
+          "path": "local/video-quality-samples/demo.mp4",
+          "size_bytes": 7895576,
+          "sha256": "fcb4a96e91feb237a1921bf426534c001269f725c063cdcc4392c39182959685"
+        }
+      ]
+    }
+  ]
+}

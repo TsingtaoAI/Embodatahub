@@ -6,8 +6,66 @@ import axios from 'src/api/axios';
 
 export interface RdsDatasetFilters {
     source?: string;
+    fidelityStatus?: string;
+    grade?: string;
     scene?: string;
     task?: string;
+}
+
+export interface RdsEpisodeProvenance {
+    episodeIndex: number;
+    origin: string;
+    provenanceRef: string | null;
+    provenanceSha256: string | null;
+    fidelityValue: number | null;
+    fidelityStatus: string;
+    fidelityReason: string | null;
+    provenanceStatus: string;
+    signals: Array<{
+        signal: string;
+        source: string;
+        derivation: string;
+        reference: string | null;
+    }>;
+}
+
+export interface RdsArchiveBundleSummary {
+    bundleId: string;
+    datasetUuid: string;
+    episodeIndex: number;
+    status: 'complete' | 'incomplete' | 'legacy_unverified' | string;
+    archiveStatus: 'archived' | 'failed' | string;
+    bundleRef: string | null;
+    bundleSha256: string | null;
+    missingMembers: string[];
+    error: string | null;
+}
+
+export interface RdsProjectCostReport {
+    projectUuid: string;
+    authorizationGrade: string | null;
+    episodes: Array<{
+        datasetUuid: string;
+        episodeIndex: number;
+        cost: number | null;
+        costSource: 'measured' | 'estimated' | 'unrecorded';
+    }>;
+    totals: {
+        projectTotal: number;
+        measured: number;
+        estimated: number;
+        unrecordedCount: number;
+    };
+    calibrationStatus: 'calibrated' | 'uncalibrated';
+    calibrationErrorMargin: number | null;
+    budgetEvents: Array<{
+        event: string;
+        estimate?: number;
+        budget?: number | null;
+        actor?: { uuid?: string; name?: string; anonymous?: boolean };
+        at?: string;
+        accepted_at?: string;
+    }>;
 }
 
 /** 获取项目下所有数据集质检摘要，可按来源、场景、任务筛选 */
@@ -17,6 +75,8 @@ export const getDatasetsByProject = async (
 ): Promise<RdsDatasetSummaryDto[]> => {
     const params = new URLSearchParams();
     if (filters.source) params.set('source', filters.source);
+    if (filters.fidelityStatus) params.set('fidelityStatus', filters.fidelityStatus);
+    if (filters.grade) params.set('grade', filters.grade);
     if (filters.scene) params.set('scene', filters.scene);
     if (filters.task) params.set('task', filters.task);
     const suffix = params.toString() ? `?${params.toString()}` : '';
@@ -24,6 +84,49 @@ export const getDatasetsByProject = async (
         await axios.get<RdsDatasetSummaryDto[]>(
             `/rds/projects/${projectUuid}/datasets${suffix}`,
         );
+    return response.data;
+};
+
+export const getDatasetProvenance = async (
+    uuid: string,
+    filters: Pick<RdsDatasetFilters, 'source' | 'fidelityStatus' | 'grade'> = {},
+): Promise<{ datasetUuid: string; authorizationGrade: string | null; excludedEpisodeCount: number; episodes: RdsEpisodeProvenance[] }> => {
+    const params = new URLSearchParams();
+    if (filters.source) params.set('source', filters.source);
+    if (filters.fidelityStatus) params.set('fidelityStatus', filters.fidelityStatus);
+    if (filters.grade) params.set('grade', filters.grade);
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    const response = await axios.get(
+        `/rds/datasets/${uuid}/provenance${suffix}`,
+    );
+    return response.data;
+};
+
+export const getArchiveBundles = async (
+    projectUuid: string,
+): Promise<RdsArchiveBundleSummary[]> => {
+    const response = await axios.get<RdsArchiveBundleSummary[]>(
+        `/rds/projects/${projectUuid}/archive-bundles`,
+    );
+    return response.data;
+};
+
+export const getProjectCosts = async (
+    projectUuid: string,
+): Promise<RdsProjectCostReport> => {
+    const response = await axios.get<RdsProjectCostReport>(
+        `/rds/projects/${projectUuid}/costs`,
+    );
+    return response.data;
+};
+
+export const downloadArchiveBundle = async (
+    bundleId: string,
+): Promise<Blob> => {
+    const response = await axios.get<Blob>(
+        `/rds/archive-bundles/${encodeURIComponent(bundleId)}/download`,
+        { responseType: 'blob' },
+    );
     return response.data;
 };
 

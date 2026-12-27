@@ -120,6 +120,22 @@ def test_speed_within_tolerance_and_clean_timing_pass() -> None:
     assert result.coverage.sampling_rate == pytest.approx(SAMPLED_FPS)
 
 
+def test_missing_optical_flow_keeps_video_check_indeterminate() -> None:
+    result = evaluate_video_timing_check(
+        **complete_inputs(),
+        motion_evidence={
+            "status": "unavailable",
+            "source": "decoded_frame_block_matching",
+            "reason": "frame decode failed",
+        },
+    )  # type: ignore[arg-type]
+
+    assert result.status == "indeterminate"
+    assert result.motion_evidence is not None
+    assert result.motion_evidence["reason"] == "frame decode failed"
+    assert "frame decode failed" in result.limitations
+
+
 def test_circular_video_timebase_is_unavailable() -> None:
     result = evaluate_video_timing_check(
         frame_timestamps=source_frames(),

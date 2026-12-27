@@ -56,6 +56,10 @@ export class RdsDatasetEntity extends BaseEntity {
     @Column({ type: 'character varying', nullable: true })
     provenanceSha256!: string | null;
 
+    /** RDS project key used to read archive bundle metadata and artifacts. */
+    @Column({ type: 'character varying', nullable: true })
+    rdsProjectId!: string | null;
+
     /** 场景标识；旧记录为 null，读取时表示未记录 */
     @Column({ type: 'character varying', nullable: true })
     scene!: string | null;

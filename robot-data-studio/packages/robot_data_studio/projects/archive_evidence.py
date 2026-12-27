@@ -107,6 +107,10 @@ class ArchiveBundle:
     label_version: str
     label_sha256: str
     archived_at: datetime
+    motioncore_document: dict[str, Any] | None = None
+    motioncore_bytes: bytes | None = None
+    motioncore_ref: str | None = None
+    motioncore_sha256: str | None = None
 
 
 def _sha256(data: bytes) -> str:
@@ -149,6 +153,10 @@ def archive_provenance_ref(project_id: str, sha256: str) -> str:
 
 def archive_bundle_ref(project_id: str, sha256: str) -> str:
     return f"projects/{_require_project_id(project_id)}/archive-evidence/bundle-{sha256}.json"
+
+
+def archive_motioncore_ref(project_id: str, sha256: str) -> str:
+    return f"projects/{_require_project_id(project_id)}/archive-evidence/motioncore-{sha256}.json"
 
 
 def _require_nonempty_string(value: object, field: str, *, prefix: str) -> str:
@@ -363,6 +371,8 @@ def assemble_archive_bundle(
     label_sha256: str,
     provenance_record: Mapping[str, Any] | None,
     archived_at: datetime,
+    motioncore_record: Mapping[str, Any] | None = None,
+    motioncore_required: bool = False,
 ) -> ArchiveBundle:
     """Validate all three evidence members and build the immutable bundle data."""
     _require_project_id(project_id)
@@ -427,6 +437,31 @@ def assemble_archive_bundle(
         },
         "provenance": {"ref": provenance_ref, "sha256": provenance_sha256},
     }
+    motioncore_document: dict[str, Any] | None = None
+    motioncore_bytes: bytes | None = None
+    motioncore_ref: str | None = None
+    motioncore_sha256: str | None = None
+    if motioncore_required and (
+        not isinstance(motioncore_record, Mapping)
+        or motioncore_record.get("mode") != "production"
+    ):
+        raise ArchiveEvidenceError(
+            "motioncore: production artifact is missing",
+            missing_members=("motioncore",),
+        )
+    if isinstance(motioncore_record, Mapping) and motioncore_record.get("mode") == "production":
+        motioncore_document = _motioncore_archive_document(
+            motioncore_record, episode_index=episode_index
+        )
+        motioncore_bytes = canonical_bytes(motioncore_document)
+        motioncore_sha256 = _sha256(motioncore_bytes)
+        motioncore_ref = archive_motioncore_ref(project_id, motioncore_sha256)
+        members["motioncore"] = {
+            "ref": motioncore_ref,
+            "sha256": motioncore_sha256,
+            "mode": "production",
+            "remote_task_id": motioncore_document["lineage"]["remote_task_id"],
+        }
     manifest: dict[str, Any] = {
         "schema_version": ARCHIVE_BUNDLE_VERSION,
         "bundle_type": ARCHIVE_BUNDLE_TYPE,
@@ -460,7 +495,37 @@ def assemble_archive_bundle(
         label_version=label_version,
         label_sha256=label_sha256,
         archived_at=archived_at,
+        motioncore_document=motioncore_document,
+        motioncore_bytes=motioncore_bytes,
+        motioncore_ref=motioncore_ref,
+        motioncore_sha256=motioncore_sha256,
     )
+
+
+def _motioncore_archive_document(
+    record: Mapping[str, Any], *, episode_index: int
+) -> dict[str, Any]:
+    if record.get("episode_index") != episode_index:
+        raise ArchiveEvidenceError("motioncore: episode index does not match archive scope")
+    signals = record.get("signals")
+    lineage = record.get("lineage")
+    if not isinstance(signals, Mapping) or not signals:
+        raise ArchiveEvidenceError("motioncore: production signal values are missing")
+    if not isinstance(lineage, Mapping):
+        raise ArchiveEvidenceError("motioncore: production lineage is missing")
+    for key in ("remote_task_id", "artifact_id", "provenance_ref", "provenance_hash"):
+        if not isinstance(lineage.get(key), str) or not lineage[key].strip():
+            raise ArchiveEvidenceError(f"motioncore: lineage {key} is missing")
+    if not _SHA256_PATTERN.fullmatch(str(lineage["provenance_hash"])):
+        raise ArchiveEvidenceError("motioncore: lineage provenance_hash is invalid")
+    if lineage.get("mode") != "production":
+        raise ArchiveEvidenceError("motioncore: mock artifacts are excluded from production archive evidence")
+    return {
+        "episode_index": episode_index,
+        "mode": "production",
+        "signals": dict(signals),
+        "lineage": dict(lineage),
+    }
 
 
 def _parse_timestamp(value: object, field: str, *, prefix: str) -> datetime:
@@ -482,7 +547,7 @@ def _validate_manifest_member(
     *,
     project_id: str,
     prefix: str,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ArchiveEvidenceError(f"{prefix}: members.{role} must be an object")
     ref = _require_nonempty_string(value.get("ref"), f"members.{role}.ref", prefix=prefix)
@@ -493,10 +558,20 @@ def _validate_manifest_member(
         raise ArchiveEvidenceError(f"{prefix}: members.audit_report.ref is not content-addressed")
     if role == "provenance" and ref != archive_provenance_ref(project_id, sha):
         raise ArchiveEvidenceError(f"{prefix}: members.provenance.ref is not content-addressed")
+    if role == "motioncore" and ref != archive_motioncore_ref(project_id, sha):
+        raise ArchiveEvidenceError(f"{prefix}: members.motioncore.ref is not content-addressed")
     member = {"ref": ref, "sha256": sha}
     if role == "label_package":
         member["label_version"] = _require_nonempty_string(
             value.get("label_version"), "members.label_package.label_version", prefix=prefix
+        )
+    if role == "motioncore":
+        mode = _require_nonempty_string(value.get("mode"), "members.motioncore.mode", prefix=prefix)
+        if mode != "production":
+            raise ArchiveEvidenceError(f"{prefix}: mock MotionCore member is not valid production evidence")
+        member["mode"] = mode
+        member["remote_task_id"] = _require_nonempty_string(
+            value.get("remote_task_id"), "members.motioncore.remote_task_id", prefix=prefix
         )
     return member
 
@@ -557,15 +632,22 @@ def validate_bundle_manifest(
     members_value = document.get("members")
     if not isinstance(members_value, Mapping):
         raise ArchiveEvidenceError(f"{prefix}: members must be an object")
-    if set(members_value.keys()) != set(REQUIRED_MEMBER_ROLES):
+    member_roles = set(members_value)
+    allowed_roles = set(REQUIRED_MEMBER_ROLES) | {"motioncore"}
+    if not set(REQUIRED_MEMBER_ROLES).issubset(member_roles) or member_roles - allowed_roles:
         raise ArchiveEvidenceError(
-            f"{prefix}: members must contain exactly audit_report, label_package, provenance"
+            f"{prefix}: members must contain audit_report, label_package, provenance, and optional motioncore"
         )
+    if "motioncore" in members_value and not isinstance(members_value["motioncore"], Mapping):
+        raise ArchiveEvidenceError(f"{prefix}: members.motioncore must be an object")
+    ordered_roles = list(REQUIRED_MEMBER_ROLES)
+    if "motioncore" in member_roles:
+        ordered_roles.append("motioncore")
     members = {
         role: _validate_manifest_member(
             role, members_value.get(role), project_id=manifest_project, prefix=prefix
         )
-        for role in REQUIRED_MEMBER_ROLES
+        for role in ordered_roles
     }
     if members["label_package"]["label_version"] != manifest_label:
         raise ArchiveEvidenceError(f"{prefix}: label_version does not match label member")
@@ -648,6 +730,8 @@ class ArchiveEvidenceStore:
     def persist(self, bundle: ArchiveBundle) -> None:
         self._write_immutable(bundle.report_ref, bundle.report_bytes)
         self._write_immutable(bundle.provenance_ref, bundle.provenance_bytes)
+        if bundle.motioncore_ref is not None and bundle.motioncore_bytes is not None:
+            self._write_immutable(bundle.motioncore_ref, bundle.motioncore_bytes)
         self._write_immutable(bundle.bundle_ref, bundle.manifest_bytes)
 
     def read_bytes(
