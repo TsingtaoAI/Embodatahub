@@ -1,4 +1,5 @@
 import {
+    AbortMultipartUploadCommand,
     DeleteObjectCommand,
     DeleteObjectTaggingCommand,
     GetObjectCommand,
@@ -94,19 +95,32 @@ export class S3StorageBucket implements IStorageBucket {
         throw new TypeError('S3 body is not a readable stream');
     }
 
-    async listFiles(): Promise<StorageItem[]> {
-        const command = new ListObjectsV2Command({
-            Bucket: this.bucketName,
-        });
-        const response = await this.clients.internal.send(command);
-        return (
-            response.Contents?.map((item: _Object) => ({
-                name: item.Key ?? '',
-                lastModified: item.LastModified ?? new Date(),
-                etag: item.ETag ?? '',
-                size: item.Size ?? 0,
-            })) ?? []
-        );
+    async listFiles(prefix?: string): Promise<StorageItem[]> {
+        const files: StorageItem[] = [];
+        let continuationToken: string | undefined;
+        do {
+            const response = await this.clients.internal.send(
+                new ListObjectsV2Command({
+                    Bucket: this.bucketName,
+                    ...(prefix ? { Prefix: prefix } : {}),
+                    ...(continuationToken
+                        ? { ContinuationToken: continuationToken }
+                        : {}),
+                }),
+            );
+            files.push(
+                ...(response.Contents?.map((item: _Object) => ({
+                    name: item.Key ?? '',
+                    lastModified: item.LastModified ?? new Date(),
+                    etag: item.ETag ?? '',
+                    size: item.Size ?? 0,
+                })) ?? []),
+            );
+            continuationToken = response.IsTruncated
+                ? response.NextContinuationToken
+                : undefined;
+        } while (continuationToken);
+        return files;
     }
 
     async getFileInfo(
@@ -159,6 +173,19 @@ export class S3StorageBucket implements IStorageBucket {
         await this.clients.internal.send(command);
     }
 
+    async abortMultipartUpload(
+        objectName: string,
+        uploadId: string,
+    ): Promise<void> {
+        await this.clients.internal.send(
+            new AbortMultipartUploadCommand({
+                Bucket: this.bucketName,
+                Key: objectName,
+                UploadId: uploadId,
+            }),
+        );
+    }
+
     async getSystemMetrics(): Promise<StorageSystemMetrics> {
         // ── 尝试 Prometheus 指标 ──
         const raw = this.metricsService
@@ -166,8 +193,16 @@ export class S3StorageBucket implements IStorageBucket {
             : {};
 
         // ── MinIO 指标（优先）──
-        const minioTotal = (raw.minio_cluster_capacity_usable_total_bytes as MetricPoint[] | undefined)?.[0]?.value;
-        const minioFree = (raw.minio_cluster_capacity_usable_free_bytes as MetricPoint[] | undefined)?.[0]?.value;
+        const minioTotal = (
+            raw.minio_cluster_capacity_usable_total_bytes as
+                | MetricPoint[]
+                | undefined
+        )?.[0]?.value;
+        const minioFree = (
+            raw.minio_cluster_capacity_usable_free_bytes as
+                | MetricPoint[]
+                | undefined
+        )?.[0]?.value;
         if (minioTotal !== undefined && minioTotal > 0) {
             return {
                 usedBytes: minioFree === undefined ? 0 : minioTotal - minioFree,
@@ -213,11 +248,22 @@ export class S3StorageBucket implements IStorageBucket {
         const parsedTotal = sizeLimit ? parseSizeLimit(sizeLimit) : 0;
 
         // Try getting volume-level usage from volume server resource metrics
-        const volumeUsed = volRecord?.find((m) => m.labels.type === 'used')?.value;
-        const volumeMax = volRecord?.find((m) => m.labels.type === 'max')?.value;
+        const volumeUsed = volRecord?.find(
+            (m) => m.labels.type === 'used',
+        )?.value;
+        const volumeMax = volRecord?.find(
+            (m) => m.labels.type === 'max',
+        )?.value;
 
-        if (parsedTotal > 0 && volumeUsed !== undefined && volumeMax !== undefined && volumeMax > 0) {
-            const usedBytes = Math.round((volumeUsed / volumeMax) * parsedTotal);
+        if (
+            parsedTotal > 0 &&
+            volumeUsed !== undefined &&
+            volumeMax !== undefined &&
+            volumeMax > 0
+        ) {
+            const usedBytes = Math.round(
+                (volumeUsed / volumeMax) * parsedTotal,
+            );
             return {
                 usedBytes,
                 totalBytes: parsedTotal,
@@ -278,7 +324,9 @@ export class S3StorageBucket implements IStorageBucket {
         const hostname = internalHost.split(':')[0];
         const masterUrl = `${hostname}:9333`;
         try {
-            const response = await axios.get(`http://${masterUrl}/dir/status`, { timeout: 3000 });
+            const response = await axios.get(`http://${masterUrl}/dir/status`, {
+                timeout: 3000,
+            });
             const data = response.data as {
                 Topology?: {
                     Max?: number;
@@ -305,7 +353,10 @@ export class S3StorageBucket implements IStorageBucket {
             if (sizeMatch) {
                 const number_ = Number(sizeMatch[1]);
                 const unit = sizeMatch[2].toUpperCase();
-                totalBytes = unit === 'TB' ? number_ * 1024 * 1024 * 1024 * 1024 : number_ * 1024 * 1024 * 1024;
+                totalBytes =
+                    unit === 'TB'
+                        ? number_ * 1024 * 1024 * 1024 * 1024
+                        : number_ * 1024 * 1024 * 1024;
             }
 
             if (totalBytes === 0) return null;
@@ -464,15 +515,20 @@ function parseSizeLimit(value: string): number {
     const number_ = Number.parseFloat(match[1]);
     const unit = match[2].toUpperCase();
     switch (unit) {
-        case 'PB': { return number_ * 1024 * 1024 * 1024 * 1024 * 1024;
+        case 'PB': {
+            return number_ * 1024 * 1024 * 1024 * 1024 * 1024;
         }
-        case 'TB': { return number_ * 1024 * 1024 * 1024 * 1024;
+        case 'TB': {
+            return number_ * 1024 * 1024 * 1024 * 1024;
         }
-        case 'GB': { return number_ * 1024 * 1024 * 1024;
+        case 'GB': {
+            return number_ * 1024 * 1024 * 1024;
         }
-        case 'MB': { return number_ * 1024 * 1024;
+        case 'MB': {
+            return number_ * 1024 * 1024;
         }
-        default: { return 0;
+        default: {
+            return 0;
         }
     }
 }

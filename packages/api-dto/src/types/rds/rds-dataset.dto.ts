@@ -6,6 +6,7 @@ import {
     IsIn,
     IsInt,
     IsNumber,
+    IsObject,
     IsOptional,
     IsString,
     IsUUID,
@@ -38,20 +39,28 @@ export class RdsDatasetDto {
     @Expose()
     name!: string;
 
-    @ApiProperty()
+    @ApiProperty({ required: false, nullable: true })
+    @IsOptional()
     @IsString()
     @Expose()
-    path!: string;
+    path!: string | null;
 
-    @ApiProperty()
+    @ApiProperty({ required: false, nullable: true })
+    @IsOptional()
     @IsString()
     @Expose()
-    format!: string;
+    format!: string | null;
 
-    @ApiProperty()
+    @ApiProperty({ required: false, nullable: true })
+    @IsOptional()
     @IsString()
     @Expose()
-    version!: string;
+    version!: string | null;
+
+    @ApiProperty({ enum: ['draft', 'ready'] })
+    @IsIn(['draft', 'ready'])
+    @Expose()
+    status!: 'draft' | 'ready';
 
     @ApiProperty()
     @IsInt()
@@ -138,6 +147,36 @@ export class RdsDatasetDto {
 
     @ApiProperty({ required: false })
     @IsOptional()
+    @IsUUID()
+    @Expose()
+    projectUuid?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsUUID()
+    @Expose()
+    collectionTaskUuid?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsUUID()
+    @Expose()
+    archiveMissionUuid?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsString()
+    @Expose()
+    sourceType?: string | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
+    @IsObject()
+    @Expose()
+    sourceRef?: Record<string, unknown> | null;
+
+    @ApiProperty({ required: false })
+    @IsOptional()
     @IsArray()
     @Expose()
     videoKeys?: string[] | null;
@@ -190,10 +229,11 @@ export class RdsDatasetSummaryDto {
     @Expose()
     name!: string;
 
-    @ApiProperty()
+    @ApiProperty({ required: false, nullable: true })
+    @IsOptional()
     @IsString()
     @Expose()
-    format!: string;
+    format!: string | null;
 
     @ApiProperty()
     @IsInt()

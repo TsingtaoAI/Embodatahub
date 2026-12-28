@@ -11,7 +11,10 @@
 
             <q-separator vertical />
 
-            <header-tabs :main-menu="mainMenu" class="q-ml-lg header-navigation" />
+            <header-tabs
+                :main-menu="mainMenu"
+                class="q-ml-lg header-navigation"
+            />
 
             <Suspense>
                 <header-right-menu class="header-actions" />
@@ -22,14 +25,14 @@
 </template>
 
 <script setup lang="ts">
+import { UserRole } from '@rslstudio/shared';
 import RslStudioLogo from 'src/components/images/rslstudio-logo.vue';
+import environment from 'src/environment';
 import { useUser } from 'src/hooks/query-hooks';
 import ROUTES from 'src/router/routes';
-import environment from 'src/environment';
-import { UserRole } from '@rslstudio/shared';
-import { useRouter } from 'vue-router';
-import { useI18n } from 'vue-i18n';
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 import BreadCrumbsNavigation from './bread-crumb-navigation.vue';
 import HeaderRightMenu from './header-right-menu.vue';
 import HeaderTabs, { MainMenu } from './header-tabs.vue';
@@ -69,7 +72,6 @@ const mainMenu = computed<MainMenu[]>(() => {
                 ROUTES.DATA_COLLECTION_MOCAP.name,
                 ROUTES.DATA_COLLECTION_SIMULATION.name,
                 ROUTES.DATA_COLLECTION_OPEN_DATASETS.name,
-                ROUTES.DATA_COLLECTION_ALIGNMENT.name,
             ],
             children: [
                 {
@@ -96,10 +98,6 @@ const mainMenu = computed<MainMenu[]>(() => {
                     title: t('header.openDatasets'),
                     to: ROUTES.DATA_COLLECTION_OPEN_DATASETS.path,
                 },
-                {
-                    title: t('header.alignment'),
-                    to: ROUTES.DATA_COLLECTION_ALIGNMENT.path,
-                },
             ],
         },
         {
@@ -110,33 +108,37 @@ const mainMenu = computed<MainMenu[]>(() => {
                 ROUTES.ROBOT_DATA_STUDIO.name,
                 ROUTES.ROBOT_DATA_STUDIO_REACT.name,
                 ROUTES.ROBOT_DATA_STUDIO_VUE.name,
-                ROUTES.ROBOT_DATA_STUDIO_VLM.name,
-                ROUTES.ROBOT_DATA_STUDIO_IMPORT.name,
             ],
             children: [
                 ...(import.meta.env.DEV
-                    ? [{
-                        title: t('header.datasetQualityReact'),
-                        to: ROUTES.ROBOT_DATA_STUDIO_REACT.path,
-                    }]
+                    ? [
+                          {
+                              title: t('header.datasetQualityReact'),
+                              to: ROUTES.ROBOT_DATA_STUDIO_REACT.path,
+                          },
+                      ]
                     : []),
                 {
                     title: t('header.datasetQualityVue'),
                     to: ROUTES.ROBOT_DATA_STUDIO_VUE.path,
                 },
                 {
-                    title: t('header.vlmSettings'),
-                    to: ROUTES.ROBOT_DATA_STUDIO_VLM.path,
-                },
-                {
-                    title: t('header.importDataset'),
-                    to: ROUTES.ROBOT_DATA_STUDIO_IMPORT.path,
-                },
-                {
                     title: t('header.streamMonitor'),
                     to: ROUTES.STREAM_MONITOR.path,
                 },
             ],
+        },
+        {
+            title: t('header.alignment'),
+            icon: 'sym_o_compare_arrows',
+            to: ROUTES.DATA_COLLECTION_ALIGNMENT.path,
+            subpageNames: [ROUTES.DATA_COLLECTION_ALIGNMENT.name],
+        },
+        {
+            title: t('header.vlmSettings'),
+            icon: 'sym_o_model_training',
+            to: ROUTES.ROBOT_DATA_STUDIO_VLM.path,
+            subpageNames: [ROUTES.ROBOT_DATA_STUDIO_VLM.name],
         },
         {
             title: t('header.dataTable'),

@@ -1,25 +1,38 @@
 import {
     CleaningStatus,
+    CollectionTaskEntity,
+    environment,
+    MissionEntity,
     ProjectEntity,
     RdsAccessAuditEntity,
     RdsCleaningResultEntity,
     RdsDatasetEntity,
     RdsEpisodeEntity,
     RdsFilterResultEntity,
+    UserEntity,
 } from '@rslstudio/backend-common';
 // RDS service: handles dataset metadata, cleaning & filter result persistence
 import {
     BadRequestException,
     ConflictException,
     ForbiddenException,
+    Inject,
     Injectable,
     NotFoundException,
+    Optional,
 } from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
+    CollectionTaskInitializationResponseDto,
+    CollectionUploadFileCredentialDto,
+    CollectionUploadProgressDto,
+    CollectionUploadSessionResponseDto,
     CreateRdsCleaningResultDto,
     CreateRdsDatasetDto,
     CreateRdsFilterResultDto,
+    FinalizeCollectionTaskDto,
+    InitializeCollectionTaskDto,
     RdsCleaningResultDto,
     RdsCleaningSummaryDto,
     RdsDatasetDto,
@@ -30,12 +43,150 @@ import {
     validateProvenanceDocument,
     validateRdsOriginDeclaration,
 } from '@rslstudio/api-dto';
+import { IStorageBucket } from '@rslstudio/backend-common/modules/storage/types';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { DataSource, Repository } from 'typeorm';
+import { ProjectService } from '../../services/project.service';
 
 interface OriginDeclaration {
     origin?: 'real' | 'synthetic' | 'mixed' | 'unclassified' | null;
     provenanceRef?: string | null;
     provenanceSha256?: string | null;
+}
+
+interface CollectionManifestFile {
+    relativePath: string;
+    size: number;
+    sha256?: string;
+    objectKey?: string;
+}
+
+function readManifestFiles(value: unknown): CollectionManifestFile[] {
+    if (!Array.isArray(value)) {
+        throw new BadRequestException('Collection file manifest is missing');
+    }
+    return value.map((item) => {
+        if (typeof item !== 'object' || item === null) {
+            throw new BadRequestException(
+                'Collection file manifest entry is invalid',
+            );
+        }
+        const entry = item as Record<string, unknown>;
+        const relativePath = normalizeCollectionRelativePath(
+            entry.relativePath,
+        );
+        if (
+            typeof entry.size !== 'number' ||
+            !Number.isSafeInteger(entry.size) ||
+            entry.size < 0
+        ) {
+            throw new BadRequestException(
+                `Invalid file size for ${relativePath}`,
+            );
+        }
+        return {
+            relativePath,
+            size: entry.size,
+            ...(typeof entry.objectKey === 'string' &&
+            entry.objectKey.length > 0
+                ? { objectKey: entry.objectKey }
+                : {}),
+            ...(typeof entry.sha256 === 'string'
+                ? { sha256: entry.sha256 }
+                : {}),
+        };
+    });
+}
+
+function compareManifestFiles(
+    expected: CollectionManifestFile[],
+    actual: CollectionManifestFile[],
+): string[] {
+    const diff: string[] = [];
+    const expectedByPath = new Map(
+        expected.map((file) => [file.relativePath, file]),
+    );
+    const actualByPath = new Map(
+        actual.map((file) => [file.relativePath, file]),
+    );
+    if (
+        expectedByPath.size !== expected.length ||
+        actualByPath.size !== actual.length
+    ) {
+        diff.push('duplicate relative paths');
+    }
+    for (const file of expected) {
+        const actualFile = actualByPath.get(file.relativePath);
+        if (!actualFile) {
+            diff.push(`missing ${file.relativePath}`);
+            continue;
+        }
+        if (actualFile.size !== file.size) {
+            diff.push(`${file.relativePath}: size mismatch`);
+        }
+        if (
+            file.sha256 &&
+            actualFile.sha256 &&
+            actualFile.sha256 !== file.sha256
+        ) {
+            diff.push(`${file.relativePath}: SHA-256 mismatch`);
+        }
+    }
+    for (const file of actual) {
+        if (!expectedByPath.has(file.relativePath)) {
+            diff.push(`extra ${file.relativePath}`);
+        }
+    }
+    return diff;
+}
+
+function validateFinalizeDataset(dto: FinalizeCollectionTaskDto): void {
+    if (
+        !dto.dataset.path.trim() ||
+        !dto.dataset.format.trim() ||
+        !dto.dataset.version.trim()
+    ) {
+        throw new BadRequestException(
+            'Dataset path, format and version are required before it can become ready',
+        );
+    }
+    assertRequiredOriginDeclaration('collection task dataset', dto.dataset);
+}
+
+function normalizeCollectionRelativePath(value: unknown): string {
+    if (
+        typeof value !== 'string' ||
+        value.length === 0 ||
+        value.includes('\\')
+    ) {
+        throw new BadRequestException(
+            'Collection manifest paths must be non-empty relative paths',
+        );
+    }
+    const normalized = path.posix.normalize(value);
+    if (
+        normalized === '.' ||
+        normalized.startsWith('/') ||
+        normalized === '..' ||
+        normalized.startsWith('../') ||
+        normalized !== value
+    ) {
+        throw new BadRequestException(
+            `Unsafe collection manifest path: ${value}`,
+        );
+    }
+    return normalized;
+}
+
+function normalizeStorageEndpoint(endpoint: string): string {
+    if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
+        return endpoint.replace(/\/$/, '');
+    }
+    return `${environment.DEV ? 'http' : 'https'}://${endpoint}`.replace(
+        /\/$/,
+        '',
+    );
 }
 
 export interface RdsDatasetFilters {
@@ -301,6 +452,7 @@ function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
         path: entity.path,
         format: entity.format,
         version: entity.version,
+        status: entity.status,
         totalEpisodes: entity.totalEpisodes,
         totalFrames: entity.totalFrames,
         fps: entity.fps,
@@ -313,6 +465,11 @@ function datasetEntityToDto(entity: RdsDatasetEntity): RdsDatasetDto {
         provenanceRef: entity.provenanceRef ?? null,
         provenanceSha256: entity.provenanceSha256 ?? null,
         rdsProjectId: entity.rdsProjectId ?? null,
+        projectUuid: entity.project?.uuid ?? null,
+        collectionTaskUuid: entity.collectionTask?.uuid ?? null,
+        archiveMissionUuid: entity.collectionTask?.archiveMission?.uuid ?? null,
+        sourceType: entity.collectionTask?.sourceType ?? null,
+        sourceRef: entity.collectionTask?.sourceRef ?? null,
         videoKeys: entity.videoKeys,
         features: entity.features,
         totalCost: entity.totalCost ?? null,
@@ -428,7 +585,744 @@ export class RdsService {
         @InjectRepository(ProjectEntity)
         private projectRepository: Repository<ProjectEntity>,
         private readonly dataSource: DataSource,
+        @Optional()
+        private readonly projectService?: ProjectService,
+        @Optional()
+        @Inject('DataStorageBucket')
+        private readonly dataStorage?: IStorageBucket,
     ) {}
+
+    async initializeCollectionTask(
+        dto: InitializeCollectionTaskDto,
+        requestKey: string,
+        user: UserEntity,
+    ): Promise<CollectionTaskInitializationResponseDto> {
+        if (typeof requestKey !== 'string' || !requestKey.trim()) {
+            throw new BadRequestException('Idempotency-Key is required');
+        }
+        if (Boolean(dto.projectUuid) === Boolean(dto.newProject)) {
+            throw new BadRequestException(
+                'Select exactly one existing project or new project details',
+            );
+        }
+        if (
+            !['upload', 'server_path', 'open_dataset'].includes(dto.sourceType)
+        ) {
+            throw new BadRequestException(
+                `Unsupported collection source: ${dto.sourceType}`,
+            );
+        }
+        if (
+            dto.sourceType === 'upload' &&
+            (!dto.manifest || dto.manifest.length === 0)
+        ) {
+            throw new BadRequestException(
+                'Upload source requires a non-empty folder manifest',
+            );
+        }
+        if (dto.manifest) {
+            const paths = dto.manifest.map((entry) =>
+                normalizeCollectionRelativePath(entry.relativePath),
+            );
+            if (new Set(paths).size !== paths.length) {
+                throw new BadRequestException(
+                    'Collection manifest contains duplicate paths',
+                );
+            }
+            if (
+                dto.manifest.some(
+                    (entry) =>
+                        !Number.isSafeInteger(entry.size) || entry.size < 0,
+                )
+            ) {
+                throw new BadRequestException(
+                    'Collection manifest contains an invalid file size',
+                );
+            }
+        }
+        if (
+            dto.sourceType === 'server_path' &&
+            typeof dto.sourceRef?.path !== 'string'
+        ) {
+            throw new BadRequestException('Server path source requires a path');
+        }
+        if (
+            dto.sourceType === 'open_dataset' &&
+            typeof dto.sourceRef?.jobUuid !== 'string'
+        ) {
+            throw new BadRequestException(
+                'Open dataset source requires a completed job UUID',
+            );
+        }
+
+        const existingTask = await this.dataSource
+            .getRepository(CollectionTaskEntity)
+            .findOne({
+                where: { requestKey },
+                relations: {
+                    project: true,
+                    archiveMission: true,
+                    dataset: true,
+                },
+            });
+        if (existingTask?.dataset) {
+            if (!existingTask.archiveMission) {
+                throw new ConflictException(
+                    'Idempotent collection task has no archive Mission',
+                );
+            }
+            return {
+                taskUuid: existingTask.uuid,
+                projectUuid: existingTask.project.uuid,
+                missionUuid: existingTask.archiveMission.uuid,
+                datasetUuid: existingTask.dataset.uuid,
+                status: existingTask.status,
+                datasetStatus: existingTask.dataset.status,
+            };
+        }
+
+        try {
+            return await this.dataSource.transaction(async (manager) => {
+                let project: ProjectEntity;
+                if (dto.projectUuid) {
+                    project = await manager.findOneOrFail(ProjectEntity, {
+                        where: { uuid: dto.projectUuid },
+                    });
+                } else {
+                    const newProject = dto.newProject!;
+                    if (!this.projectService) {
+                        throw new Error('ProjectService is unavailable');
+                    }
+                    project = await this.projectService.createForCollectionTask(
+                        manager,
+                        newProject.name,
+                        newProject.description,
+                        user.uuid,
+                    );
+                }
+
+                const task = manager.create(CollectionTaskEntity, {
+                    name: dto.name,
+                    project,
+                    sourceType: dto.sourceType,
+                    sourceRef: dto.sourceRef ?? null,
+                    config: dto.config ?? {},
+                    manifest: dto.manifest ? { files: dto.manifest } : null,
+                    status: 'draft',
+                    progress: 0,
+                    error: null,
+                    requestKey,
+                    creator: user,
+                });
+                const savedTask = await manager.save(
+                    CollectionTaskEntity,
+                    task,
+                );
+                const mission = manager.create(MissionEntity, {
+                    name: `${dto.name} ${savedTask.uuid.slice(0, 8)}`,
+                    project,
+                    creator: user,
+                });
+                const savedMission = await manager.save(MissionEntity, mission);
+                savedTask.archiveMission = savedMission;
+                await manager.save(CollectionTaskEntity, savedTask);
+
+                const dataset = manager.create(RdsDatasetEntity, {
+                    name: dto.name,
+                    path: null,
+                    format: null,
+                    version: null,
+                    status: 'draft',
+                    totalEpisodes: 0,
+                    totalFrames: 0,
+                    fps: 0,
+                    robotType: '',
+                    origin: null,
+                    provenanceRef: null,
+                    provenanceSha256: null,
+                    rdsProjectId: null,
+                    project,
+                    collectionTask: savedTask,
+                });
+                const savedDataset = await manager.save(
+                    RdsDatasetEntity,
+                    dataset,
+                );
+
+                return {
+                    taskUuid: savedTask.uuid,
+                    projectUuid: project.uuid,
+                    missionUuid: savedMission.uuid,
+                    datasetUuid: savedDataset.uuid,
+                    status: 'draft',
+                    datasetStatus: 'draft',
+                };
+            });
+        } catch (error) {
+            if (
+                typeof error === 'object' &&
+                error !== null &&
+                'code' in error &&
+                error.code === '23505'
+            ) {
+                const racedTask = await this.dataSource
+                    .getRepository(CollectionTaskEntity)
+                    .findOne({
+                        where: { requestKey },
+                        relations: {
+                            project: true,
+                            archiveMission: true,
+                            dataset: true,
+                        },
+                    });
+                if (racedTask?.dataset && racedTask.archiveMission) {
+                    return {
+                        taskUuid: racedTask.uuid,
+                        projectUuid: racedTask.project.uuid,
+                        missionUuid: racedTask.archiveMission.uuid,
+                        datasetUuid: racedTask.dataset.uuid,
+                        status: racedTask.status,
+                        datasetStatus: racedTask.dataset.status,
+                    };
+                }
+            }
+            throw error;
+        }
+    }
+
+    async createCollectionUploadSession(
+        taskUuid: string,
+        user: UserEntity,
+    ): Promise<CollectionUploadSessionResponseDto> {
+        if (!this.dataStorage) {
+            throw new Error('Data storage is unavailable');
+        }
+        const task = await this.dataSource
+            .getRepository(CollectionTaskEntity)
+            .findOne({
+                where: { uuid: taskUuid },
+                relations: { project: true, creator: true },
+            });
+        if (!task) {
+            throw new NotFoundException(
+                `Collection task ${taskUuid} was not found`,
+            );
+        }
+        if (task.creator?.uuid !== user.uuid) {
+            throw new ForbiddenException(
+                'Only the task creator can manage its upload session',
+            );
+        }
+        if (task.status === 'ready' || task.status === 'cancelled') {
+            throw new ConflictException(
+                `Cannot upload to a ${task.status} task`,
+            );
+        }
+        const manifestFiles = task.manifest?.files;
+        if (!Array.isArray(manifestFiles) || manifestFiles.length === 0) {
+            throw new BadRequestException(
+                'Collection task has no upload manifest',
+            );
+        }
+        const sourceRef = task.sourceRef ?? {};
+        const uploadSessionId =
+            typeof sourceRef.uploadSessionId === 'string'
+                ? sourceRef.uploadSessionId
+                : randomUUID();
+        const files: CollectionUploadFileCredentialDto[] = manifestFiles.map(
+            (item) => {
+                if (typeof item !== 'object' || item === null) {
+                    throw new BadRequestException(
+                        'Invalid collection manifest entry',
+                    );
+                }
+                const entry = item as Record<string, unknown>;
+                const relativePath = normalizeCollectionRelativePath(
+                    entry.relativePath,
+                );
+                if (
+                    typeof entry.size !== 'number' ||
+                    !Number.isInteger(entry.size) ||
+                    entry.size < 0
+                ) {
+                    throw new BadRequestException(
+                        `Invalid size for ${relativePath}`,
+                    );
+                }
+                if (entry.uploaded === true) {
+                    return {
+                        relativePath,
+                        objectKey: entry.objectKey as string,
+                        size: entry.size,
+                        accessCredentials: null,
+                        uploaded: true,
+                        multipartUploadId: entry.multipartUploadId as
+                            | string
+                            | undefined,
+                        completedParts: Array.isArray(entry.completedParts)
+                            ? (entry.completedParts as CollectionUploadFileCredentialDto['completedParts'])
+                            : [],
+                    };
+                }
+                const objectKey =
+                    typeof entry.objectKey === 'string'
+                        ? entry.objectKey
+                        : `collection-tasks/${task.uuid}/${relativePath}`;
+                return {
+                    relativePath,
+                    objectKey,
+                    size: entry.size,
+                    uploaded: false,
+                    multipartUploadId: entry.multipartUploadId as
+                        | string
+                        | undefined,
+                    completedParts: Array.isArray(entry.completedParts)
+                        ? (entry.completedParts as CollectionUploadFileCredentialDto['completedParts'])
+                        : [],
+                };
+            },
+        );
+        const credentials = await Promise.all(
+            files.map(async (file) => ({
+                ...file,
+                accessCredentials:
+                    await this.dataStorage!.generateTemporaryCredential(
+                        file.objectKey,
+                    ),
+            })),
+        );
+        task.sourceRef = {
+            ...sourceRef,
+            uploadSessionId,
+            sessionCreatedAt:
+                sourceRef.sessionCreatedAt ?? new Date().toISOString(),
+            sessionExpiresAt: new Date(
+                Date.now() + 24 * 60 * 60 * 1000,
+            ).toISOString(),
+        };
+        task.manifest = {
+            files: manifestFiles.map((item, index) => ({
+                ...(item as Record<string, unknown>),
+                objectKey: files[index].objectKey,
+            })),
+        };
+        task.status = 'uploading';
+        await this.dataSource.getRepository(CollectionTaskEntity).save(task);
+
+        return {
+            uploadSessionId,
+            endpoint: normalizeStorageEndpoint(environment.S3_ENDPOINT),
+            bucket: environment.S3_DATA_BUCKET_NAME,
+            region: environment.S3_REGION ?? 'us-east-1',
+            files: credentials,
+        };
+    }
+
+    async recordCollectionUploadProgress(
+        taskUuid: string,
+        dto: CollectionUploadProgressDto,
+        user: UserEntity,
+    ): Promise<{ progress: number; status: string }> {
+        const repository = this.dataSource.getRepository(CollectionTaskEntity);
+        const task = await repository.findOne({
+            where: { uuid: taskUuid },
+            relations: { creator: true },
+        });
+        if (!task) {
+            throw new NotFoundException(
+                `Collection task ${taskUuid} was not found`,
+            );
+        }
+        if (task.creator?.uuid !== user.uuid) {
+            throw new ForbiddenException(
+                'Only the task creator can update upload progress',
+            );
+        }
+        if (task.sourceRef?.uploadSessionId !== dto.uploadSessionId) {
+            throw new ConflictException(
+                'Upload session does not match the collection task',
+            );
+        }
+        const manifestFiles = task.manifest?.files;
+        if (!Array.isArray(manifestFiles)) {
+            throw new ConflictException(
+                'Collection task manifest is unavailable',
+            );
+        }
+        let found = false;
+        const files = manifestFiles.map((item) => {
+            if (typeof item !== 'object' || item === null) {
+                throw new ConflictException(
+                    'Collection task manifest is invalid',
+                );
+            }
+            const entry = item as Record<string, unknown>;
+            if (entry.relativePath !== dto.relativePath) return entry;
+            found = true;
+            return {
+                ...entry,
+                multipartUploadId: dto.multipartUploadId,
+                completedParts: dto.completedParts,
+                uploaded: dto.uploaded ?? false,
+            };
+        });
+        if (!found) {
+            throw new BadRequestException(
+                `File ${dto.relativePath} is not in the manifest`,
+            );
+        }
+        task.manifest = { files };
+        const totalBytes = files.reduce(
+            (sum, item) =>
+                sum + Number((item as Record<string, unknown>).size ?? 0),
+            0,
+        );
+        const uploadedBytes = files.reduce((sum, item) => {
+            const entry = item as Record<string, unknown>;
+            return (
+                sum + (entry.uploaded === true ? Number(entry.size ?? 0) : 0)
+            );
+        }, 0);
+        task.progress =
+            totalBytes === 0
+                ? 100
+                : Math.round((uploadedBytes / totalBytes) * 100);
+        task.status = 'uploading';
+        await repository.save(task);
+        return { progress: task.progress, status: task.status };
+    }
+
+    async getCollectionTaskProjectUuid(taskUuid: string): Promise<string> {
+        const task = await this.dataSource
+            .getRepository(CollectionTaskEntity)
+            .findOne({
+                where: { uuid: taskUuid },
+                relations: { project: true },
+            });
+        if (!task) {
+            throw new NotFoundException(
+                `Collection task ${taskUuid} was not found`,
+            );
+        }
+        return task.project.uuid;
+    }
+
+    async getCollectionTaskContext(
+        taskUuid: string,
+    ): Promise<Record<string, unknown>> {
+        const task = await this.dataSource
+            .getRepository(CollectionTaskEntity)
+            .findOne({
+                where: { uuid: taskUuid },
+                relations: {
+                    project: true,
+                    archiveMission: true,
+                    dataset: true,
+                },
+            });
+        if (!task?.dataset) {
+            throw new NotFoundException(
+                `Collection task ${taskUuid} was not found`,
+            );
+        }
+        return {
+            taskUuid: task.uuid,
+            projectUuid: task.project.uuid,
+            missionUuid: task.archiveMission?.uuid ?? null,
+            datasetUuid: task.dataset.uuid,
+            status: task.status,
+            datasetStatus: task.dataset.status,
+            sourceType: task.sourceType,
+            sourceRef: task.sourceRef,
+            dataset: {
+                path: task.dataset.path,
+                format: task.dataset.format,
+                version: task.dataset.version,
+                status: task.dataset.status,
+            },
+        };
+    }
+
+    async ensureCollectionArchiveMission(
+        taskUuid: string,
+        user: UserEntity,
+        legacyMissionUuid?: string,
+    ): Promise<{ missionUuid: string }> {
+        return this.dataSource.transaction(async (manager) => {
+            const task = await manager.findOne(CollectionTaskEntity, {
+                where: { uuid: taskUuid },
+                relations: { project: true, archiveMission: true },
+                lock: { mode: 'pessimistic_write' },
+            });
+            if (!task) {
+                throw new NotFoundException(
+                    `Collection task ${taskUuid} was not found`,
+                );
+            }
+            if (task.archiveMission) {
+                return { missionUuid: task.archiveMission.uuid };
+            }
+            if (task.sourceType !== 'legacy') {
+                throw new ConflictException(
+                    'Only a legacy collection task can receive a compatibility Mission',
+                );
+            }
+
+            let mission: MissionEntity | null = null;
+            if (legacyMissionUuid) {
+                mission = await manager.findOne(MissionEntity, {
+                    where: {
+                        uuid: legacyMissionUuid,
+                        project: { uuid: task.project.uuid },
+                    },
+                });
+                if (!mission) {
+                    throw new BadRequestException(
+                        'Legacy archive Mission does not belong to the task project',
+                    );
+                }
+            } else {
+                mission = manager.create(MissionEntity, {
+                    name: `${task.name} Archive ${task.uuid.slice(0, 8)}`,
+                    project: task.project,
+                    creator: user,
+                });
+                mission = await manager.save(MissionEntity, mission);
+            }
+            task.archiveMission = mission;
+            await manager.save(CollectionTaskEntity, task);
+            return { missionUuid: mission.uuid };
+        });
+    }
+
+    async setCollectionUploadStatus(
+        taskUuid: string,
+        status: 'paused' | 'uploading' | 'cancelled',
+        user: UserEntity,
+    ): Promise<void> {
+        const repository = this.dataSource.getRepository(CollectionTaskEntity);
+        const task = await repository.findOne({
+            where: { uuid: taskUuid },
+            relations: { creator: true },
+        });
+        if (!task) {
+            throw new NotFoundException(
+                `Collection task ${taskUuid} was not found`,
+            );
+        }
+        if (task.creator?.uuid !== user.uuid) {
+            throw new ForbiddenException(
+                'Only the task creator can change its upload status',
+            );
+        }
+        if (task.status === 'ready') {
+            throw new ConflictException(
+                'A ready task cannot change upload status',
+            );
+        }
+        task.status = status;
+        if (status === 'cancelled' && task.sourceRef) {
+            task.sourceRef = {
+                ...task.sourceRef,
+                sessionExpiresAt: new Date().toISOString(),
+            };
+        }
+        await repository.save(task);
+    }
+
+    async finalizeCollectionTask(
+        dto: FinalizeCollectionTaskDto,
+    ): Promise<CollectionTaskInitializationResponseDto> {
+        if (!this.dataStorage) {
+            throw new Error('Data storage is unavailable');
+        }
+        const taskRepository =
+            this.dataSource.getRepository(CollectionTaskEntity);
+        const task = await taskRepository.findOne({
+            where: { uuid: dto.taskUuid },
+            relations: { project: true, archiveMission: true, dataset: true },
+        });
+        if (!task?.dataset || !task.archiveMission) {
+            throw new NotFoundException(
+                `Collection task ${dto.taskUuid} or its Draft Dataset was not found`,
+            );
+        }
+        if (task.status === 'ready' && task.dataset.status === 'ready') {
+            return {
+                taskUuid: task.uuid,
+                projectUuid: task.project.uuid,
+                missionUuid: task.archiveMission.uuid,
+                datasetUuid: task.dataset.uuid,
+                status: 'ready',
+                datasetStatus: 'ready',
+            };
+        }
+        if (task.status === 'cancelled') {
+            throw new ConflictException(
+                'A cancelled collection task cannot be finalized',
+            );
+        }
+
+        task.status = 'validating';
+        await taskRepository.save(task);
+        try {
+            validateFinalizeDataset(dto);
+            const declaredOrigin = task.config?.origin;
+            if (
+                declaredOrigin !== 'real' &&
+                declaredOrigin !== 'synthetic' &&
+                declaredOrigin !== 'mixed'
+            ) {
+                throw new BadRequestException(
+                    'Collection task must include a valid source declaration',
+                );
+            }
+            if (declaredOrigin !== dto.dataset.origin) {
+                throw new BadRequestException(
+                    'Finalized dataset source does not match the collection task declaration',
+                );
+            }
+            const expected = readManifestFiles(task.manifest?.files);
+            const reported = readManifestFiles(dto.uploadedFiles);
+            const diff = compareManifestFiles(expected, reported);
+            if (diff.length > 0) {
+                throw new BadRequestException(
+                    `Uploaded manifest does not match the selected folder: ${diff.join('; ')}`,
+                );
+            }
+
+            if (task.sourceType === 'upload') {
+                const prefix = `collection-tasks/${task.uuid}/`;
+                const storedObjects = await this.dataStorage.listFiles(prefix);
+                if (expected.some((file) => !file.objectKey)) {
+                    throw new BadRequestException(
+                        'Upload object keys are missing from the task manifest',
+                    );
+                }
+                const expectedKeys = new Set(
+                    expected.map((file) => file.objectKey!),
+                );
+                const storedKeys = new Set(
+                    storedObjects.map((object) => object.name),
+                );
+                for (const key of expectedKeys) {
+                    if (!storedKeys.has(key))
+                        diff.push(`missing object ${key}`);
+                }
+                for (const key of storedKeys) {
+                    if (!expectedKeys.has(key))
+                        diff.push(`extra object ${key}`);
+                }
+                for (const file of expected) {
+                    const stored = storedObjects.find(
+                        (object) => object.name === file.objectKey,
+                    );
+                    if (stored && stored.size !== file.size) {
+                        diff.push(
+                            `${file.relativePath}: expected ${file.size} bytes, stored ${stored.size}`,
+                        );
+                    }
+                    if (file.sha256) {
+                        const metadata = await this.dataStorage.getFileInfo(
+                            file.objectKey!,
+                        );
+                        const actualSha256 = metadata?.metaData.sha256;
+                        if (actualSha256 && actualSha256 !== file.sha256) {
+                            diff.push(`${file.relativePath}: SHA-256 mismatch`);
+                        }
+                    }
+                }
+                if (diff.length > 0) {
+                    throw new BadRequestException(
+                        `Uploaded objects do not match the selected folder: ${diff.join('; ')}`,
+                    );
+                }
+            }
+
+            await this.dataSource.transaction(async (manager) => {
+                const dataset = await manager.findOneOrFail(RdsDatasetEntity, {
+                    where: { uuid: task.dataset!.uuid },
+                });
+                dataset.path = dto.dataset.path;
+                dataset.format = dto.dataset.format;
+                dataset.version = dto.dataset.version;
+                dataset.totalEpisodes = dto.dataset.totalEpisodes;
+                dataset.totalFrames = dto.dataset.totalFrames;
+                dataset.fps = dto.dataset.fps;
+                dataset.robotType = dto.dataset.robotType;
+                dataset.origin = dto.dataset.origin;
+                dataset.provenanceRef = dto.dataset.provenanceRef ?? null;
+                dataset.provenanceSha256 = dto.dataset.provenanceSha256 ?? null;
+                dataset.status = 'ready';
+                await manager.save(RdsDatasetEntity, dataset);
+
+                task.status = 'ready';
+                task.progress = 100;
+                task.error = null;
+                await manager.save(CollectionTaskEntity, task);
+            });
+        } catch (error) {
+            task.status = 'failed';
+            task.error = error instanceof Error ? error.message : String(error);
+            await taskRepository.save(task);
+            throw error;
+        }
+
+        return {
+            taskUuid: task.uuid,
+            projectUuid: task.project.uuid,
+            missionUuid: task.archiveMission.uuid,
+            datasetUuid: task.dataset.uuid,
+            status: 'ready',
+            datasetStatus: 'ready',
+        };
+    }
+
+    @Cron(CronExpression.EVERY_HOUR)
+    async cleanupExpiredCollectionUploads(): Promise<void> {
+        if (!this.dataStorage) return;
+        const repository = this.dataSource.getRepository(CollectionTaskEntity);
+        const tasks = await repository.find({
+            where: [
+                { status: 'uploading' },
+                { status: 'paused' },
+                { status: 'failed' },
+                { status: 'cancelled' },
+                { status: 'draft' },
+            ],
+        });
+        const now = Date.now();
+        for (const task of tasks) {
+            const expiresAt = Date.parse(
+                String(task.sourceRef?.sessionExpiresAt ?? ''),
+            );
+            if (!Number.isFinite(expiresAt) || expiresAt > now) continue;
+            const files = task.manifest?.files;
+            if (Array.isArray(files)) {
+                for (const value of files) {
+                    if (typeof value !== 'object' || value === null) continue;
+                    const entry = value as Record<string, unknown>;
+                    if (typeof entry.objectKey !== 'string') continue;
+                    if (
+                        entry.uploaded !== true &&
+                        typeof entry.multipartUploadId === 'string'
+                    ) {
+                        await this.dataStorage.abortMultipartUpload(
+                            entry.objectKey,
+                            entry.multipartUploadId,
+                        );
+                    }
+                    if (entry.uploaded === true) {
+                        await this.dataStorage.deleteFile(entry.objectKey);
+                    }
+                }
+            }
+            task.status = 'cancelled';
+            task.error =
+                'Upload session expired; temporary objects were removed';
+            await repository.save(task);
+        }
+    }
 
     /** 创建数据集记录（RDS Python 导入后调用） */
     async createDataset(dto: CreateRdsDatasetDto): Promise<RdsDatasetDto> {
@@ -518,7 +1412,9 @@ export class RdsService {
                 dataset,
                 grade,
             ).allowedEpisodes;
-            const allowedIndexes = new Set(allowed.map((episode) => episode.episodeIndex));
+            const allowedIndexes = new Set(
+                allowed.map((episode) => episode.episodeIndex),
+            );
             for (const item of archive.items ?? []) {
                 const episodeIndex = Number(item.episode_index);
                 if (
@@ -536,7 +1432,9 @@ export class RdsService {
                             ? item.bundle_status
                             : 'legacy_unverified',
                     archiveStatus:
-                        typeof item.status === 'string' ? item.status : 'unknown',
+                        typeof item.status === 'string'
+                            ? item.status
+                            : 'unknown',
                     bundleRef:
                         typeof item.bundle_ref === 'string'
                             ? item.bundle_ref
@@ -595,7 +1493,7 @@ export class RdsService {
                     | undefined;
                 const costSource =
                     (rawCost?.costSource === 'measured' ||
-                    rawCost?.costSource === 'estimated') &&
+                        rawCost?.costSource === 'estimated') &&
                     typeof rawCost.cost === 'number'
                         ? rawCost.costSource
                         : 'unrecorded';
@@ -687,7 +1585,10 @@ export class RdsService {
             throw new NotFoundException('Archive bundle not found');
         }
         const grade = dataset.project.rdsAuthorizationGrade ?? null;
-        const allowed = this.datasetEpisodeSelection(dataset, grade).allowedEpisodes;
+        const allowed = this.datasetEpisodeSelection(
+            dataset,
+            grade,
+        ).allowedEpisodes;
         if (!allowed.some((episode) => episode.episodeIndex === episodeIndex)) {
             const reason = 'Episode is outside the project authorization grade';
             await this.recordArchiveDownloadRefusal(
@@ -1002,6 +1903,31 @@ export class RdsService {
             .then((entity) => datasetEntityToDto(entity));
     }
 
+    async getCollectionTasksByProject(projectUuid: string): Promise<Array<{
+        taskUuid: string;
+        name: string;
+        sourceType: string;
+        status: string;
+        progress: number;
+        datasetUuid: string;
+        datasetStatus: string;
+    }>> {
+        const tasks = await this.dataSource.getRepository(CollectionTaskEntity).find({
+            where: { project: { uuid: projectUuid } },
+            relations: { dataset: true },
+            order: { createdAt: 'DESC' },
+        });
+        return tasks.flatMap((task) => task.dataset ? [{
+            taskUuid: task.uuid,
+            name: task.name,
+            sourceType: task.sourceType,
+            status: task.status,
+            progress: task.progress,
+            datasetUuid: task.dataset.uuid,
+            datasetStatus: task.dataset.status,
+        }] : []);
+    }
+
     /** 获取项目下的所有数据集摘要，可按来源、场景、任务筛选 */
     async getDatasetsByProject(
         projectUuid: string,
@@ -1163,6 +2089,8 @@ export class RdsService {
             where: { uuid },
             relations: [
                 'project',
+                'collectionTask',
+                'collectionTask.archiveMission',
                 'episodes',
                 'cleaningResults',
                 'filterResults',

@@ -67,6 +67,7 @@ When an episode passes inspection and is archived, RDS stores a content-addresse
 Field dictionary v1 contracts, profile linkage, fail-closed rejection and audit of unverified v2 provenance inputs, and the read-only episode action-source view are documented with validated examples in the [User guide](docs/USER_GUIDE.md) and [Deterministic checks](docs/DETERMINISTIC_CHECKS.md).
 
 Versioned dataset adapter contracts, the RoboDojo-style and DROID-style demonstration adapters, fail-closed format handling and the new-adapter onboarding/acceptance path are documented in [Dataset adapters](docs/DATASET_ADAPTERS.md).
+The main-site CollectionTask, Draft-to-ready gate, RDS source adapters, open-dataset import path, and legacy Mission binding are documented in [Collection tasks](docs/COLLECTION_TASKS.md).
 Versioned golden and paired-corpus composition, frozen acceptance binding, `LabelTimeline v1` additive dense-annotation compatibility and long-episode evidence rules are documented with validated examples in [Golden corpus and dense annotation](docs/GOLDEN_CORPUS_AND_DENSE_ANNOTATION.md).
 Version-bound model runs, same-batch comparison, recorded-version reruns, annotation diffs, model lifecycle and frozen-golden release gates are documented with executable examples in [Model governance](docs/MODEL_GOVERNANCE.md).
 Queued annotation batches with budget pause, idempotent resume, bounded retry, cancellation handling and shared GPU admission are documented with executable examples in [Batch orchestration](docs/BATCH_ORCHESTRATION.md).

@@ -1,12 +1,13 @@
+import { MESSAGES } from 'src/i18n/messages';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createI18n } from 'vue-i18n';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MESSAGES } from 'src/i18n/messages';
 import ProjectDatasetsPage from './project-datasets-page.vue';
 
 const api = vi.hoisted(() => ({
     getProject: vi.fn(),
     getDatasetsByProject: vi.fn(),
+    getCollectionTasksByProject: vi.fn(),
     getArchiveBundles: vi.fn(),
     getDatasetProvenance: vi.fn(),
     getProjectCosts: vi.fn(),
@@ -53,9 +54,10 @@ const SelectStub = defineComponent({
                                 (event.target as HTMLSelectElement).value,
                             ),
                     },
-                    (props.options as Array<{ label: string; value: string }>).map(
-                        (option) =>
-                            h('option', { value: option.value }, option.label),
+                    (
+                        props.options as Array<{ label: string; value: string }>
+                    ).map((option) =>
+                        h('option', { value: option.value }, option.label),
                     ),
                 ),
             ]);
@@ -104,7 +106,11 @@ const TableStub = defineComponent({
                                 const field = column.field;
                                 const value =
                                     typeof field === 'function'
-                                        ? (field as (value: typeof row) => unknown)(row)
+                                        ? (
+                                              field as (
+                                                  value: typeof row,
+                                              ) => unknown
+                                          )(row)
                                         : row[String(field)];
                                 return h('span', String(value ?? ''));
                             },
@@ -210,6 +216,7 @@ describe('project dataset evidence and costs', () => {
         vi.clearAllMocks();
         api.getProject.mockResolvedValue({ name: 'Project one' });
         api.getDatasetsByProject.mockResolvedValue([dataset]);
+        api.getCollectionTasksByProject.mockResolvedValue([]);
         api.getArchiveBundles.mockResolvedValue([
             {
                 bundleId: 'dataset-1~0',
@@ -263,16 +270,46 @@ describe('project dataset evidence and costs', () => {
             projectUuid: 'project-1',
             authorizationGrade: 'real_only',
             episodes: [
-                { datasetUuid: 'dataset-1', episodeIndex: 0, cost: 0.2, costSource: 'measured' },
-                { datasetUuid: 'dataset-1', episodeIndex: 1, cost: 0.3, costSource: 'estimated' },
-                { datasetUuid: 'dataset-1', episodeIndex: 2, cost: null, costSource: 'unrecorded' },
+                {
+                    datasetUuid: 'dataset-1',
+                    episodeIndex: 0,
+                    cost: 0.2,
+                    costSource: 'measured',
+                },
+                {
+                    datasetUuid: 'dataset-1',
+                    episodeIndex: 1,
+                    cost: 0.3,
+                    costSource: 'estimated',
+                },
+                {
+                    datasetUuid: 'dataset-1',
+                    episodeIndex: 2,
+                    cost: null,
+                    costSource: 'unrecorded',
+                },
             ],
-            totals: { projectTotal: 0.5, measured: 0.2, estimated: 0.3, unrecordedCount: 1 },
+            totals: {
+                projectTotal: 0.5,
+                measured: 0.2,
+                estimated: 0.3,
+                unrecordedCount: 1,
+            },
             calibrationStatus: 'uncalibrated',
             calibrationErrorMargin: null,
             budgetEvents: [
-                { event: 'paused', estimate: 1.2, budget: 1, at: '2026-01-01T00:00:00Z' },
-                { event: 'continued', estimate: 1.2, actor: { name: 'Reviewer' }, accepted_at: '2026-01-01T00:05:00Z' },
+                {
+                    event: 'paused',
+                    estimate: 1.2,
+                    budget: 1,
+                    at: '2026-01-01T00:00:00Z',
+                },
+                {
+                    event: 'continued',
+                    estimate: 1.2,
+                    actor: { name: 'Reviewer' },
+                    accepted_at: '2026-01-01T00:05:00Z',
+                },
             ],
         });
     });
@@ -312,17 +349,18 @@ describe('project dataset evidence and costs', () => {
         evidenceButton?.click();
         await settle();
 
-        expect(api.getDatasetProvenance).toHaveBeenCalledWith(
-            'dataset-1',
-            { grade: 'real_only', source: 'real', fidelityStatus: 'recorded' },
-        );
+        expect(api.getDatasetProvenance).toHaveBeenCalledWith('dataset-1', {
+            grade: 'real_only',
+            source: 'real',
+            fidelityStatus: 'recorded',
+        });
         expect(page.host.textContent).toContain('observation.arm_pose');
         expect(page.host.textContent).toContain('measured from robot state');
         expect(page.host.textContent).toContain('Missing members: provenance');
         expect(page.host.textContent).toContain('Incomplete');
-        const downloadButtons = [...page.host.querySelectorAll('button')].filter(
-            (button) => button.textContent === 'Download ZIP',
-        );
+        const downloadButtons = [
+            ...page.host.querySelectorAll('button'),
+        ].filter((button) => button.textContent === 'Download ZIP');
         expect(downloadButtons).toHaveLength(1);
     });
 
@@ -339,5 +377,29 @@ describe('project dataset evidence and costs', () => {
         expect(page.host.textContent).toContain('Over budget, run paused');
         expect(page.host.textContent).toContain('Continuation accepted');
         expect(page.host.textContent).not.toContain('0.00000000');
+    });
+
+    it('shows collection task state and keeps Draft datasets out of quality review', async () => {
+        api.getCollectionTasksByProject.mockResolvedValue([
+            {
+                taskUuid: 'task-draft',
+                name: 'Road run',
+                sourceType: 'upload',
+                status: 'uploading',
+                progress: 42,
+                datasetUuid: 'dataset-draft',
+                datasetStatus: 'draft',
+            },
+        ]);
+        const page = mountPage();
+        mounted.push(page);
+        await settle();
+        expect(api.getCollectionTasksByProject).toHaveBeenCalledWith(
+            'project-1',
+        );
+        expect(page.host.textContent).toContain('Road run');
+        expect(page.host.textContent).toContain('42%');
+        expect(page.host.textContent).toContain('Draft，暂不可质检');
+        expect(page.host.textContent).not.toContain('打开质检');
     });
 });

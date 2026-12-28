@@ -8,15 +8,23 @@ import {
     Delete,
     ForbiddenException,
     Get,
+    Headers,
     Param,
+    Patch,
     Post,
     Query,
     Req,
     StreamableFile,
 } from '@nestjs/common';
 import {
+    CollectionTaskInitializationResponseDto,
+    CollectionUploadProgressDto,
+    CollectionUploadSessionResponseDto,
     CreateRdsDatasetDto,
     CreateRdsFilterResultDto,
+    EnsureCollectionArchiveMissionDto,
+    FinalizeCollectionTaskDto,
+    InitializeCollectionTaskDto,
     RdsCleaningSummaryDto,
     RdsDatasetDto,
     RdsDatasetSummaryDto,
@@ -24,6 +32,7 @@ import {
     SaveRdsResultsDto,
     SetRdsAuthorizationGradeDto,
 } from '@rslstudio/api-dto';
+import { AccessGroupRights } from '@rslstudio/shared';
 import {
     RdsArchiveBundleSummary,
     RdsDatasetProvenanceResult,
@@ -37,6 +46,184 @@ export class RdsController {
         private readonly rdsService: RdsService,
         private readonly projectGuardService: ProjectGuardService,
     ) {}
+
+    @Post('collection-tasks')
+    @LoggedIn()
+    @ApiOkResponse({
+        description: '创建 Project、Mission、CollectionTask 和 Draft Dataset',
+        type: CollectionTaskInitializationResponseDto,
+    })
+    async initializeCollectionTask(
+        @Body() dto: InitializeCollectionTaskDto,
+        @Headers('idempotency-key') requestKey: string,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<CollectionTaskInitializationResponseDto> {
+        const user = request.user.user;
+        if (dto.projectUuid) {
+            if (
+                !(await this.projectGuardService.canAccessProject(
+                    user,
+                    dto.projectUuid,
+                    AccessGroupRights.WRITE,
+                ))
+            ) {
+                throw new ForbiddenException(
+                    'User cannot create tasks in this project',
+                );
+            }
+        } else if (!(await this.projectGuardService.canCreate(user))) {
+            throw new ForbiddenException('User cannot create projects');
+        }
+        return this.rdsService.initializeCollectionTask(dto, requestKey, user);
+    }
+
+    @Post('collection-tasks/:taskUuid/upload-session')
+    @LoggedIn()
+    @ApiOkResponse({
+        description: '创建或恢复可续传的对象存储上传会话',
+        type: CollectionUploadSessionResponseDto,
+    })
+    async createCollectionUploadSession(
+        @Param('taskUuid') taskUuid: string,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<CollectionUploadSessionResponseDto> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        return this.rdsService.createCollectionUploadSession(
+            taskUuid,
+            request.user.user,
+        );
+    }
+
+    @Patch('collection-tasks/:taskUuid/upload-progress')
+    @LoggedIn()
+    async recordCollectionUploadProgress(
+        @Param('taskUuid') taskUuid: string,
+        @Body() dto: CollectionUploadProgressDto,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<{ progress: number; status: string }> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        return this.rdsService.recordCollectionUploadProgress(
+            taskUuid,
+            dto,
+            request.user.user,
+        );
+    }
+
+    @Post('collection-tasks/:taskUuid/pause-upload')
+    @LoggedIn()
+    async pauseCollectionUpload(
+        @Param('taskUuid') taskUuid: string,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<void> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        await this.rdsService.setCollectionUploadStatus(
+            taskUuid,
+            'paused',
+            request.user.user,
+        );
+    }
+
+    @Post('collection-tasks/:taskUuid/resume-upload')
+    @LoggedIn()
+    async resumeCollectionUpload(
+        @Param('taskUuid') taskUuid: string,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<CollectionUploadSessionResponseDto> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        return this.rdsService.createCollectionUploadSession(
+            taskUuid,
+            request.user.user,
+        );
+    }
+
+    @Post('collection-tasks/:taskUuid/cancel-upload')
+    @LoggedIn()
+    async cancelCollectionUpload(
+        @Param('taskUuid') taskUuid: string,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<void> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        await this.rdsService.setCollectionUploadStatus(
+            taskUuid,
+            'cancelled',
+            request.user.user,
+        );
+    }
+
+    @Post('collection-tasks/:taskUuid/finalize')
+    @LoggedIn()
+    @ApiOkResponse({
+        description: '核对清单并将 Draft Dataset 转为 ready',
+        type: CollectionTaskInitializationResponseDto,
+    })
+    async finalizeCollectionTask(
+        @Param('taskUuid') taskUuid: string,
+        @Body() dto: FinalizeCollectionTaskDto,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<CollectionTaskInitializationResponseDto> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        if (dto.taskUuid !== taskUuid) {
+            throw new ForbiddenException(
+                'Task identifier does not match the route',
+            );
+        }
+        return this.rdsService.finalizeCollectionTask(dto);
+    }
+
+    @Get('collection-tasks/:taskUuid')
+    @LoggedIn()
+    async getCollectionTaskContext(
+        @Param('taskUuid') taskUuid: string,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<Record<string, unknown>> {
+        const projectUuid =
+            await this.rdsService.getCollectionTaskProjectUuid(taskUuid);
+        if (
+            !(await this.projectGuardService.canAccessProject(
+                request.user.user,
+                projectUuid,
+            ))
+        ) {
+            throw new ForbiddenException(
+                'User cannot read this collection task',
+            );
+        }
+        return this.rdsService.getCollectionTaskContext(taskUuid);
+    }
+
+    @Post('collection-tasks/:taskUuid/archive-mission')
+    @LoggedIn()
+    async ensureCollectionArchiveMission(
+        @Param('taskUuid') taskUuid: string,
+        @Body() dto: EnsureCollectionArchiveMissionDto,
+        @Req() request: AuthenticatedRequest,
+    ): Promise<{ missionUuid: string }> {
+        await this.assertCollectionTaskWriteAccess(taskUuid, request);
+        return this.rdsService.ensureCollectionArchiveMission(
+            taskUuid,
+            request.user.user,
+            dto.missionUuid,
+        );
+    }
+
+    private async assertCollectionTaskWriteAccess(
+        taskUuid: string,
+        request: AuthenticatedRequest,
+    ): Promise<void> {
+        const projectUuid =
+            await this.rdsService.getCollectionTaskProjectUuid(taskUuid);
+        if (
+            !(await this.projectGuardService.canAccessProject(
+                request.user.user,
+                projectUuid,
+                AccessGroupRights.WRITE,
+            ))
+        ) {
+            throw new ForbiddenException(
+                'User cannot manage this collection task',
+            );
+        }
+    }
 
     @Post('datasets')
     @ApiOkResponse({
@@ -83,6 +270,22 @@ export class RdsController {
         });
     }
 
+    @Get('projects/:projectUuid/collection-tasks')
+    @LoggedIn()
+    async getCollectionTasksByProject(
+        @Param('projectUuid') projectUuid: string,
+        @Req() request: AuthenticatedRequest,
+    ) {
+        const canRead = await this.projectGuardService.canAccessProject(
+            request.user.user,
+            projectUuid,
+        );
+        if (!canRead) {
+            throw new ForbiddenException('User cannot read this project');
+        }
+        return this.rdsService.getCollectionTasksByProject(projectUuid);
+    }
+
     @Get('projects/:projectUuid/archive-bundles')
     @LoggedIn()
     async listArchiveBundles(
@@ -90,7 +293,12 @@ export class RdsController {
         @Req() request: AuthenticatedRequest,
     ): Promise<RdsArchiveBundleSummary[]> {
         const user = request.user.user;
-        if (!(await this.projectGuardService.canAccessProject(user, projectUuid))) {
+        if (
+            !(await this.projectGuardService.canAccessProject(
+                user,
+                projectUuid,
+            ))
+        ) {
             throw new ForbiddenException('User cannot read this project');
         }
         return this.rdsService.listArchiveBundles(
@@ -106,7 +314,12 @@ export class RdsController {
         @Req() request: AuthenticatedRequest,
     ): Promise<RdsProjectCostReport> {
         const user = request.user.user;
-        if (!(await this.projectGuardService.canAccessProject(user, projectUuid))) {
+        if (
+            !(await this.projectGuardService.canAccessProject(
+                user,
+                projectUuid,
+            ))
+        ) {
             throw new ForbiddenException('User cannot read this project');
         }
         return this.rdsService.getProjectCosts(
@@ -125,9 +338,16 @@ export class RdsController {
         if (!match) {
             throw new ForbiddenException('Invalid archive bundle identifier');
         }
-        const projectUuid = await this.rdsService.getDatasetProjectUuid(match[1]);
+        const projectUuid = await this.rdsService.getDatasetProjectUuid(
+            match[1],
+        );
         const user = request.user.user;
-        if (!(await this.projectGuardService.canAccessProject(user, projectUuid))) {
+        if (
+            !(await this.projectGuardService.canAccessProject(
+                user,
+                projectUuid,
+            ))
+        ) {
             const reason = 'User cannot read this project';
             await this.rdsService.recordArchiveAccessRefusal(
                 projectUuid,

@@ -62,6 +62,11 @@ class CreateProjectRequest(BaseModel):
     scene: str | None = None
     task_version: str | None = None
     generator_version: str | None = None
+    dataset_uuid: str | None = None
+    task_uuid: str | None = None
+    source_type: str | None = None
+    source_ref: dict[str, object] | None = None
+    artifact_project_id: str | None = None
 
 
 class ExportOptions(BaseModel):
@@ -84,7 +89,7 @@ class ArchiveRequest(BaseModel):
     """归档请求。project_uuid 由前端带过来 —— RDS 的项目注册表是内存态, 重启后自己不知道。"""
 
     episode_indexes: list[int]
-    mission_uuid: str
+    mission_uuid: str | None = None
     project_uuid: str | None = None
     force: bool = False
 

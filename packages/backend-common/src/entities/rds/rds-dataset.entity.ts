@@ -3,30 +3,37 @@ import { ProjectEntity } from '@backend-common/entities/project/project.entity';
 import {
     Column,
     Entity,
+    JoinColumn,
     ManyToOne,
     OneToMany,
+    OneToOne,
 } from 'typeorm';
+import { CollectionTaskEntity } from '../collection-task/collection-task.entity';
 import { RdsCleaningResultEntity } from './rds-cleaning-result.entity';
 import { RdsEpisodeEntity } from './rds-episode.entity';
 import { RdsFilterResultEntity } from './rds-filter-result.entity';
 
 @Entity({ name: 'rds_dataset' })
 export class RdsDatasetEntity extends BaseEntity {
+    /** Dataset lifecycle gate for collection upload and validation. */
+    @Column({ type: 'character varying', default: 'ready' })
+    status!: 'draft' | 'ready';
+
     /** 数据集名称（通常为目录名或文件名） */
     @Column()
     name!: string;
 
     /** 数据集在文件系统上的路径 */
-    @Column()
-    path!: string;
+    @Column({ nullable: true })
+    path!: string | null;
 
     /** 数据格式标识 (lerobot_v2_1, act_hdf5, robomimic_hdf5, umi_zarr 等) */
-    @Column()
-    format!: string;
+    @Column({ nullable: true })
+    format!: string | null;
 
     /** 格式版本号 */
-    @Column()
-    version!: string;
+    @Column({ nullable: true })
+    version!: string | null;
 
     /** Episode 总数 */
     @Column({ type: 'int', default: 0 })
@@ -88,10 +95,22 @@ export class RdsDatasetEntity extends BaseEntity {
     @ManyToOne(() => ProjectEntity, { nullable: false, onDelete: 'CASCADE' })
     project!: ProjectEntity;
 
+    @OneToOne(
+        () => CollectionTaskEntity,
+        (task: CollectionTaskEntity) => task.dataset,
+        { nullable: false, onDelete: 'CASCADE' },
+    )
+    @JoinColumn({ name: 'collectionTaskUuid' })
+    collectionTask!: CollectionTaskEntity;
+
     /** 关联的 Episode 列表 */
-    @OneToMany(() => RdsEpisodeEntity, (episode: RdsEpisodeEntity) => episode.dataset, {
-        cascade: true,
-    })
+    @OneToMany(
+        () => RdsEpisodeEntity,
+        (episode: RdsEpisodeEntity) => episode.dataset,
+        {
+            cascade: true,
+        },
+    )
     episodes?: RdsEpisodeEntity[];
 
     /** 关联的清洗结果 */

@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from dataclasses import asdict
 import hashlib
 import hmac
 import json
@@ -14,16 +15,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from typing import Annotated
+from uuid import UUID
 from urllib.error import HTTPError, URLError
 
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Body,
     Depends,
     FastAPI,
     File,
     Form,
     HTTPException,
+    Header,
     Query,
     Request,
     UploadFile,
@@ -38,6 +42,14 @@ from robot_data_studio.api_auth import (
     build_graded_access_guard,
     build_login_guard,
     build_project_guard,
+)
+from robot_data_studio.collection import (
+    CollectionSourceRegistry,
+    CollectionTaskCoordinator,
+    OpenDatasetSourceAdapter,
+    ServerPathSourceAdapter,
+    UploadSourceAdapter,
+    compare_manifests,
 )
 from robot_data_studio.formats import (
     HDF5FieldMapping,
@@ -136,6 +148,11 @@ ARTIFACT_URL_TTL_SECONDS = 6 * 3600
 class ScanRequest(BaseModel):
     path: str
     limit: int | None = 500
+
+
+class CollectionPrepareRequest(BaseModel):
+    source_type: str
+    source_ref: dict[str, object]
 
 
 class FieldMapRequest(BaseModel):
@@ -555,6 +572,13 @@ def create_app(
     # 浏览端点的白名单: 见 fs_browse.FsRoots —— 不配 RDS_FS_ROOTS 时退回数据目录本身。
     fs_roots = roots_from_env(samples_dir, os.environ.get("RDS_ARTIFACT_DIR", ""))
     open_datasets = OpenDatasetService(samples_dir, service.artifact_root)
+    collection_sources = CollectionSourceRegistry()
+    collection_tasks = CollectionTaskCoordinator()
+    collection_adapters = {
+        "upload": UploadSourceAdapter(),
+        "server_path": ServerPathSourceAdapter(),
+        "open_dataset": OpenDatasetSourceAdapter(open_datasets),
+    }
 
     # 归属登记: 谁的数据谁能碰。未登记按 RDS_DEFAULT_VISIBILITY(默认共享, 与现状一致)。
     ownership = registry_for(service.artifact_root)
@@ -1138,6 +1162,270 @@ def create_app(
     def open_dataset_catalog():
         return open_datasets.catalog()
 
+    @app.get("/api/collection/source-types", dependencies=[Depends(require_login)])
+    def collection_source_types():
+        return [asdict(source) for source in collection_sources.list_enabled()]
+
+    @app.post("/api/collection/prepare", dependencies=[Depends(require_login)])
+    def prepare_collection_source(request: CollectionPrepareRequest, http_request: Request):
+        try:
+            collection_sources.resolve(request.source_type)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        adapter = collection_adapters.get(request.source_type)
+        if adapter is None:
+            raise HTTPException(status_code=400, detail="Collection source adapter is unavailable")
+
+        path = request.source_ref.get("path")
+        if request.source_type == "open_dataset":
+            job_id = request.source_ref.get("job_id") or request.source_ref.get("jobUuid")
+            if not isinstance(job_id, str):
+                raise HTTPException(status_code=400, detail="open_dataset requires job_id")
+            try:
+                job = open_datasets.job(job_id)
+            except KeyError as error:
+                raise HTTPException(status_code=404, detail=f"Open dataset job does not exist: {job_id}") from error
+            if job.get("status") != "succeeded" or not isinstance(job.get("path"), str):
+                raise HTTPException(status_code=400, detail=f"Open dataset job is not complete: {job_id}")
+            path = job["path"]
+        if not isinstance(path, str) or not path:
+            raise HTTPException(status_code=400, detail="Collection source requires a path")
+        authorize_dataset_path(path, http_request.cookies)
+        source_ref = dict(request.source_ref)
+        if request.source_type == "open_dataset":
+            source_ref["path"] = path
+        try:
+            return adapter.prepare(source_ref)
+        except (OSError, ValueError, UnsupportedDatasetFormat) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.post("/api/collection-tasks", dependencies=[Depends(require_login)])
+    def initialize_collection_task(
+        http_request: Request,
+        payload: dict[str, object] = Body(...),
+        request_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    ) -> dict[str, object]:
+        source_type = payload.get("sourceType")
+        if not isinstance(source_type, str):
+            raise HTTPException(status_code=400, detail="sourceType is required")
+        try:
+            collection_sources.resolve(source_type)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            return collection_tasks.initialize(payload, token, request_key or "")
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+
+    @app.post("/api/collection-tasks/{task_uuid}/upload-session", dependencies=[Depends(require_login)])
+    def create_collection_upload_session(task_uuid: str, http_request: Request) -> dict[str, object]:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            return collection_tasks.create_upload_session(task_uuid, token)
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+
+    @app.post("/api/collection-tasks/{task_uuid}/prepare-upload", dependencies=[Depends(require_login)])
+    def prepare_uploaded_collection(
+        task_uuid: str,
+        payload: dict[str, object] = Body(...),
+    ) -> dict[str, object]:
+        try:
+            task_uuid = str(UUID(task_uuid))
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="Invalid collection task UUID") from error
+        files = payload.get("files")
+        expected_manifest = payload.get("manifest")
+        endpoint = payload.get("endpoint")
+        bucket = payload.get("bucket")
+        region = payload.get("region")
+        if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+            raise HTTPException(status_code=400, detail="Upload session files are required")
+        if not isinstance(expected_manifest, list) or not all(
+            isinstance(item, dict) for item in expected_manifest
+        ):
+            raise HTTPException(status_code=400, detail="Selected manifest is required")
+        if not all(isinstance(value, str) and value for value in (endpoint, bucket, region)):
+            raise HTTPException(status_code=400, detail="Upload storage location is incomplete")
+        destination = service.artifact_root / "collection-tasks" / task_uuid
+        try:
+            prepared = collection_adapters["upload"].materialize(
+                files,
+                endpoint=endpoint,
+                bucket=bucket,
+                region=region,
+                destination=destination,
+            )
+            normalized_manifest = [
+                {
+                    "path": entry.get("relativePath"),
+                    "size": entry.get("size"),
+                    "sha256": entry.get("sha256"),
+                }
+                for entry in expected_manifest
+            ]
+            differences = compare_manifests(normalized_manifest, prepared["manifest"])
+            if differences:
+                raise ValueError(f"Uploaded data does not match the selection: {differences}")
+            return prepared
+        except (OSError, ValueError, UnsupportedDatasetFormat) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.patch("/api/collection-tasks/{task_uuid}/upload-progress", dependencies=[Depends(require_login)])
+    def record_collection_upload_progress(
+        task_uuid: str,
+        http_request: Request,
+        payload: dict[str, object] = Body(...),
+    ) -> dict[str, object]:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            return collection_tasks.record_upload_progress(task_uuid, payload, token)
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+
+    @app.post("/api/collection-tasks/{task_uuid}/{action}", dependencies=[Depends(require_login)])
+    def collection_upload_action(
+        task_uuid: str, action: str, http_request: Request
+    ) -> dict[str, object] | None:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            return collection_tasks.upload_action(task_uuid, action, token)
+        except ValueError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+
+    @app.post("/api/collection-tasks/{task_uuid}/finalize", dependencies=[Depends(require_login)])
+    def finalize_collection_task(
+        task_uuid: str,
+        http_request: Request,
+        payload: dict[str, object] = Body(...),
+    ) -> dict[str, object]:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            result = collection_tasks.finalize(task_uuid, payload, token)
+            task = collection_tasks.get_task(task_uuid, token)
+            source_ref = task.get("sourceRef")
+            if task.get("sourceType") == "open_dataset" and isinstance(source_ref, dict):
+                job_id = source_ref.get("jobUuid") or source_ref.get("job_id")
+                if isinstance(job_id, str) and job_id:
+                    open_datasets.mark_imported(job_id, str(task.get("projectUuid", "")))
+            return result
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+
+    @app.get("/api/datasets/{dataset_uuid}/context", dependencies=[Depends(require_login)])
+    def load_dataset_context(dataset_uuid: str, http_request: Request) -> Project:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            dataset = collection_tasks.get_dataset(dataset_uuid, token)
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+        return open_registered_dataset_context(dataset_uuid, dataset, http_request)
+
+    @app.get("/api/collection-tasks/{task_uuid}/context", dependencies=[Depends(require_login)])
+    def load_collection_task_context(task_uuid: str, http_request: Request) -> Project:
+        token = token_from_cookies(http_request.cookies)
+        if not token:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        try:
+            task = collection_tasks.get_task(task_uuid, token)
+        except HTTPError as error:
+            raise HTTPException(status_code=error.code, detail=error.reason) from error
+        except URLError as error:
+            raise HTTPException(status_code=503, detail=f"Main site unavailable: {error}") from error
+        dataset = task.get("dataset")
+        if not isinstance(dataset, dict):
+            raise HTTPException(status_code=404, detail=f"Task {task_uuid} has no Dataset")
+        dataset = {
+            **dataset,
+            "status": task.get("datasetStatus"),
+            "projectUuid": task.get("projectUuid"),
+            "collectionTaskUuid": task.get("taskUuid"),
+            "archiveMissionUuid": task.get("missionUuid"),
+            "sourceType": task.get("sourceType"),
+        }
+        return open_registered_dataset_context(str(task.get("datasetUuid", "")), dataset, http_request)
+
+    def open_registered_dataset_context(
+        dataset_uuid: str, dataset: dict[str, object], http_request: Request
+    ) -> Project:
+        if dataset.get("status") != "ready":
+            raise HTTPException(status_code=409, detail=f"Dataset {dataset_uuid} is not ready")
+        path = dataset.get("path")
+        if not isinstance(path, str) or not path:
+            raise HTTPException(status_code=404, detail=f"Dataset {dataset_uuid} has no readable path")
+        authorize_dataset_path(path, http_request.cookies)
+        try:
+            project = service.project(dataset_uuid)
+        except KeyError:
+            try:
+                project = service.create(
+                    path,
+                    format_hint=dataset.get("format") if isinstance(dataset.get("format"), str) else None,
+                    project_uuid=dataset.get("projectUuid") if isinstance(dataset.get("projectUuid"), str) else None,
+                    dataset_uuid=dataset_uuid,
+                    task_uuid=dataset.get("collectionTaskUuid") if isinstance(dataset.get("collectionTaskUuid"), str) else None,
+                    source_type=dataset.get("sourceType") if isinstance(dataset.get("sourceType"), str) else "legacy",
+                    source_ref=dataset.get("sourceRef") if isinstance(dataset.get("sourceRef"), dict) else None,
+                    artifact_project_id=dataset.get("rdsProjectId") if isinstance(dataset.get("rdsProjectId"), str) else None,
+                    archive_mission_uuid=dataset.get("archiveMissionUuid") if isinstance(dataset.get("archiveMissionUuid"), str) else None,
+                )
+            except (UnsupportedDatasetFormat, ValueError, OSError) as error:
+                raise HTTPException(status_code=400, detail=str(error)) from error
+
+        task_uuid = dataset.get("collectionTaskUuid")
+        if isinstance(task_uuid, str) and not isinstance(
+            dataset.get("archiveMissionUuid"), str
+        ):
+            token = token_from_cookies(http_request.cookies)
+            if not token:
+                raise HTTPException(status_code=401, detail="Authentication required")
+            legacy_mission_uuid = service.archive_mission_uuid(project.id)
+            try:
+                binding = collection_tasks.ensure_archive_mission(
+                    task_uuid, token, legacy_mission_uuid
+                )
+            except HTTPError as error:
+                raise HTTPException(status_code=error.code, detail=error.reason) from error
+            except URLError as error:
+                raise HTTPException(
+                    status_code=503, detail=f"Main site unavailable: {error}"
+                ) from error
+            mission_uuid = binding.get("missionUuid")
+            if not isinstance(mission_uuid, str) or not mission_uuid:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Main site did not bind an archive Mission for task {task_uuid}",
+                )
+            service.set_archive_mission(project.id, mission_uuid)
+        return project
+
     @app.get("/api/open-datasets/jobs", dependencies=[Depends(require_login)])
     def open_dataset_jobs():
         return open_datasets.jobs()
@@ -1209,6 +1497,11 @@ def create_app(
                 scene=request.scene,
                 task_version=request.task_version,
                 generator_version=request.generator_version,
+                dataset_uuid=request.dataset_uuid,
+                task_uuid=request.task_uuid,
+                source_type=request.source_type,
+                source_ref=request.source_ref,
+                artifact_project_id=request.artifact_project_id,
             )
         except (UnsupportedDatasetFormat, ValueError, OSError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
@@ -1714,11 +2007,40 @@ def create_app(
         token = token_from_cookies(http_request.cookies)
         if not token:
             raise HTTPException(status_code=401, detail="缺少 authtoken cookie")
+        task_uuid = service.collection_task_uuid(project_id)
+        mission_uuid = service.archive_mission_uuid(project_id)
+        if task_uuid:
+            try:
+                binding = collection_tasks.ensure_archive_mission(
+                    task_uuid, token, mission_uuid
+                )
+                mission_uuid = str(binding.get("missionUuid") or "")
+                if not mission_uuid:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Main site did not return the bound archive Mission for task {task_uuid}",
+                    )
+                service.set_archive_mission(project_id, mission_uuid)
+            except HTTPError as error:
+                raise HTTPException(status_code=error.code, detail=error.reason) from error
+            except URLError as error:
+                raise HTTPException(
+                    status_code=503, detail=f"Main site unavailable: {error}"
+                ) from error
+            if request.mission_uuid and request.mission_uuid != mission_uuid:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Archive Mission is bound to the collection task and cannot be changed",
+                )
+        elif request.mission_uuid:
+            mission_uuid = request.mission_uuid
+        if not mission_uuid:
+            raise HTTPException(status_code=409, detail="Dataset has no archive Mission bound")
         try:
             results = service.archive_episodes(
                 project_id,
                 request.episode_indexes,
-                mission_uuid=request.mission_uuid,
+                mission_uuid=mission_uuid,
                 token=token,
                 project_uuid=request.project_uuid,
                 force=request.force,
@@ -1727,7 +2049,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
-        return {"mission_uuid": request.mission_uuid, "results": results}
+        return {"mission_uuid": mission_uuid, "results": results}
 
     @project_router.get("/api/projects/{project_id}/archive")
     def archive_state(project_id: str) -> dict[str, object]:
@@ -1738,7 +2060,7 @@ def create_app(
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         return {
-            "mission_uuid": state.mission_uuid,
+            "mission_uuid": service.archive_mission_uuid(project_id),
             "dataset_name": dataset_name,
             "items": [item.model_dump(mode="json") for item in state.items],
             "summary": {

@@ -12,6 +12,7 @@ export * from './entities/auth/mission-access.entity';
 export * from './entities/auth/project-access.entity';
 export * from './entities/base-entity.entity';
 export * from './entities/category/category.entity';
+export * from './entities/collection-task/collection-task.entity';
 export * from './entities/file/file-event.entity';
 export * from './entities/file/file.entity';
 export * from './entities/file/ingestion-job.entity';
@@ -56,6 +57,7 @@ import { GroupMembershipEntity } from './entities/auth/group-membership.entity';
 import { MissionAccessEntity } from './entities/auth/mission-access.entity';
 import { ProjectAccessEntity } from './entities/auth/project-access.entity';
 import { CategoryEntity } from './entities/category/category.entity';
+import { CollectionTaskEntity } from './entities/collection-task/collection-task.entity';
 import { FileEventEntity } from './entities/file/file-event.entity';
 import { FileEntity } from './entities/file/file.entity';
 import { IngestionJobEntity } from './entities/file/ingestion-job.entity';
@@ -87,6 +89,7 @@ export const ALL_ENTITIES = [
     MissionAccessEntity,
     ProjectAccessEntity,
     CategoryEntity,
+    CollectionTaskEntity,
     FileEventEntity,
     FileEntity,
     IngestionJobEntity,

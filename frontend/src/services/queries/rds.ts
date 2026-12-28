@@ -1,6 +1,8 @@
-import type { RdsDatasetSummaryDto } from '@rslstudio/api-dto/types/rds/rds-dataset.dto';
-import type { RdsDatasetDto } from '@rslstudio/api-dto/types/rds/rds-dataset.dto';
 import type { RdsCleaningSummaryDto } from '@rslstudio/api-dto/types/rds/rds-cleaning-summary.dto';
+import type {
+    RdsDatasetDto,
+    RdsDatasetSummaryDto,
+} from '@rslstudio/api-dto/types/rds/rds-dataset.dto';
 import { AxiosResponse } from 'axios';
 import axios from 'src/api/axios';
 
@@ -11,6 +13,25 @@ export interface RdsDatasetFilters {
     scene?: string;
     task?: string;
 }
+
+export interface CollectionTaskSummary {
+    taskUuid: string;
+    name: string;
+    sourceType: string;
+    status: string;
+    progress: number;
+    datasetUuid: string;
+    datasetStatus: string;
+}
+
+export const getCollectionTasksByProject = async (
+    projectUuid: string,
+): Promise<CollectionTaskSummary[]> => {
+    const response = await axios.get<CollectionTaskSummary[]>(
+        `/rds/projects/${projectUuid}/collection-tasks`,
+    );
+    return response.data;
+};
 
 export interface RdsEpisodeProvenance {
     episodeIndex: number;
@@ -75,25 +96,34 @@ export const getDatasetsByProject = async (
 ): Promise<RdsDatasetSummaryDto[]> => {
     const params = new URLSearchParams();
     if (filters.source) params.set('source', filters.source);
-    if (filters.fidelityStatus) params.set('fidelityStatus', filters.fidelityStatus);
+    if (filters.fidelityStatus)
+        params.set('fidelityStatus', filters.fidelityStatus);
     if (filters.grade) params.set('grade', filters.grade);
     if (filters.scene) params.set('scene', filters.scene);
     if (filters.task) params.set('task', filters.task);
     const suffix = params.toString() ? `?${params.toString()}` : '';
-    const response: AxiosResponse<RdsDatasetSummaryDto[]> =
-        await axios.get<RdsDatasetSummaryDto[]>(
-            `/rds/projects/${projectUuid}/datasets${suffix}`,
-        );
+    const response: AxiosResponse<RdsDatasetSummaryDto[]> = await axios.get<
+        RdsDatasetSummaryDto[]
+    >(`/rds/projects/${projectUuid}/datasets${suffix}`);
     return response.data;
 };
 
 export const getDatasetProvenance = async (
     uuid: string,
-    filters: Pick<RdsDatasetFilters, 'source' | 'fidelityStatus' | 'grade'> = {},
-): Promise<{ datasetUuid: string; authorizationGrade: string | null; excludedEpisodeCount: number; episodes: RdsEpisodeProvenance[] }> => {
+    filters: Pick<
+        RdsDatasetFilters,
+        'source' | 'fidelityStatus' | 'grade'
+    > = {},
+): Promise<{
+    datasetUuid: string;
+    authorizationGrade: string | null;
+    excludedEpisodeCount: number;
+    episodes: RdsEpisodeProvenance[];
+}> => {
     const params = new URLSearchParams();
     if (filters.source) params.set('source', filters.source);
-    if (filters.fidelityStatus) params.set('fidelityStatus', filters.fidelityStatus);
+    if (filters.fidelityStatus)
+        params.set('fidelityStatus', filters.fidelityStatus);
     if (filters.grade) params.set('grade', filters.grade);
     const suffix = params.toString() ? `?${params.toString()}` : '';
     const response = await axios.get(
@@ -131,9 +161,7 @@ export const downloadArchiveBundle = async (
 };
 
 /** 获取数据集详情 */
-export const getRdsDataset = async (
-    uuid: string,
-): Promise<RdsDatasetDto> => {
+export const getRdsDataset = async (uuid: string): Promise<RdsDatasetDto> => {
     const response: AxiosResponse<RdsDatasetDto> =
         await axios.get<RdsDatasetDto>(`/rds/datasets/${uuid}`);
     return response.data;

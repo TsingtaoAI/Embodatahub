@@ -418,19 +418,11 @@ function startCustom(): void {
 }
 
 async function importJob(job: DownloadJob): Promise<void> {
-    error.value = '';
-    importing.value = job.id;
-    try {
-        const response = await axiosInstance.post<{ id: string }>(
-            `${RDS_API}/jobs/${job.id}/import`,
-        );
-        job.project_id = response.data.id;
-        openProject(job);
-    } catch (error_) {
-        error.value = errorDetail(error_);
-    } finally {
-        importing.value = null;
-    }
+    if (job.status !== 'succeeded') return;
+    await router.push({
+        path: '/collection-tasks/new',
+        query: { sourceType: 'open_dataset', jobUuid: job.id },
+    });
 }
 
 function openProject(job: DownloadJob): void {

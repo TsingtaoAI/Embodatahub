@@ -112,7 +112,9 @@ const ROUTES = {
     PROJECTS: routeWithLayout({
         name: 'ProjectsPage',
         path: '/projects',
-        breadcrumbs: [{ displayName: 'breadcrumb.allProjects', to: '/projects' }],
+        breadcrumbs: [
+            { displayName: 'breadcrumb.allProjects', to: '/projects' },
+        ],
         component: () => import('pages/projects-explorer-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -121,11 +123,28 @@ const ROUTES = {
         name: 'ProjectDatasetsPage',
         breadcrumbs: [
             { displayName: 'breadcrumb.allProjects', to: '/projects' },
-            { displayName: ':project_name', to: '/project/:projectUuid/missions' },
+            {
+                displayName: ':project_name',
+                to: '/project/:projectUuid/missions',
+            },
             { displayName: 'breadcrumb.datasetQuality', to: undefined },
         ],
         path: '/project/:projectUuid/datasets',
         component: () => import('pages/project-datasets-page.vue'),
+        layout: () => import('layouts/main-layout/main-layout.vue'),
+    }),
+
+    COLLECTION_TASK_WIZARD: routeWithLayout({
+        name: 'CollectionTaskWizardPage',
+        path: '/collection-tasks/new',
+        breadcrumbs: [
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
+            { displayName: '新建采集任务', to: undefined },
+        ],
+        component: () => import('pages/collection-task-wizard-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -236,7 +255,10 @@ const ROUTES = {
         name: 'EgodataStudioPage',
         path: '/data-collection/egodata',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.egodata', to: undefined },
         ],
         component: () => import('pages/egodata-studio-page.vue'),
@@ -247,8 +269,14 @@ const ROUTES = {
         name: 'EgodataVideoPage',
         path: '/data-collection/egodata/videos',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
-            { displayName: 'breadcrumb.egodata', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
+            {
+                displayName: 'breadcrumb.egodata',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.videoProcessing', to: undefined },
         ],
         component: () => import('pages/egodata-studio-page.vue'),
@@ -260,7 +288,10 @@ const ROUTES = {
         name: 'DataCollectionTeleopPage',
         path: '/data-collection/teleop',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.teleop', to: undefined },
         ],
         component: () => import('pages/data-collection-placeholder-page.vue'),
@@ -271,7 +302,10 @@ const ROUTES = {
         name: 'DataCollectionUmiPage',
         path: '/data-collection/umi',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.umi', to: undefined },
         ],
         component: () => import('pages/data-collection-placeholder-page.vue'),
@@ -282,7 +316,10 @@ const ROUTES = {
         name: 'DataCollectionMocapPage',
         path: '/data-collection/mocap',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.mocap', to: undefined },
         ],
         component: () => import('pages/data-collection-placeholder-page.vue'),
@@ -293,7 +330,10 @@ const ROUTES = {
         name: 'DataCollectionSimulationPage',
         path: '/data-collection/simulation',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.simulation', to: undefined },
         ],
         component: () => import('pages/data-collection-placeholder-page.vue'),
@@ -304,7 +344,10 @@ const ROUTES = {
         name: 'DataCollectionOpenDatasetsPage',
         path: '/data-collection/open-datasets',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.openDatasets', to: undefined },
         ],
         component: () => import('pages/open-datasets-page.vue'),
@@ -315,7 +358,10 @@ const ROUTES = {
         name: 'DataCollectionAlignmentPage',
         path: '/data-collection/alignment',
         breadcrumbs: [
-            { displayName: 'breadcrumb.dataCollection', to: '/data-collection/egodata' },
+            {
+                displayName: 'breadcrumb.dataCollection',
+                to: '/data-collection/egodata',
+            },
             { displayName: 'breadcrumb.alignment', to: undefined },
         ],
         component: () => import('pages/robot-data-studio-page.vue'),
@@ -325,7 +371,12 @@ const ROUTES = {
     ROBOT_DATA_STUDIO: routeWithLayout({
         name: 'RobotDataStudioPage',
         path: '/robot-data-studio',
-        breadcrumbs: [{ displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' }],
+        breadcrumbs: [
+            {
+                displayName: 'breadcrumb.datasetQuality',
+                to: '/robot-data-studio',
+            },
+        ],
         component: () => import('pages/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -333,7 +384,12 @@ const ROUTES = {
     ROBOT_DATA_STUDIO_REACT: routeWithLayout({
         name: 'RobotDataStudioReactPage',
         path: '/robot-data-studio/react',
-        breadcrumbs: [{ displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' }],
+        breadcrumbs: [
+            {
+                displayName: 'breadcrumb.datasetQuality',
+                to: '/robot-data-studio',
+            },
+        ],
         component: () => import('pages/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -341,7 +397,12 @@ const ROUTES = {
     ROBOT_DATA_STUDIO_VUE: routeWithLayout({
         name: 'RobotDataStudioVuePage',
         path: '/robot-data-studio/vue',
-        breadcrumbs: [{ displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' }],
+        breadcrumbs: [
+            {
+                displayName: 'breadcrumb.datasetQuality',
+                to: '/robot-data-studio',
+            },
+        ],
         component: () => import('pages/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -350,7 +411,10 @@ const ROUTES = {
         name: 'RobotDataStudioVlmPage',
         path: '/robot-data-studio/vlm',
         breadcrumbs: [
-            { displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' },
+            {
+                displayName: 'breadcrumb.datasetQuality',
+                to: '/robot-data-studio',
+            },
             { displayName: 'breadcrumb.vlmSettings', to: undefined },
         ],
         component: () => import('pages/robot-data-studio-page.vue'),
@@ -361,7 +425,10 @@ const ROUTES = {
         name: 'RobotDataStudioImportPage',
         path: '/robot-data-studio/import',
         breadcrumbs: [
-            { displayName: 'breadcrumb.datasetQuality', to: '/robot-data-studio' },
+            {
+                displayName: 'breadcrumb.datasetQuality',
+                to: '/robot-data-studio',
+            },
             { displayName: 'breadcrumb.importDataset', to: undefined },
         ],
         component: () => import('pages/robot-data-studio-page.vue'),
@@ -371,7 +438,9 @@ const ROUTES = {
     SPARK_STUDIO: routeWithLayout({
         name: 'SparkStudioPage',
         path: '/spark-studio',
-        breadcrumbs: [{ displayName: 'breadcrumb.sceneVisualization', to: undefined }],
+        breadcrumbs: [
+            { displayName: 'breadcrumb.sceneVisualization', to: undefined },
+        ],
         component: () => import('pages/spark-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -380,7 +449,9 @@ const ROUTES = {
     CLASSROOM_STUDIO: routeWithLayout({
         name: 'ClassroomStudioPage',
         path: '/classroom-studio',
-        breadcrumbs: [{ displayName: 'breadcrumb.classroomStudio', to: undefined }],
+        breadcrumbs: [
+            { displayName: 'breadcrumb.classroomStudio', to: undefined },
+        ],
         component: () => import('pages/classroom-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -388,7 +459,9 @@ const ROUTES = {
     WORLD_MODEL: routeWithLayout({
         name: 'WorldModelPage',
         path: '/world-model',
-        breadcrumbs: [{ displayName: 'breadcrumb.modelTraining', to: undefined }],
+        breadcrumbs: [
+            { displayName: 'breadcrumb.modelTraining', to: undefined },
+        ],
         component: () => import('pages/world-model-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
@@ -396,7 +469,9 @@ const ROUTES = {
     STREAM_MONITOR: routeWithLayout({
         name: 'StreamMonitorPage',
         path: '/stream-monitor',
-        breadcrumbs: [{ displayName: 'breadcrumb.streamMonitor', to: '/stream-monitor' }],
+        breadcrumbs: [
+            { displayName: 'breadcrumb.streamMonitor', to: '/stream-monitor' },
+        ],
         component: () => import('pages/stream-monitor-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),

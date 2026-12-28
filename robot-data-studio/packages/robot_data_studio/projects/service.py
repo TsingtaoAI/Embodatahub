@@ -277,6 +277,7 @@ class ProjectService:
         self._projects: dict[str, tuple[Project, DatasetAdapter]] = {}
         self._project_uuids: dict[str, str] = {}  # rds_project_id → rslstudio_project_uuid
         self._nestjs_dataset_uuids: dict[str, str] = {}  # rds_project_id → nestjs_dataset_uuid
+        self._artifact_project_ids: dict[str, str] = {}
         self._scorer = EpisodeQualityScorer()
         self._formats = FormatRegistry.default()
         # 一把项目锁盖住整批归档: 手点「归档」和后台 sweep 不会同时去传同一个
@@ -305,6 +306,12 @@ class ProjectService:
         scene: str | None = None,
         task_version: str | None = None,
         generator_version: str | None = None,
+        dataset_uuid: str | None = None,
+        task_uuid: str | None = None,
+        source_type: str | None = None,
+        source_ref: dict[str, object] | None = None,
+        artifact_project_id: str | None = None,
+        archive_mission_uuid: str | None = None,
     ) -> Project:
         path = self._normalize_user_path(path)
         if not path:
@@ -315,14 +322,24 @@ class ProjectService:
         # dataset 行, 两边静默对不上。在门口拦住, ValueError 由 main.py 变成 400 带原话。
         if project_uuid and not _is_uuid(project_uuid):
             raise ValueError(f"project_uuid 不是合法的 uuid: {project_uuid!r}")
+        if dataset_uuid and not _is_uuid(dataset_uuid):
+            raise ValueError(f"dataset_uuid 不是合法的 uuid: {dataset_uuid!r}")
+        if task_uuid and not _is_uuid(task_uuid):
+            raise ValueError(f"task_uuid 不是合法的 uuid: {task_uuid!r}")
+        if artifact_project_id and (
+            "/" in artifact_project_id or "\\" in artifact_project_id
+        ):
+            raise ValueError("artifact_project_id must be a single path segment")
         reader = self._formats.open_dataset(path, format_hint=format_hint)
         project = Project(
-            id=uuid4().hex[:12],
+            id=dataset_uuid or uuid4().hex[:12],
             dataset=reader.metadata(),
             scene=_optional_declaration_text(scene),
             task_version=_optional_declaration_text(task_version),
             generator_version=_optional_declaration_text(generator_version),
         )
+        if artifact_project_id:
+            self._artifact_project_ids[project.id] = artifact_project_id
         self.project_artifact_dir(project.id).mkdir(parents=True, exist_ok=True)
         if isinstance(reader, LeRobotDatasetReader):
             reader.configure_motioncore_signals(
@@ -350,13 +367,28 @@ class ProjectService:
             scene=project.scene,
             task_version=project.task_version,
             generator_version=project.generator_version,
+            dataset_path=path,
+            format_hint=format_hint,
+            dataset_uuid=dataset_uuid,
+            task_uuid=task_uuid,
+            source_type=source_type,
+            source_ref=source_ref,
+            artifact_project_id=artifact_project_id,
+            archive_mission_uuid=archive_mission_uuid,
         )
 
         # 如果提供了 RSLStudio project_uuid，关联并写入 NestJS 数据库
+        if dataset_uuid:
+            self._nestjs_dataset_uuids[project.id] = dataset_uuid
         if project_uuid:
             self._project_uuids[project.id] = project_uuid
             dataset_provenance = self._dataset_provenance(project.id)
-            if dataset_provenance is None:
+            if dataset_uuid:
+                logger.info(
+                    "Collection task already registered dataset %s; skipped duplicate NestJS create",
+                    dataset_uuid,
+                )
+            elif dataset_provenance is None:
                 # 主站 createDataset 对 dataset 来源同样是硬要求, 且不接受 unclassified。
                 # 没声明来源时发出去必然 400, 再被下面这条 except 吞成一行 warning ——
                 # 不如当场说清: 数据集未注册, 声明来源后重建项目才会注册。
@@ -487,7 +519,8 @@ class ProjectService:
         )
 
     def project_artifact_dir(self, project_id: str) -> Path:
-        return self.artifact_root / "projects" / project_id
+        artifact_id = self._artifact_project_ids.get(project_id, project_id)
+        return self.artifact_root / "projects" / artifact_id
 
     def remember_timeline_summary(self, project_id: str, episode_index: int, summary: dict) -> None:
         """Keep a discriminator-tagged timeline summary for the subtasks JSONB channel."""
@@ -802,6 +835,17 @@ class ProjectService:
         state = self._archive_store(project_id).load()
         return state or ArchiveState(dataset_name=self.dataset_name(project_id))
 
+    def archive_mission_uuid(self, project_id: str) -> str | None:
+        self.project(project_id)
+        state = self._archive_store(project_id).load()
+        if state and state.mission_uuid:
+            return state.mission_uuid
+        return self._project_meta_store(project_id).load().archive_mission_uuid
+
+    def collection_task_uuid(self, project_id: str) -> str | None:
+        self.project(project_id)
+        return self._project_meta_store(project_id).load().task_uuid
+
     def set_archive_mission(self, project_id: str, mission_uuid: str) -> ArchiveState:
         """记住这次选的 mission —— 之后的 sweep 就认它, 不必每次重选。"""
         self.project(project_id)
@@ -809,6 +853,7 @@ class ProjectService:
         if not mission_uuid:
             raise ValueError("mission_uuid is required")
         state = self._archive_store(project_id).load() or ArchiveState()
+        self._project_meta_store(project_id).update(archive_mission_uuid=mission_uuid)
         return self._archive_store(project_id).save(
             state.model_copy(
                 update={
@@ -1200,7 +1245,8 @@ class ProjectService:
                 # 不如根本不开始。
                 return []
             state = self._archive_store(project_id).load()
-            mission_uuid = state.mission_uuid if state else None
+            metadata_mission = self._project_meta_store(project_id).load().archive_mission_uuid
+            mission_uuid = state.mission_uuid if state and state.mission_uuid else metadata_mission
             if not mission_uuid:
                 # 用户还没在界面上选过 mission。归到哪个任务下无从谈起, 静默跳过。
                 return []
@@ -2837,10 +2883,51 @@ class ProjectService:
         return {"status": "synced"}
 
     def _entry(self, project_id: str) -> tuple[Project, DatasetAdapter]:
+        cached = self._projects.get(project_id)
+        if cached is not None:
+            return cached
+        metadata_path = self._project_meta_store(project_id).path
+        if not metadata_path.is_file():
+            project_root = self.artifact_root / "projects"
+            if project_root.is_dir():
+                for directory in project_root.iterdir():
+                    candidate = directory / "project.json"
+                    if not candidate.is_file():
+                        continue
+                    metadata = ProjectMetaStore(candidate).load()
+                    if metadata.dataset_uuid == project_id:
+                        self._artifact_project_ids[project_id] = directory.name
+                        metadata_path = candidate
+                        break
+        if not metadata_path.is_file():
+            raise KeyError(f"Project or dataset {project_id!r} not found")
+        meta = self._project_meta_store(project_id).load()
+        if not meta.dataset_path:
+            raise KeyError(f"Project {project_id!r} has no persisted dataset path")
         try:
-            return self._projects[project_id]
-        except KeyError as error:
-            raise KeyError(f"Project {project_id!r} not found") from error
+            reader = self._formats.open_dataset(meta.dataset_path, format_hint=meta.format_hint)
+        except (OSError, ValueError) as error:
+            raise KeyError(
+                f"Dataset for project {project_id!r} cannot be reopened: {error}"
+            ) from error
+        project = Project(
+            id=project_id,
+            dataset=reader.metadata(),
+            scene=meta.scene,
+            task_version=meta.task_version,
+            generator_version=meta.generator_version,
+        )
+        if isinstance(reader, LeRobotDatasetReader):
+            reader.configure_motioncore_signals(
+                self.project_artifact_dir(project_id) / "motioncore-signals"
+            )
+        self._projects[project_id] = (project, reader)
+        if meta.project_uuid:
+            self._project_uuids[project_id] = meta.project_uuid
+        if meta.dataset_uuid:
+            self._nestjs_dataset_uuids[project_id] = meta.dataset_uuid
+        self._remember_filter_config(project_id, self.filter_config(project_id))
+        return project, reader
 
     @staticmethod
     def _normalize_user_path(path: str) -> str:

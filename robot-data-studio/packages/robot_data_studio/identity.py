@@ -109,8 +109,10 @@ def _request_once(
     body: dict | None,
     timeout: float,
     version: str,
+    extra_headers: dict[str, str] | None = None,
 ) -> object | None:
     headers = {"Accept": "application/json", VERSION_HEADER: version}
+    headers.update(extra_headers or {})
     payload: bytes | None = None
     if body is not None:
         payload = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
@@ -130,6 +132,7 @@ def nestjs_request(
     token: str | None = None,
     body: dict | None = None,
     timeout: float = 20.0,
+    headers: dict[str, str] | None = None,
 ) -> object | None:
     """调一次 NestJS, 自动带版本闸所需的头。
 
@@ -143,14 +146,26 @@ def nestjs_request(
     version = _server_version or CLIENT_VERSION
     try:
         return _request_once(
-            method, path, token=token, body=body, timeout=timeout, version=version
+            method,
+            path,
+            token=token,
+            body=body,
+            timeout=timeout,
+            version=version,
+            extra_headers=headers,
         )
     except HTTPError as error:
         advertised = error.headers.get(SERVER_VERSION_HEADER) if error.headers else None
         if error.code == 426 and advertised and advertised != version:
             _server_version = advertised
             return _request_once(
-                method, path, token=token, body=body, timeout=timeout, version=advertised
+                method,
+                path,
+                token=token,
+                body=body,
+                timeout=timeout,
+                version=advertised,
+                extra_headers=headers,
             )
         raise
 

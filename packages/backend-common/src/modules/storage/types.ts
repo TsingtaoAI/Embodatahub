@@ -44,7 +44,7 @@ export interface IStorageBucket {
 
     getFileStream(objectName: string): Promise<Stream.Readable>;
 
-    listFiles(): Promise<StorageItem[]>;
+    listFiles(prefix?: string): Promise<StorageItem[]>;
 
     getFileInfo(objectName: string): Promise<StorageItemStat | undefined>;
 
@@ -57,6 +57,8 @@ export interface IStorageBucket {
     ): Promise<void>;
 
     deleteFile(objectName: string): Promise<void>;
+
+    abortMultipartUpload(objectName: string, uploadId: string): Promise<void>;
 
     getTags(objectName: string): Promise<Record<string, string>>;
 

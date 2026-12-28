@@ -15,9 +15,13 @@
 from __future__ import annotations
 
 import json
+import fcntl
+import os
 from collections.abc import Iterable
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+import tempfile
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -136,6 +140,14 @@ class ProjectMeta(BaseModel):
     scene: str | None = None
     task_version: str | None = None
     generator_version: str | None = None
+    dataset_path: str | None = None
+    format_hint: str | None = None
+    dataset_uuid: str | None = None
+    task_uuid: str | None = None
+    source_type: str | None = None
+    source_ref: dict[str, object] | None = None
+    artifact_project_id: str | None = None
+    archive_mission_uuid: str | None = None
 
 
 class ProjectMetaStore:
@@ -143,16 +155,47 @@ class ProjectMetaStore:
         self.path = path
 
     def load(self) -> ProjectMeta:
+        with self.locked():
+            return self._load_unlocked()
+
+    def save(self, meta: ProjectMeta) -> ProjectMeta:
+        with self.locked():
+            self._save_unlocked(meta)
+        return meta
+
+    @contextmanager
+    def locked(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_name(f"{self.path.name}.lock")
+        with lock_path.open("a+") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    def _load_unlocked(self) -> ProjectMeta:
         if not self.path.is_file():
             return ProjectMeta()
         return ProjectMeta.model_validate_json(self.path.read_text())
 
-    def save(self, meta: ProjectMeta) -> ProjectMeta:
+    def _save_unlocked(self, meta: ProjectMeta) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
-            json.dumps(meta.model_dump(mode="json"), indent=2), encoding="utf-8"
+        payload = json.dumps(meta.model_dump(mode="json"), indent=2)
+        descriptor, temporary_path = tempfile.mkstemp(
+            dir=self.path.parent, prefix=f".{self.path.name}.", suffix=".tmp"
         )
-        return meta
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, self.path)
+        finally:
+            Path(temporary_path).unlink(missing_ok=True)
 
     def update(self, **fields: object) -> ProjectMeta:
-        return self.save(self.load().model_copy(update=fields))
+        with self.locked():
+            meta = self._load_unlocked().model_copy(update=fields)
+            self._save_unlocked(meta)
+        return meta

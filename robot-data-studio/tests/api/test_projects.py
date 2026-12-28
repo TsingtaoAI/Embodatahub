@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import h5py
@@ -42,6 +43,43 @@ def test_import_dataset_and_list_episodes(tmp_path: Path) -> None:
     episodes = client.get(f"/api/projects/{project['id']}/episodes?limit=2")
     assert episodes.status_code == 200
     assert [item["episode_index"] for item in episodes.json()] == [0, 1]
+
+
+def test_dataset_uuid_context_recovers_after_service_restart(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts"
+    dataset_uuid = "6f1ea8b4-0324-4bee-9b1e-17563e55f132"
+    created = ProjectService(artifact_root).create(
+        str(SAMPLE),
+        dataset_uuid=dataset_uuid,
+        task_uuid="c2d1a19f-169a-4dd7-8bc4-938b1dc732fe",
+        source_type="server_path",
+        source_ref={"path": str(SAMPLE)},
+        archive_mission_uuid="0e2031ed-b101-4e4a-8eac-d27069713346",
+    )
+
+    recovered = ProjectService(artifact_root)
+
+    assert recovered.project(dataset_uuid).id == dataset_uuid
+    assert recovered.reader(dataset_uuid).root.resolve() == SAMPLE
+    meta = recovered._project_meta_store(dataset_uuid).load()
+    assert meta.dataset_uuid == dataset_uuid
+    assert meta.task_uuid == "c2d1a19f-169a-4dd7-8bc4-938b1dc732fe"
+    assert meta.source_type == "server_path"
+    assert recovered.archive_mission_uuid(dataset_uuid) == "0e2031ed-b101-4e4a-8eac-d27069713346"
+    assert created.dataset.path == recovered.project(dataset_uuid).dataset.path
+
+
+def test_dataset_uuid_context_can_be_loaded_by_multiple_workers(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts"
+    dataset_uuid = "9d9df634-29e4-4a90-a2ae-26a7a70c0f41"
+    ProjectService(artifact_root).create(str(SAMPLE), dataset_uuid=dataset_uuid)
+    workers = [ProjectService(artifact_root) for _ in range(3)]
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        projects = list(pool.map(lambda worker: worker.project(dataset_uuid), workers))
+
+    assert [project.id for project in projects] == [dataset_uuid] * 3
+    assert all(project.dataset.total_episodes == projects[0].dataset.total_episodes for project in projects)
 
 
 def test_import_agibot_v2_dataset_exposes_subtasks(tmp_path: Path) -> None:

@@ -1,5 +1,12 @@
 import { addAccessConstraintsToProjectQuery } from '@/endpoints/auth/auth-helper';
 import {
+    BadRequestException,
+    ConflictException,
+    Injectable,
+    NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import {
     CreateProject,
     DefaultRightDto,
     DefaultRights,
@@ -9,13 +16,6 @@ import {
     ResentProjectDto,
     SortOrder,
 } from '@rslstudio/api-dto';
-import {
-    BadRequestException,
-    ConflictException,
-    Injectable,
-    NotFoundException,
-} from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, EntityManager, ILike, Not, Repository } from 'typeorm';
 import { UserService } from './user.service';
 
@@ -32,6 +32,7 @@ import {
     projectEntityToDtoWithMissionCountAndTags,
     projectEntityToDtoWithRequiredTags,
 } from '@/serialization';
+import { ConfigService } from '@nestjs/config';
 import {
     AccessGroupEntity,
     CategoryEntity,
@@ -47,7 +48,6 @@ import {
     AccessGroupType,
     UserRole,
 } from '@rslstudio/shared';
-import { ConfigService } from '@nestjs/config';
 
 const FIND_MANY_SORT_KEYS = {
     projectName: 'project.name',
@@ -342,9 +342,7 @@ export class ProjectService {
             where: { name: ILike(project.name) },
         });
         if (exists) {
-            throw new ConflictException(
-                '已存在同名项目',
-            );
+            throw new ConflictException('已存在同名项目');
         }
         const creator = await this.userService.findOneByUUID(
             auth.user.uuid,
@@ -434,14 +432,58 @@ export class ProjectService {
         return projectEntityToDto(createdProject);
     }
 
+    async createForCollectionTask(
+        manager: EntityManager,
+        name: string,
+        description: string,
+        userUuid: string,
+    ): Promise<ProjectEntity> {
+        if (
+            await manager.exists(ProjectEntity, {
+                where: { name: ILike(name) },
+            })
+        ) {
+            throw new ConflictException('已存在同名项目');
+        }
+
+        const creator = await this.userService.findOneByUUID(
+            userUuid,
+            {},
+            { memberships: { accessGroup: true } },
+        );
+        if (!creator.memberships) {
+            throw new Error('User has no memberships');
+        }
+
+        const defaultAccessGroups = creator.memberships
+            .filter(
+                (membership) =>
+                    membership.accessGroup?.type !== AccessGroupType.CUSTOM,
+            )
+            .map((membership) => membership.accessGroup)
+            .filter((group): group is AccessGroupEntity => group !== undefined);
+
+        const project = manager.create(ProjectEntity, {
+            name,
+            description,
+            creator,
+            requiredTags: [],
+        });
+        const savedProject = await manager.save(ProjectEntity, project);
+        await this.createDefaultAccessGroups(
+            manager,
+            defaultAccessGroups,
+            savedProject,
+        );
+        return savedProject;
+    }
+
     async update(uuid: string, project: CreateProject): Promise<ProjectDto> {
         const exists = await this.projectRepository.exists({
             where: { name: ILike(project.name), uuid: Not(uuid) },
         });
         if (exists) {
-            throw new ConflictException(
-                '已存在同名项目',
-            );
+            throw new ConflictException('已存在同名项目');
         }
 
         await this.projectRepository.update(uuid, {
