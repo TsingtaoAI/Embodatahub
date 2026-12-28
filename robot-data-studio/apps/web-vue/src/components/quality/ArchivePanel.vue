@@ -1,25 +1,28 @@
 <template>
-  <section class="archive-panel">
-    <label>
-      <span>{{ copy.archive.mission }}</span>
-      <select
-        :value="missionUuid ?? ''"
-        :disabled="loading || missions.length === 0"
-        @change="emit('mission', ($event.target as HTMLSelectElement).value)"
-      >
-        <option value="">
-          {{ loading ? copy.archive.loadingMissions : copy.archive.chooseMission }}
-        </option>
-        <option v-for="mission in missions" :key="mission.uuid" :value="mission.uuid">
-          {{ mission.name || mission.uuid }}
-        </option>
-      </select>
-    </label>
-    <Button :disabled="!missionUuid || !checkedCount" :loading="pending" @click="emit('archive')">
-      {{ copy.archive.archiveChecked(checkedCount) }}
-    </Button>
-    <div aria-live="polite">
-      <span>{{ copy.archive.hint }}</span>
+  <section class="archive-panel tool-card">
+    <header class="tool-card-head">
+      <h3>{{ copy.archive.title }}</h3>
+      <p>{{ copy.archive.hint }}</p>
+    </header>
+    <div class="archive-controls">
+      <div class="tool-field">
+        <span class="field-label">{{ copy.archive.mission }}</span>
+        <Select
+          class="field-control"
+          :value="missionUuid ?? undefined"
+          :options="missionOptions"
+          :loading="loading"
+          :disabled="loading || missions.length === 0"
+          :placeholder="loading ? copy.archive.loadingMissions : copy.archive.chooseMission"
+          :aria-label="copy.archive.mission"
+          @update:value="emit('mission', String($event ?? ''))"
+        />
+      </div>
+      <Button :disabled="!missionUuid || !checkedCount" :loading="pending" @click="emit('archive')">
+        {{ copy.archive.archiveChecked(checkedCount) }}
+      </Button>
+    </div>
+    <div v-if="state || results" class="archive-info" aria-live="polite">
       <p v-if="state">
         {{
           copy.archive.summary(state.summary.passed, state.summary.archived, state.summary.failed)
@@ -66,7 +69,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Alert, Button } from 'antdv-next'
+import { Alert, Button, Select } from 'antdv-next'
 import type {
   ArchiveBundleStatus,
   ArchiveItem,
@@ -88,6 +91,13 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ mission: [value: string]; archive: [] }>()
 
+const missionOptions = computed(() =>
+  props.missions.map((mission) => ({
+    value: mission.uuid,
+    label: mission.name || mission.uuid,
+  })),
+)
+
 const completeness = computed(() => {
   const summary = props.state?.summary
   if (!summary) return null
@@ -104,15 +114,63 @@ function bundleStatusLabel(status: ArchiveBundleStatus | undefined) {
 </script>
 
 <style scoped>
-.archive-panel {
+.tool-card {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: flex-end;
   gap: 12px;
-  padding: 16px;
+  min-width: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid #dee2e6;
+  background: #f3f4f6;
 }
-label {
-  display: grid;
-  gap: 6px;
+.tool-card-head {
+  display: none;
+}
+.archive-controls {
+  display: flex;
+  flex: 1 1 520px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+}
+.tool-field {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.field-label {
+  color: #868e96;
+  font-size: 11px;
+  font-weight: 850;
+  line-height: 1.3;
+}
+.field-control {
+  width: 100%;
+}
+.archive-info {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid #dee2e6;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #495057;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.archive-info p {
+  margin: 0;
+}
+.archive-info ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 16px;
 }
 </style>

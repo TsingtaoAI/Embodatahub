@@ -9,7 +9,13 @@ from urllib.error import HTTPError, URLError
 import pytest
 
 from robot_data_studio import identity
-from robot_data_studio.identity import AUTH_COOKIE, resolve_actor
+from robot_data_studio.identity import (
+    AUTH_COOKIE,
+    IdentityUnavailable,
+    Unauthenticated,
+    require_actor,
+    resolve_actor,
+)
 
 PAYLOAD = {
     "uuid": "30877669-0ec9-497d-849d-a04a05e95fef",
@@ -168,3 +174,50 @@ def test_a_positive_lookup_is_not_shared_with_another_token(monkeypatch: pytest.
     resolve_actor("token-b")
 
     assert len(calls) == 2
+
+
+class _Cookies:
+    def __init__(self, token: str | None) -> None:
+        self._token = token
+
+    def get(self, key: str) -> str | None:
+        return self._token if key == AUTH_COOKIE else None
+
+
+def test_require_actor_maps_expired_token_to_401(monkeypatch: pytest.MonkeyPatch) -> None:
+    """过期令牌必须报 401, 前端才会续期并重试; 报 503 会把会话永久卡死。"""
+
+    def handler(request):
+        raise HTTPError(request.full_url, 401, "Unauthorized", Message(), None)
+
+    calls = _stub(monkeypatch, handler)
+
+    with pytest.raises(Unauthenticated):
+        require_actor(_Cookies("stale-token"))
+    with pytest.raises(Unauthenticated):
+        require_actor(_Cookies("stale-token"))
+
+    assert len(calls) == 1
+
+
+def test_require_actor_maps_unreachable_backend_to_503(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(request):
+        raise URLError("connection refused")
+
+    _stub(monkeypatch, handler)
+
+    with pytest.raises(IdentityUnavailable):
+        require_actor(_Cookies("jwt-token"))
+
+
+def test_require_actor_without_cookie_does_not_call_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _stub(monkeypatch, lambda request: _Response(b"{}"))
+
+    with pytest.raises(Unauthenticated):
+        require_actor(_Cookies(None))
+
+    assert calls == []

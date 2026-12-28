@@ -1,5 +1,5 @@
 <template>
-  <Card size="small" title="Deterministic checks and evidence" class="check-runs-panel">
+  <Card size="small" :title="q.checkRuns.title" class="check-runs-panel">
     <Space direction="vertical" size="small" style="width: 100%">
       <Spin v-if="query.isPending.value" />
       <Alert v-if="query.error.value" type="error" :title="query.error.value.message" />
@@ -9,17 +9,17 @@
           :key="`${issue.stage_id}-${index}`"
           type="warning"
           show-icon
-          :message="`${issue.stage_id}: aggregate ${issue.stored_status}, expected ${issue.expected_status}`"
-          :description="`Counts: ${JSON.stringify(issue.status_counts)}. Reasons: ${(issue.reasons ?? []).join(', ') || 'not recorded'}`"
+          :message="q.checkRuns.contradictionMessage(issue.stage_id, issue.stored_status, issue.expected_status)"
+          :description="q.checkRuns.contradictionDescription(JSON.stringify(issue.status_counts), (issue.reasons ?? []).join(', '))"
         />
-        <template v-for="run in query.data.value.runs" :key="run.run_id">
-          <Card size="small" :title="`Run ${run.run_id}`">
+        <template v-for="run in runs" :key="run.run_id">
+          <Card size="small" :title="q.checkRuns.runTitle(run.run_id)">
             <Alert
               v-if="run.status !== 'available'"
               type="warning"
               show-icon
-              :message="run.status"
-              :description="run.reason || 'No reason recorded'"
+              :message="token(run.status)"
+              :description="reasonText(run.reason) || q.checkRuns.noReasonRecorded"
             />
             <template v-else>
               <Table
@@ -30,7 +30,7 @@
                 :data-source="checkRows(run.checks)"
                 row-key="key"
               />
-              <Empty v-else description="No checks recorded" />
+              <Empty v-else :description="q.checkRuns.noChecks" />
               <Table
                 v-if="run.events.length"
                 size="small"
@@ -47,11 +47,11 @@
                   </template>
                 </template>
               </Table>
-              <Empty v-else description="No events recorded" />
+              <Empty v-else :description="q.checkRuns.noEvents" />
             </template>
           </Card>
         </template>
-        <Empty v-if="query.data.value.runs.length === 0" description="No check runs recorded" />
+        <Empty v-if="runs.length === 0" :description="q.checkRuns.noRuns" />
       </template>
     </Space>
   </Card>
@@ -65,18 +65,36 @@ import { getEpisodeCheckRuns, type FilterSummary } from '../../api'
 import type { EvidenceSelection } from './evidenceSelection'
 import { selectionFromNormalizedEvent } from './evidenceSelection'
 import type { NormalizedEventEntry } from '../../api'
+import { translations, type Translation } from '../../i18n'
+import { localizeQualityReason, localizeQualityToken } from '../../i18n/quality'
 
 const props = defineProps<{
   projectId: string
   episodeIndex: number
   filterSummary?: FilterSummary | null
+  copy?: Translation
 }>()
 const emit = defineEmits<{ select: [selection: EvidenceSelection] }>()
+
+const copy = computed(() => props.copy ?? translations.en)
+const q = computed(() => copy.value.qualityPanels)
+const locale = computed<'en' | 'zh'>(() =>
+  copy.value.locale === 'zh' ? 'zh' : 'en',
+)
+
+function token(value: string | null | undefined): string {
+  return localizeQualityToken(locale.value, value)
+}
+
+function reasonText(value: string | null | undefined): string {
+  return localizeQualityReason(locale.value, value)
+}
 
 const query = useQuery({
   queryKey: computed(() => ['check-runs', props.projectId, props.episodeIndex]),
   queryFn: ({ signal }) => getEpisodeCheckRuns(props.projectId, props.episodeIndex, signal),
 })
+const runs = computed(() => query.data.value?.runs ?? [])
 
 const contradictions = computed(() =>
   (props.filterSummary?.consistency?.inconsistencies ?? []) as Array<{
@@ -88,29 +106,56 @@ const contradictions = computed(() =>
   }>,
 )
 
-const checkColumns = [
-  { title: 'Check', dataIndex: 'check_id', key: 'check_id' },
-  { title: 'Status', dataIndex: 'status', key: 'status' },
-  { title: 'Confidence', dataIndex: 'confidence', key: 'confidence' },
-  { title: 'Reason', dataIndex: 'reason', key: 'reason' },
-  { title: 'Limitations', dataIndex: 'limitations', key: 'limitations' },
-]
-const eventColumns = [
-  { title: 'Event', dataIndex: 'summary', key: 'evidence' },
-  { title: 'Code', dataIndex: 'code', key: 'code' },
-  { title: 'Severity', dataIndex: 'severity', key: 'severity' },
-  { title: 'Confidence', dataIndex: 'confidence', key: 'confidence' },
-  { title: 'Limitations', dataIndex: 'limitation', key: 'limitation' },
-  { title: 'Location', dataIndex: 'location', key: 'location' },
-]
+const checkColumns = computed(() => [
+  { title: q.value.checkRuns.columns.check, dataIndex: 'check_id', key: 'check_id' },
+  { title: q.value.checkRuns.columns.status, dataIndex: 'status', key: 'status' },
+  {
+    title: q.value.checkRuns.columns.confidence,
+    dataIndex: 'confidence',
+    key: 'confidence',
+  },
+  { title: q.value.checkRuns.columns.reason, dataIndex: 'reason', key: 'reason' },
+  {
+    title: q.value.checkRuns.columns.limitations,
+    dataIndex: 'limitations',
+    key: 'limitations',
+  },
+])
+const eventColumns = computed(() => [
+  { title: q.value.checkRuns.columns.event, dataIndex: 'summary', key: 'evidence' },
+  { title: q.value.checkRuns.columns.code, dataIndex: 'code', key: 'code' },
+  { title: q.value.checkRuns.columns.severity, dataIndex: 'severity', key: 'severity' },
+  {
+    title: q.value.checkRuns.columns.confidence,
+    dataIndex: 'confidence',
+    key: 'confidence',
+  },
+  {
+    title: q.value.checkRuns.columns.limitations,
+    dataIndex: 'limitation',
+    key: 'limitation',
+  },
+  {
+    title: q.value.checkRuns.columns.location,
+    dataIndex: 'location',
+    key: 'location',
+  },
+])
 
 function checkRows(checks: Array<Record<string, unknown>>) {
   return checks.map((check, index) => ({
     ...check,
     key: `${String(check.check_id ?? 'check')}-${index}`,
-    confidence: check.confidence ?? 'not recorded',
-    reason: check.reason ?? 'not recorded',
-    limitations: Array.isArray(check.limitations) ? check.limitations.join(', ') : 'none recorded',
+    status: token(check.status == null ? undefined : String(check.status)),
+    confidence: check.confidence ?? q.value.checkRuns.notRecorded,
+    reason: reasonText(
+      typeof check.reason === 'string' ? check.reason : '',
+    ) || q.value.checkRuns.notRecorded,
+    limitations: Array.isArray(check.limitations)
+      ? check.limitations
+          .map((item) => reasonText(String(item)))
+          .join(', ')
+      : q.value.checkRuns.noneRecorded,
   }))
 }
 
@@ -125,26 +170,47 @@ function eventRows(events: Array<Record<string, unknown>>) {
     selection.original = event
     selection.detail = typeof event.detail === 'string' ? event.detail : null
     const frameEvidence = Array.isArray(event.evidence)
-      ? event.evidence.find((item) => item && typeof item === 'object' && 'frame' in item) as Record<string, unknown> | undefined
+      ? event.evidence.find(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            'frame' in item,
+        ) as Record<string, unknown> | undefined
       : undefined
     const intervalEvidence = Array.isArray(event.evidence)
-      ? event.evidence.find((item) => item && typeof item === 'object' && 'start_seconds' in item) as Record<string, unknown> | undefined
+      ? event.evidence.find(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            'start_seconds' in item,
+        ) as Record<string, unknown> | undefined
       : undefined
-    const frame = typeof event.frame === 'number' ? event.frame : frameEvidence?.frame
-    const location = typeof frame === 'number'
-      ? `frame ${frame}`
-      : typeof event.start_seconds === 'number' && typeof event.end_seconds === 'number'
-        ? `${event.start_seconds}–${event.end_seconds}s`
-        : typeof intervalEvidence?.start_seconds === 'number' && typeof intervalEvidence.end_seconds === 'number'
-          ? `${intervalEvidence.start_seconds}–${intervalEvidence.end_seconds}s`
-          : 'details only'
+    const frame =
+      typeof event.frame === 'number' ? event.frame : frameEvidence?.frame
+    const location =
+      typeof frame === 'number'
+        ? q.value.checkRuns.frameLocation(frame)
+        : typeof event.start_seconds === 'number' &&
+            typeof event.end_seconds === 'number'
+          ? `${event.start_seconds}–${event.end_seconds}s`
+          : typeof intervalEvidence?.start_seconds === 'number' &&
+              typeof intervalEvidence.end_seconds === 'number'
+            ? `${intervalEvidence.start_seconds}–${intervalEvidence.end_seconds}s`
+            : q.value.checkRuns.detailsOnly
     return {
       key: String(event.event_id ?? `${event.code ?? 'event'}-${index}`),
-      summary: String(event.summary ?? event.message ?? event.code ?? 'Event'),
-      code: String(event.code ?? 'unavailable'),
-      severity: String(event.severity ?? 'unavailable'),
-      confidence: event.confidence == null ? 'not recorded' : String(event.confidence),
-      limitation: String(event.limitation ?? 'none recorded'),
+      summary: reasonText(
+        String(event.summary ?? event.message ?? event.code ?? q.value.checkRuns.eventFallback),
+      ),
+      code: String(event.code ?? q.value.checkRuns.unavailable),
+      severity: token(event.severity == null ? undefined : String(event.severity)),
+      confidence:
+        event.confidence == null
+          ? q.value.checkRuns.notRecorded
+          : String(event.confidence),
+      limitation: reasonText(
+        String(event.limitation ?? ''),
+      ) || q.value.checkRuns.noneRecorded,
       location,
       selection,
     }

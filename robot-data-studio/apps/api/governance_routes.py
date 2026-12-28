@@ -49,6 +49,7 @@ from robot_data_studio.quality.review_arbitration import (
     SamplingConfigConflictError,
     SamplingConfigError,
 )
+from robot_data_studio.quality.field_dictionary import FieldDictionaryConflictError
 
 
 def _structured_content(payload: dict[str, Any]) -> dict[str, Any]:
@@ -713,6 +714,30 @@ def register_governance_routes(
         return fields.get_dictionary(
             project_id, dictionary_id=dictionary_id, version=version
         )
+
+    @project_router.post(
+        "/api/projects/{project_id}/field-dictionary", status_code=201
+    )
+    def register_field_dictionary(
+        project_id: str,
+        actor: Annotated[Actor, Depends(require_login)],
+        payload: Annotated[dict[str, Any], Body(...)],
+    ) -> dict[str, Any]:
+        try:
+            registered = fields.register_dictionary(project_id, payload)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except FieldDictionaryConflictError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+        return {
+            "status": "recorded",
+            "dictionary_id": registered.dictionary_id,
+            "version": registered.version,
+            "dictionary_digest": registered.content_digest(),
+            "field_count": len(registered.fields),
+        }
 
     @project_router.get("/api/projects/{project_id}/field-consistency")
     def get_field_consistency(

@@ -1,4 +1,12 @@
-import { computed, reactive, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, reactive, ref, toValue, watch, type ComputedRef, type MaybeRefOrGetter, type Ref } from 'vue'
+import { translations, type Translation } from '../i18n'
+import {
+  governanceCopy,
+  localizeGovernanceMetric,
+  localizeGovernanceReason,
+  localizeGovernanceToken,
+  type GovernanceCopy,
+} from '../i18n/governance'
 import {
   getArbitration,
   getDeliveryAuditDashboard,
@@ -174,19 +182,20 @@ function display(value: string | null | undefined): string {
 }
 
 function row(
+  g: GovernanceCopy,
   key: string,
   label: string,
   value: string | null | undefined,
   status?: PanelStatus,
   reason?: string | null,
 ): PanelRow {
-  const rendered = display(value)
+  const raw = display(value)
   return {
     key,
     label,
-    value: rendered,
-    status: rendered === UNAVAILABLE && !status ? 'unavailable' : status ?? 'recorded',
-    reason: reason ?? undefined,
+    value: localizeGovernanceToken(g, raw),
+    status: raw === UNAVAILABLE && !status ? 'unavailable' : status ?? 'recorded',
+    reason: reason ? localizeGovernanceReason(g, reason) : undefined,
   }
 }
 
@@ -232,6 +241,7 @@ function text(value: unknown, fallback = UNAVAILABLE): string {
 export function buildPanelRows(
   section: GovernanceSection,
   snapshot: GovernanceSnapshot,
+  g: GovernanceCopy = governanceCopy.en,
 ): PanelRow[] {
   if (section === 'golden') {
     const data = snapshot.golden ?? {}
@@ -240,24 +250,26 @@ export function buildPanelRows(
       data.corpusId && data.version ? `${data.corpusId}@${data.version}` : null
     const status = normaliseStatus(data.status)
     return [
-      row('corpus', 'Golden corpus', corpus, corpus ? 'recorded' : 'unavailable', corpus ? null : reason),
+      row(g, 'corpus', g.rows.goldenCorpus, corpus, corpus ? 'recorded' : 'unavailable', corpus ? null : reason),
       row(
+        g,
         'frozen',
-        'Frozen',
+        g.rows.frozen,
         typeof data.frozen === 'boolean' ? (data.frozen ? 'yes' : 'no') : null,
         typeof data.frozen === 'boolean' ? (data.frozen ? 'recorded' : 'not_recorded') : 'unavailable',
         typeof data.frozen === 'boolean' ? null : reason,
       ),
-      row('metric', 'Metric status', data.metric, data.metric ? status : 'unavailable', reason),
+      row(g, 'metric', g.rows.metricStatus, data.metric, data.metric ? status : 'unavailable', reason),
       row(
+        g,
         'fidelity',
-        'Fidelity',
+        g.rows.fidelity,
         data.fidelity,
         data.fidelity ? normaliseStatus(data.fidelity) : 'unavailable',
         reason,
       ),
-      row('dictionary', 'Field dictionary', data.dictionary, data.dictionary ? 'recorded' : 'unavailable', reason),
-      row('report', 'Report', data.report, data.report ? 'recorded' : 'unavailable', reason),
+      row(g, 'dictionary', g.rows.fieldDictionary, data.dictionary, data.dictionary ? 'recorded' : 'unavailable', reason),
+      row(g, 'report', g.rows.report, data.report, data.report ? 'recorded' : 'unavailable', reason),
     ]
   }
   if (section === 'model') {
@@ -268,32 +280,36 @@ export function buildPanelRows(
     const version = deterministic ? 'not_applicable' : data.version
     return [
       row(
+        g,
         'model',
-        'Model',
+        g.rows.model,
         model,
         deterministic ? 'not_recorded' : model ? 'recorded' : 'unavailable',
         model ? null : reason,
       ),
       row(
+        g,
         'version',
-        'Version',
+        g.rows.version,
         version,
         deterministic ? 'not_recorded' : version ? 'recorded' : 'unavailable',
         version ? null : reason,
       ),
-      row('kind', 'Producer kind', data.kind, data.kind ? 'recorded' : 'unavailable', reason),
-      row('gate', 'Golden gate', data.gate, data.gate ? normaliseStatus(data.gate) : 'unavailable', reason),
+      row(g, 'kind', g.rows.producerKind, data.kind, data.kind ? 'recorded' : 'unavailable', reason),
+      row(g, 'gate', g.rows.goldenGate, data.gate, data.gate ? normaliseStatus(data.gate) : 'unavailable', reason),
       row(
+        g,
         'comparison',
-        'Same-batch comparison',
+        g.rows.comparison,
         data.comparison,
         data.comparison ? normaliseStatus(data.comparison) : 'unavailable',
         reason,
       ),
-      row('diff', 'Version diff', data.diff, data.diff ? normaliseStatus(data.diff) : 'unavailable', reason),
+      row(g, 'diff', g.rows.diff, data.diff, data.diff ? normaliseStatus(data.diff) : 'unavailable', reason),
       row(
+        g,
         'rerun',
-        'Recorded-version rerun',
+        g.rows.rerun,
         data.rerun,
         data.rerun ? normaliseStatus(data.rerun) : 'unavailable',
         reason,
@@ -305,20 +321,22 @@ export function buildPanelRows(
     const reason = data.reason ?? null
     return [
       row(
+        g,
         'state',
-        'Batch state',
+        g.rows.batchState,
         data.state,
         data.state ? normaliseStatus(data.state) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'estimate',
-        'Accepted estimate',
+        g.rows.acceptedEstimate,
         data.estimate === null || data.estimate === undefined ? null : String(data.estimate),
         data.estimate === null || data.estimate === undefined ? 'not_recorded' : 'recorded',
         reason,
       ),
-      row('gpu', 'GPU admission', data.gpu, data.gpu ? normaliseStatus(data.gpu) : 'unavailable', reason),
+      row(g, 'gpu', g.rows.gpu, data.gpu, data.gpu ? normaliseStatus(data.gpu) : 'unavailable', reason),
     ]
   }
   if (section === 'review') {
@@ -326,22 +344,25 @@ export function buildPanelRows(
     const reason = data.reason ?? null
     return [
       row(
+        g,
         'arbitration',
-        'Arbitration',
+        g.rows.arbitration,
         data.arbitration,
         data.arbitration ? normaliseStatus(data.arbitration) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'queue',
-        'Manual review queue',
+        g.rows.queue,
         data.queue,
         data.queue ? normaliseStatus(data.queue) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'sampling',
-        'Sampling report',
+        g.rows.sampling,
         data.sampling,
         data.sampling ? normaliseStatus(data.samplingStatus ?? data.sampling) : 'unavailable',
         reason,
@@ -353,43 +374,49 @@ export function buildPanelRows(
     const reason = data.reason ?? null
     return [
       row(
+        g,
         'dashboard',
-        'Audit dashboard',
+        g.rows.dashboard,
         data.dashboard,
         data.dashboard ? normaliseStatus(data.dashboard) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'card',
-        'Data card',
+        g.rows.card,
         data.dataCard,
         data.dataCard ? normaliseStatus(data.dataCard) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'selfCheck',
-        'Eight-dimension self-check',
+        g.rows.selfCheck,
         data.selfCheck,
         data.selfCheck ? normaliseStatus(data.selfCheck) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'grade',
-        'Graded authorization',
+        g.rows.grade,
         data.grade,
         data.grade ? normaliseStatus(data.grade) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'basis',
-        'Grading basis',
+        g.rows.basis,
         data.gradingBasis,
         data.gradingBasis ? normaliseStatus(data.gradingBasis) : 'unavailable',
         reason,
       ),
       row(
+        g,
         'package',
-        'Delivery package',
+        g.rows.package,
         data.package,
         data.package ? normaliseStatus(data.package) : 'unavailable',
         reason,
@@ -400,29 +427,33 @@ export function buildPanelRows(
   const reason = data.reason ?? null
   return [
     row(
+      g,
       'adapter',
-      'v2 truth adapter',
+      g.rows.adapter,
       data.adapter,
       data.adapter ? normaliseStatus(data.adapter) : 'unavailable',
       reason,
     ),
     row(
+      g,
       'thresholds',
-      'Alignment thresholds',
+      g.rows.thresholds,
       data.thresholds,
       data.thresholds ? normaliseStatus(data.thresholds) : 'unavailable',
       reason,
     ),
     row(
+      g,
       'alignment',
-      'Alignment state',
+      g.rows.alignment,
       data.alignment,
       data.alignment ? normaliseStatus(data.alignment) : 'unavailable',
       reason,
     ),
     row(
+      g,
       'decision',
-      'Contact/slip decision',
+      g.rows.decision,
       data.decision,
       data.decision ? normaliseStatus(data.decision) : 'unavailable',
       reason,
@@ -436,10 +467,10 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function failureMessage(error: unknown): string {
+function failureMessage(error: unknown, g: GovernanceCopy = governanceCopy.en): string {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error.trim()) return error
-  return 'request failed'
+  return g.generated.requestFailed
 }
 
 function isAbortError(error: unknown): boolean {
@@ -448,9 +479,12 @@ function isAbortError(error: unknown): boolean {
   ) || (error instanceof Error && error.name === 'AbortError')
 }
 
-function snapshotGolden(data: Record<string, unknown> | null): GovernanceSnapshot {
+function snapshotGolden(
+  data: Record<string, unknown> | null,
+  g: GovernanceCopy,
+): GovernanceSnapshot {
   const golden = asRecord(data?.golden)
-  if (!golden) return { golden: { reason: 'golden status is unavailable' } }
+  if (!golden) return { golden: { reason: g.generated.goldenMissing } }
   const metrics = Array.isArray(golden.metrics)
     ? golden.metrics.filter((item): item is Record<string, unknown> => asRecord(item) !== null)
     : []
@@ -458,9 +492,13 @@ function snapshotGolden(data: Record<string, unknown> | null): GovernanceSnapsho
   const metricText = metrics.length
     ? metrics
         .map((item) => {
-          const name = text(item.metric, 'metric')
-          const value = item.value === null || item.value === undefined ? 'unavailable' : String(item.value)
-          return `${name}: ${value} (${text(item.status, 'unavailable')})`
+          const name = localizeGovernanceMetric(g, text(item.metric, 'metric'))
+          const value =
+            item.value === null || item.value === undefined
+              ? localizeGovernanceToken(g, UNAVAILABLE)
+              : localizeGovernanceToken(g, String(item.value))
+          const status = localizeGovernanceToken(g, text(item.status, UNAVAILABLE))
+          return `${name}: ${value} (${status})`
         })
         .join('; ')
     : null
@@ -470,8 +508,8 @@ function snapshotGolden(data: Record<string, unknown> | null): GovernanceSnapsho
       version: typeof golden.version === 'string' ? golden.version : null,
       frozen: typeof golden.frozen === 'boolean' ? golden.frozen : undefined,
       metric: metricText,
-      status: text(golden.status, 'unavailable'),
-      fidelity: fidelity ? text(fidelity.status, 'not_recorded') : null,
+      status: text(golden.status, UNAVAILABLE),
+      fidelity: fidelity ? text(fidelity.status, NOT_RECORDED) : null,
       dictionary:
         typeof golden.dictionary_version === 'string' ? golden.dictionary_version : null,
       report: golden.report_available === true ? text(golden.report_status, 'recorded') : null,
@@ -480,7 +518,10 @@ function snapshotGolden(data: Record<string, unknown> | null): GovernanceSnapsho
   }
 }
 
-function snapshotModel(data: Record<string, unknown> | null): GovernanceSnapshot {
+function snapshotModel(
+  data: Record<string, unknown> | null,
+  _g: GovernanceCopy,
+): GovernanceSnapshot {
   const runsResponse = asRecord(data?.runs)
   const gateConfig = asRecord(data?.gateConfig)
   const runs = Array.isArray(runsResponse?.runs)
@@ -525,9 +566,12 @@ function snapshotModel(data: Record<string, unknown> | null): GovernanceSnapshot
   }
 }
 
-function snapshotBatch(data: Record<string, unknown> | null): GovernanceSnapshot {
+function snapshotBatch(
+  data: Record<string, unknown> | null,
+  g: GovernanceCopy,
+): GovernanceSnapshot {
   const response = asRecord(data?.jobs)
-  if (!response) return { batch: { reason: 'batch jobs are unavailable' } }
+  if (!response) return { batch: { reason: g.generated.batchMissing } }
   const jobs = Array.isArray(response.jobs)
     ? response.jobs.filter((item): item is Record<string, unknown> => asRecord(item) !== null)
     : []
@@ -541,7 +585,7 @@ function snapshotBatch(data: Record<string, unknown> | null): GovernanceSnapshot
         gpu: null,
         reason:
           (typeof response.reason === 'string' && response.reason) ||
-          'no batch jobs are recorded',
+          g.generated.noBatchJobs,
       },
     }
   }
@@ -567,21 +611,26 @@ function snapshotBatch(data: Record<string, unknown> | null): GovernanceSnapshot
   }
 }
 
-function snapshotReview(data: Record<string, unknown> | null): GovernanceSnapshot {
+function snapshotReview(
+  data: Record<string, unknown> | null,
+  g: GovernanceCopy,
+): GovernanceSnapshot {
   const arbitration = asRecord(data?.arbitration)
   const queue = asRecord(data?.queue)
   const sampling = asRecord(data?.sampling)
   const report = asRecord(data?.report)
   if (!arbitration && !queue && !sampling) {
-    return { review: { reason: 'review governance is unavailable' } }
+    return { review: { reason: g.generated.reviewMissing } }
   }
   const samplingStatus =
     sampling && typeof sampling.status === 'string' ? sampling.status : null
   const samplingCurrent = asRecord(sampling?.current)
   const samplingValue =
     sampling?.status === 'recorded'
-      ? `recorded${typeof samplingCurrent?.version === 'string' ? ` · ${samplingCurrent.version}` : ''}`
-      : samplingStatus
+      ? `${localizeGovernanceToken(g, 'recorded')}${typeof samplingCurrent?.version === 'string' ? ` · ${samplingCurrent.version}` : ''}`
+      : samplingStatus !== null
+        ? localizeGovernanceToken(g, samplingStatus)
+        : null
   const reasons = [arbitration?.reason, queue?.reason, sampling?.reason, report?.reason]
     .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
   return {
@@ -595,7 +644,10 @@ function snapshotReview(data: Record<string, unknown> | null): GovernanceSnapsho
   }
 }
 
-function snapshotDelivery(data: Record<string, unknown> | null): GovernanceSnapshot {
+function snapshotDelivery(
+  data: Record<string, unknown> | null,
+  g: GovernanceCopy,
+): GovernanceSnapshot {
   const dashboard = asRecord(data?.dashboard)
   const dataCard = asRecord(data?.dataCard)
   const selfCheck = asRecord(data?.selfCheck)
@@ -603,7 +655,7 @@ function snapshotDelivery(data: Record<string, unknown> | null): GovernanceSnaps
   const gradingBasis = asRecord(data?.gradingBasis)
   const deliveryPackage = asRecord(data?.package)
   if (!dashboard && !dataCard && !selfCheck && !authorization && !gradingBasis && !deliveryPackage) {
-    return { delivery: { reason: 'delivery governance is unavailable' } }
+    return { delivery: { reason: g.generated.deliveryMissing } }
   }
   const reasons = [
     dashboard?.reason,
@@ -626,7 +678,11 @@ function snapshotDelivery(data: Record<string, unknown> | null): GovernanceSnaps
     delivery: {
       dashboard: dashboard
         ? dashboard.total !== null && dashboard.total !== undefined
-          ? `${dashboard.total} findings`
+          ? g.messages.findings(
+              typeof dashboard.total === 'number' || typeof dashboard.total === 'string'
+                ? dashboard.total
+                : String(dashboard.total),
+            )
           : text(dashboard.status, 'unavailable')
         : null,
       dataCard: dataCard ? text(dataCard.status, 'unavailable') : null,
@@ -639,9 +695,12 @@ function snapshotDelivery(data: Record<string, unknown> | null): GovernanceSnaps
   }
 }
 
-function snapshotMultimodal(data: Record<string, unknown> | null): GovernanceSnapshot {
+function snapshotMultimodal(
+  data: Record<string, unknown> | null,
+  g: GovernanceCopy,
+): GovernanceSnapshot {
   const evidence = asRecord(data?.evidence)
-  if (!evidence) return { multimodal: { reason: 'multimodal evidence is unavailable' } }
+  if (!evidence) return { multimodal: { reason: g.generated.multimodalMissing } }
   const adapter = asRecord(evidence.adapter)
   const thresholds = asRecord(evidence.thresholds)
   const alignment = asRecord(evidence.alignment)
@@ -649,13 +708,18 @@ function snapshotMultimodal(data: Record<string, unknown> | null): GovernanceSna
   const slip = asRecord(evidence.slip) ?? asRecord(asRecord(evidence.decisions)?.slip)
   const adapterText =
     adapter && (adapter.adapter_id || adapter.status)
-      ? `${text(adapter.status, 'unavailable')}${
+      ? `${localizeGovernanceToken(g, text(adapter.status, 'unavailable'))}${
           adapter.adapter_id ? ` · ${text(adapter.adapter_id)}` : ''
         }${adapter.version ? `@${text(adapter.version)}` : ''}`
       : null
+  const formatDecision = (record: Record<string, unknown> | null): string =>
+    `${localizeGovernanceToken(g, text(record?.status, 'not_recorded'))} (${localizeGovernanceToken(
+      g,
+      text(record?.decision, 'indeterminate'),
+    )})`
   const decisionStatus =
     contact || slip
-      ? `contact: ${text(contact?.status, 'not_recorded')} (${text(contact?.decision, 'indeterminate')}); slip: ${text(slip?.status, 'not_recorded')} (${text(slip?.decision, 'indeterminate')})`
+      ? g.messages.contactSlip(formatDecision(contact), formatDecision(slip))
       : null
   const reason =
     [evidence.reason, adapter?.reason, thresholds?.reason, alignment?.reason].find(
@@ -665,13 +729,16 @@ function snapshotMultimodal(data: Record<string, unknown> | null): GovernanceSna
     multimodal: {
       adapter: adapterText,
       thresholds: thresholds
-        ? `${text(thresholds.status, 'unavailable')}${
+        ? `${localizeGovernanceToken(g, text(thresholds.status, 'unavailable'))}${
             thresholds.version ? ` · ${text(thresholds.version)}` : ''
           }`
         : null,
       alignment:
         alignment && (alignment.status || alignment.recorded_status)
-          ? text(alignment.status ?? alignment.recorded_status, 'unavailable')
+          ? localizeGovernanceToken(
+              g,
+              text(alignment.status ?? alignment.recorded_status, 'unavailable'),
+            )
           : null,
       decision: decisionStatus,
       reason,
@@ -682,13 +749,14 @@ function snapshotMultimodal(data: Record<string, unknown> | null): GovernanceSna
 function snapshotForSection(
   section: GovernanceSection,
   data: Record<string, unknown> | null,
+  g: GovernanceCopy,
 ): GovernanceSnapshot {
-  if (section === 'golden') return snapshotGolden(data)
-  if (section === 'model') return snapshotModel(data)
-  if (section === 'batch') return snapshotBatch(data)
-  if (section === 'review') return snapshotReview(data)
-  if (section === 'delivery') return snapshotDelivery(data)
-  return snapshotMultimodal(data)
+  if (section === 'golden') return snapshotGolden(data, g)
+  if (section === 'model') return snapshotModel(data, g)
+  if (section === 'batch') return snapshotBatch(data, g)
+  if (section === 'review') return snapshotReview(data, g)
+  if (section === 'delivery') return snapshotDelivery(data, g)
+  return snapshotMultimodal(data, g)
 }
 
 function collectAudits(
@@ -750,7 +818,10 @@ function sectionRequiresEpisode(section: GovernanceSection): boolean {
 export function useGovernancePanels(
   projectId: Ref<string | null> | ComputedRef<string | null>,
   episodeIndex: Ref<number | null> | ComputedRef<number | null>,
+  copy?: MaybeRefOrGetter<Translation>,
 ) {
+  const activeTranslation = computed<Translation>(() => toValue(copy) ?? translations.en)
+  const activeCopy = computed<GovernanceCopy>(() => activeTranslation.value.governance)
   const sections = reactive<Record<GovernanceSection, SectionState>>({
     golden: { status: 'idle', snapshot: {}, data: null, error: null },
     model: { status: 'idle', snapshot: {}, data: null, error: null },
@@ -790,6 +861,7 @@ export function useGovernancePanels(
       result[section] = buildPanelRows(
         section,
         { [section]: sections[section].snapshot } as GovernanceSnapshot,
+        activeCopy.value,
       )
     }
     return result
@@ -859,7 +931,7 @@ export function useGovernancePanels(
       state.status = 'ready'
       state.error = null
       state.data = null
-      state.snapshot = { reason: 'no project is selected; governance state is unavailable' }
+      state.snapshot = { reason: activeCopy.value.generated.noProject }
       return
     }
     if (sectionRequiresEpisode(section) && (episode === null || episode === undefined)) {
@@ -867,9 +939,7 @@ export function useGovernancePanels(
       state.status = 'ready'
       state.error = null
       state.data = null
-      state.snapshot = {
-        reason: 'no episode is selected; episode governance state is unavailable',
-      }
+      state.snapshot = { reason: activeCopy.value.generated.noEpisode }
       return
     }
     const sequence = ++sequences[section]
@@ -883,7 +953,7 @@ export function useGovernancePanels(
       if (sequence !== sequences[section] || controller.signal.aborted) return
       if (projectId.value !== project || episodeIndex.value !== episode) return
       state.data = data
-      state.snapshot = (snapshotForSection(section, data)[section] ?? {}) as Record<
+      state.snapshot = (snapshotForSection(section, data, activeCopy.value)[section] ?? {}) as Record<
         string,
         unknown
       >
@@ -894,7 +964,7 @@ export function useGovernancePanels(
       }
       if (projectId.value !== project || episodeIndex.value !== episode) return
       state.status = 'error'
-      state.error = failureMessage(error)
+      state.error = failureMessage(error, activeCopy.value)
     }
   }
 
@@ -933,7 +1003,7 @@ export function useGovernancePanels(
       await refreshSections(targets)
       return true
     } catch (error) {
-      failedAction.value = `${request.action}: ${failureMessage(error)}`
+      failedAction.value = `${request.action}: ${failureMessage(error, activeCopy.value)}`
       return false
     } finally {
       submitting.value = false

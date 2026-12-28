@@ -29,6 +29,29 @@ export interface FieldConsistencyResponse {
   [key: string]: unknown
 }
 
+export interface FieldDictionaryDocument {
+  schema_version: '1.0'
+  dictionary_id: string
+  version: string
+  fields: Array<{
+    path: string
+    semantics: string
+    unit: string
+    axis: string
+    sampling_rate_hz: number
+    range: { min: number; max: number }
+    action_target: boolean
+  }>
+}
+
+export interface RegisterFieldDictionaryResponse {
+  status: string
+  dictionary_id: string
+  version: string
+  dictionary_digest: string
+  field_count: number
+}
+
 function base(projectId: string) {
   return `/api/projects/${encodeURIComponent(projectId)}`
 }
@@ -44,6 +67,21 @@ export function getFieldDictionary(
   return request<FieldDictionaryResponse>(`${base(projectId)}/field-dictionary${query}`, {
     signal: options.signal,
   })
+}
+
+export function registerFieldDictionary(
+  projectId: string,
+  document: FieldDictionaryDocument,
+  options: RequestOptions = {},
+) {
+  return request<RegisterFieldDictionaryResponse>(
+    `${base(projectId)}/field-dictionary`,
+    {
+      method: 'POST',
+      body: JSON.stringify(document),
+      signal: options.signal,
+    },
+  )
 }
 
 export function getFieldConsistency(

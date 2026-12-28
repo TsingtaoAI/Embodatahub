@@ -37,7 +37,7 @@
     <ul v-else>
       <li v-for="(finding, index) in quality.findings" :key="`${finding.code}-${finding.message}`">
         <Button type="link" size="small" @click="() => selectFinding(finding, index)">
-          {{ finding.message }}
+          {{ findingText(finding) }}
         </Button>
       </li>
     </ul>
@@ -382,53 +382,183 @@ function executionFactorText(factor: ExecutionFactorValue): string {
 function scoreText(value: number | null): string {
   return value === null ? props.copy.quality.notEvaluated : String(Math.round(value * 100))
 }
+
+function findingText(finding: QualityFinding): string {
+  if (finding.message) return finding.message
+  return (
+    props.copy.quality.findingMessages[finding.code as keyof typeof props.copy.quality.findingMessages] ??
+    finding.code
+  )
+}
 </script>
 
 <style scoped>
 .review-panel {
-  padding: 16px;
-  border-left: 1px solid #eee;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  color: #1f2937;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
-dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
-dd { margin: 0; }
+.review-panel ul { margin: 0; padding-left: 18px; }
+.review-panel li { min-width: 0; }
+.review-panel :deep(.ant-btn-link) {
+  display: inline-flex;
+  height: auto;
+  max-width: 100%;
+  padding: 2px 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.review-panel > p {
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.review-panel h3 {
+  margin: 8px 0 0;
+  color: #1f2937;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.review-panel dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #eef1f6;
+  border-radius: 10px;
+  background: #ffffff;
+}
+.review-panel dt {
+  padding: 7px 10px;
+  border-top: 1px solid #eef1f6;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.review-panel dd {
+  margin: 0;
+  padding: 7px 10px;
+  border-top: 1px solid #eef1f6;
+  color: #111827;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.review-panel dt:first-child,
+.review-panel dd:nth-child(2) {
+  border-top: 0;
+}
 .review-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  padding-top: 2px;
 }
-.review-basis {
-  margin: 16px 0;
-  padding: 12px;
-  border: 1px solid #eee;
-  border-radius: 6px;
-}
+.review-basis,
 .review-cost {
-  margin: 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
   padding: 12px;
-  border: 1px solid #eee;
-  border-radius: 6px;
+  border: 1px solid #e6e9f0;
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.review-basis h3,
+.review-cost h3 {
+  margin: 0;
+}
+.review-basis p,
+.review-cost p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
 }
 .basis-list {
-  list-style: none;
-  margin: 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
   padding: 0;
+  list-style: none;
 }
 .basis-list li {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-bottom: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #eef1f6;
+  border-radius: 8px;
+  background: #ffffff;
+}
+.basis-list small {
+  color: #6b7280;
+  font-size: 11px;
+}
+.review-panel > small {
+  color: #6b7280;
+  font-size: 11px;
 }
 .review-entry {
-  margin-bottom: 12px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #eef1f6;
+  border-radius: 10px;
+  background: #ffffff;
+}
+.review-entry > p {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.review-entry > p small {
+  display: block;
+  margin-top: 2px;
+  color: #6b7280;
+  font-size: 11px;
+}
+.review-entry em {
+  display: block;
+  margin-top: 4px;
+  color: #475569;
+  font-style: normal;
 }
 .decision-trace {
-  padding-left: 12px;
-  border-left: 2px solid #eee;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 10px;
+  border-left: 2px solid #e6e9f0;
 }
 .decision-trace p {
-  margin: 4px 0;
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
 }
 .trace-item {
+  display: inline-block;
+  margin: 2px 4px 0 0;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  font-size: 11px;
+}
+.trace-item small {
   display: block;
+  color: #94a3b8;
+  font-size: 10px;
 }
 </style>

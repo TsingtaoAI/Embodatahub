@@ -70,7 +70,10 @@ class IdentityUnavailable(Exception):
     """带了凭证, 但问不出「这是谁」—— 主站挂了/超时/令牌过期。"""
 
 
-_cache: dict[str, tuple[float, Actor]] = {}
+# token hash -> (expires_at, actor, failure)
+# failure is None on success, "unauthenticated" when NestJS rejected the token
+# (401), or "unavailable" when NestJS could not be reached / answered oddly.
+_cache: dict[str, tuple[float, Actor, str | None]] = {}
 _cache_lock = threading.Lock()
 # 服务端自报的版本号。拿到一次就记住, 免得每次 426 都要多打一个来回。
 _server_version: str | None = None
@@ -162,19 +165,27 @@ def token_from_cookies(cookies: object) -> str | None:
     return getter(AUTH_COOKIE) or None
 
 
-def _fetch_payload(token: str) -> object | None:
-    """问一次 NestJS。返回 None 表示这次拿不到(未授权/超时/挂了)。"""
+def _fetch_actor(token: str) -> tuple[Actor, str | None]:
+    """问一次 NestJS。返回 (actor, failure)。failure 为 None 表示成功。"""
     try:
-        return nestjs_request("GET", "/user/me", token=token, timeout=TIMEOUT_SECONDS)
+        payload = nestjs_request("GET", "/user/me", token=token, timeout=TIMEOUT_SECONDS)
     except HTTPError as error:
         logger.warning("identity: /user/me returned %s for %s", error.code, error.url)
-        return None
+        if error.code == 401:
+            return ANONYMOUS, "unauthenticated"
+        return ANONYMOUS, "unavailable"
     except (URLError, OSError, ValueError) as error:
         logger.warning("identity: /user/me unreachable: %s", error)
-        return None
+        return ANONYMOUS, "unavailable"
+    actor = _actor_from_payload(payload)
+    if actor.anonymous:
+        return ANONYMOUS, "unavailable"
+    return actor, None
 
 
-def _store(key: str, actor: Actor, now: float, ttl: float) -> None:
+def _store(
+    key: str, actor: Actor, now: float, ttl: float, failure: str | None
+) -> None:
     with _cache_lock:
         if len(_cache) >= MAX_CACHE_ENTRIES:
             expired = [item for item, entry in _cache.items() if entry[0] <= now]
@@ -183,29 +194,28 @@ def _store(key: str, actor: Actor, now: float, ttl: float) -> None:
             if len(_cache) >= MAX_CACHE_ENTRIES:
                 # 还是满的: token 太杂了, 整表丢掉重来, 总好过无上限地长。
                 _cache.clear()
-        _cache[key] = (now + ttl, actor)
+        _cache[key] = (now + ttl, actor, failure)
+
+
+def _lookup(token: str) -> tuple[Actor, str | None]:
+    key = _cache_key(token)
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+    if hit is not None and hit[0] > now:
+        return hit[1], hit[2]
+
+    actor, failure = _fetch_actor(token)
+    ttl = POSITIVE_TTL_SECONDS if failure is None else NEGATIVE_TTL_SECONDS
+    _store(key, actor, now, ttl, failure)
+    return actor, failure
 
 
 def resolve_actor(token: str | None) -> Actor:
     """cookie 值 -> Actor。任何失败都返回匿名, 绝不抛异常。"""
     if not token:
         return ANONYMOUS
-    key = _cache_key(token)
-    now = time.monotonic()
-    with _cache_lock:
-        hit = _cache.get(key)
-    if hit is not None and hit[0] > now:
-        return hit[1]
-
-    payload = _fetch_payload(token)
-    if payload is None:
-        _store(key, ANONYMOUS, now, NEGATIVE_TTL_SECONDS)
-        return ANONYMOUS
-    actor = _actor_from_payload(payload)
-    if actor.anonymous:
-        _store(key, ANONYMOUS, now, NEGATIVE_TTL_SECONDS)
-        return ANONYMOUS
-    _store(key, actor, now, POSITIVE_TTL_SECONDS)
+    actor, _failure = _lookup(token)
     return actor
 
 
@@ -216,14 +226,20 @@ def require_actor(cookies: object) -> Actor:
     但授权不能这样: 主站一重启/一超时, 它会把所有人变匿名, 而「未登记=共享」的策略下匿名
     畅通无阻, 于是 :8005/:8004(两个都绑 0.0.0.0)出现一个瞬时越权窗口。
 
-    所以这里把两种情况分开: 没有 cookie 是 401(本来就没登录); 有 cookie 但问不出人是 503
-    (平台降级)。两种都不放行 —— 让人看见是依赖挂了, 而不是悄悄当访客放行。
+    所以这里把三种情况分开:
+    - 没有 cookie: 401(本来就没登录);
+    - NestJS 明确返回 401(令牌过期/无效): 401 —— 前端收到 401 才会走
+      ``/auth/refresh-token`` 续期并重试; 如果错报 503, 过期会话会被永久卡死;
+    - NestJS 挂了/超时/返回异常: 503(认证服务不可用)。
+    三种都不放行 —— 让人看见是依赖挂了, 而不是悄悄当访客放行。
     """
     token = token_from_cookies(cookies)
     if not token:
         raise Unauthenticated("缺少 authtoken cookie")
-    actor = resolve_actor(token)
-    if actor.anonymous:
+    actor, failure = _lookup(token)
+    if failure == "unauthenticated":
+        raise Unauthenticated("登录已过期或令牌无效，请刷新登录后重试")
+    if failure is not None or actor.anonymous:
         raise IdentityUnavailable("无法确认登录身份: 认证服务不可用或令牌已过期")
     return actor
 

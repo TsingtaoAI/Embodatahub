@@ -1,7 +1,7 @@
 <template>
-  <Card size="small" title="Annotation operators and MotionCore">
+  <Card size="small" :title="o.title">
     <Space direction="vertical" size="middle" style="width: 100%">
-      <Card size="small" title="Operator registry">
+      <Card size="small" :title="o.registryTitle">
         <Space direction="vertical" size="small" style="width: 100%">
           <Alert v-if="operators.error.value" type="error" :title="operators.error.value.message" />
           <Table
@@ -14,27 +14,27 @@
           >
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'active'">
-                <Tag :color="record.active ? 'green' : 'default'">{{ record.active ? 'active' : 'inactive' }}</Tag>
+                <Tag :color="record.active ? 'green' : 'default'">{{ record.active ? o.active : o.inactive }}</Tag>
               </template>
               <template v-else-if="column.key === 'action'">
                 <Button size="small" @click="operatorAction = record">
-                  {{ record.active ? 'Deactivate' : 'Activate' }}
+                  {{ record.active ? o.deactivate : o.activate }}
                 </Button>
               </template>
               <template v-else-if="column.key === 'manifest_complete'">
-                {{ record.manifest_complete ? 'complete' : 'incomplete' }}
+                {{ record.manifest_complete ? o.complete : o.incomplete }}
               </template>
             </template>
           </Table>
-          <Empty v-if="operators.data.value && operatorRows.length === 0" description="No registered operators" />
-          <TextArea v-model:value="manifestJson" :rows="5" aria-label="Operator manifest JSON" />
-          <Button :loading="registering" @click="registerOperator">Register operator manifest</Button>
+          <Empty v-if="operators.data.value && operatorRows.length === 0" :description="o.noOperators" />
+          <TextArea v-model:value="manifestJson" :rows="5" :aria-label="o.manifestAria" />
+          <Button :loading="registering" @click="registerOperator">{{ o.registerManifest }}</Button>
           <Alert v-if="operatorError" type="error" :title="operatorError" />
           <Alert v-if="operatorNotice" type="success" :title="operatorNotice" />
         </Space>
       </Card>
 
-      <Card size="small" title="MotionCore signals">
+      <Card size="small" :title="o.signalsTitle">
         <Space direction="vertical" size="small" style="width: 100%">
           <Descriptions bordered size="small" :column="1" :items="motioncoreItems" />
           <Alert
@@ -51,8 +51,8 @@
             size="small"
           />
           <p>
-            Episode import: {{ importedMode }} · {{ importedCount }} signals
-            <Tag v-if="importedMode === 'mock'" color="gold">mock · non-production</Tag>
+            {{ o.signalImportHeading(token(importedModeRaw), importedCount) }}
+            <Tag v-if="importedModeRaw === 'mock'" color="gold">{{ o.mockBadge }}</Tag>
           </p>
           <Table
             v-if="importedLineageRows.length"
@@ -63,9 +63,9 @@
             size="small"
           />
           <Alert v-if="motionError" type="error" :title="motionError" />
-          <TextArea v-model:value="importJson" :rows="6" aria-label="MotionCore signal import JSON" />
+          <TextArea v-model:value="importJson" :rows="6" :aria-label="o.importAria" />
           <Button :disabled="!props.episodeIndex && props.episodeIndex !== 0" @click="importOpen = true">
-            Import mc.* signals
+            {{ o.importButton }}
           </Button>
           <Alert v-if="importError" type="error" :title="importError" />
           <Alert v-if="importNotice" type="success" :title="importNotice" />
@@ -74,15 +74,15 @@
     </Space>
     <Modal
       :open="operatorAction !== null"
-      :title="`${operatorAction?.active ? 'Deactivate' : 'Activate'} operator version`"
+      :title="o.operatorModalTitle(Boolean(operatorAction?.active))"
       :confirm-loading="operatorBusy"
       @ok="confirmOperatorAction"
       @cancel="operatorAction = null"
     >
       <p>{{ operatorAction?.operator_id }}@{{ operatorAction?.version }}</p>
     </Modal>
-    <Modal :open="importOpen" title="Confirm MotionCore signal import" :confirm-loading="importing" @ok="confirmImport" @cancel="importOpen = false">
-      <p>Import the provided signal values and lineage for episode {{ episodeIndex }}. Invalid or unregistered fields will be rejected by the API.</p>
+    <Modal :open="importOpen" :title="o.importModalTitle" :confirm-loading="importing" @ok="confirmImport" @cancel="importOpen = false">
+      <p>{{ o.importModalBody(String(episodeIndex)) }}</p>
     </Modal>
   </Card>
 </template>
@@ -101,8 +101,29 @@ import {
   registerAnnotationOperator,
   setAnnotationOperatorActive,
 } from '../../api'
+import { translations, type Translation } from '../../i18n'
+import { localizeQualityReason, localizeQualityToken } from '../../i18n/quality'
 
-const props = defineProps<{ projectId: string; episodeIndex: number }>()
+const props = defineProps<{
+  projectId: string
+  episodeIndex: number
+  copy?: Translation
+}>()
+const copy = computed(() => props.copy ?? translations.en)
+const q = computed(() => copy.value.qualityPanels)
+const o = computed(() => q.value.operator)
+const locale = computed<'en' | 'zh'>(() =>
+  copy.value.locale === 'zh' ? 'zh' : 'en',
+)
+
+function token(value: string | null | undefined): string {
+  return localizeQualityToken(locale.value, value)
+}
+
+function reasonText(value: string | null | undefined): string {
+  return localizeQualityReason(locale.value, value)
+}
+
 const queryClient = useQueryClient()
 const operators = useQuery({
   queryKey: computed(() => ['annotation-operators', props.projectId]),
@@ -153,98 +174,116 @@ const operatorRows = computed(() => {
 })
 const registeredSignals = computed(() => motioncore.data.value?.signals ?? [])
 const importedSignals = computed(() => episodeMotioncore.data.value?.signals ?? {})
-const importedMode = computed(() => String(episodeMotioncore.data.value?.mode ?? 'not recorded'))
+const importedModeRaw = computed(() =>
+  String(episodeMotioncore.data.value?.mode ?? 'not recorded'),
+)
 const importedCount = computed(() => Object.keys(importedSignals.value).length)
 const importedLineageRows = computed(() => {
   const lineage = episodeMotioncore.data.value?.lineage ?? {}
   return [
-    ['Remote task', lineage.remote_task_id],
-    ['Artifact', lineage.artifact_id],
-    ['Provenance reference', lineage.provenance_ref],
-    ['Provenance SHA-256', lineage.provenance_hash],
+    [o.value.lineage.remoteTask, lineage.remote_task_id],
+    [o.value.lineage.artifact, lineage.artifact_id],
+    [o.value.lineage.provenanceRef, lineage.provenance_ref],
+    [o.value.lineage.provenanceSha, lineage.provenance_hash],
   ]
     .filter(([, value]) => typeof value === 'string' && value.length > 0)
     .map(([label, value]) => ({ key: label, label, value }))
 })
 const runtimeSummary = computed(() => {
-  if (motioncoreRuntime.isPending.value) return 'checking'
-  if (motioncoreRuntime.error.value) return `unavailable: ${motioncoreRuntime.error.value.message}`
+  if (motioncoreRuntime.isPending.value) return o.value.runtime.checking
+  if (motioncoreRuntime.error.value)
+    return o.value.runtime.unavailable(motioncoreRuntime.error.value.message)
   const data = motioncoreRuntime.data.value
-  if (!data) return 'unavailable: no runtime response'
-  const reason = data.reason ? ` (${data.reason})` : ''
-  return `${data.mode ?? 'unavailable'} · ${data.status ?? 'unavailable'}${reason}`
+  if (!data)
+    return o.value.runtime.unavailable(o.value.runtime.noResponse)
+  const reason = data.reason ? ` (${reasonText(data.reason)})` : ''
+  return `${token(String(data.mode ?? 'unavailable'))} · ${token(String(data.status ?? 'unavailable'))}${reason}`
 })
 const endpointSummary = computed(() => {
-  if (motioncoreRuntime.isPending.value) return 'checking'
-  if (motioncoreRuntime.error.value) return 'unavailable'
+  if (motioncoreRuntime.isPending.value) return o.value.runtime.checking
+  if (motioncoreRuntime.error.value) return token('unavailable')
   const data = motioncoreRuntime.data.value
-  if (!data) return 'unavailable: no runtime response'
+  if (!data) return o.value.runtime.unavailable(o.value.runtime.noResponse)
+  const flags = o.value.endpointFlags
   return [
-    data.endpoint_configured ? 'endpoint configured' : 'endpoint not configured',
-    data.credential_configured ? 'credential configured' : 'credential not configured',
-    data.protocol_confirmed ? 'protocol confirmed' : 'protocol unconfirmed',
+    data.endpoint_configured ? flags.endpointConfigured : flags.endpointNotConfigured,
+    data.credential_configured ? flags.credentialConfigured : flags.credentialNotConfigured,
+    data.protocol_confirmed ? flags.protocolConfirmed : flags.protocolUnconfirmed,
   ].join(' · ')
 })
 const taskSummary = computed(() => {
-  if (motioncoreRuntime.isPending.value) return 'checking'
+  if (motioncoreRuntime.isPending.value) return o.value.runtime.checking
   if (motioncoreRuntime.error.value) {
-    return `unavailable: ${motioncoreRuntime.error.value.message}`
+    return o.value.runtime.unavailable(motioncoreRuntime.error.value.message)
   }
   const tasks = motioncoreRuntime.data.value?.tasks ?? []
-  if (!tasks.length) return 'no recorded tasks'
+  if (!tasks.length) return o.value.runtime.noTasks
   return tasks
     .map((task) => {
       const transport = task.transport_error
       const failure = transport ?? task.error
       const failureLabel =
         failure && typeof failure === 'object'
-          ? ` failure=${String(failure.kind ?? failure.message ?? 'recorded')}`
+          ? o.value.taskFailure(
+              String(
+                failure.kind ??
+                  failure.message ??
+                  (locale.value === 'zh' ? '已记录' : 'recorded'),
+              ),
+            )
           : ''
       const cancellation = task.cancellation
       const cancellationLabel =
         cancellation && typeof cancellation === 'object'
-          ? ` cancelled_by=${String(cancellation.actor ?? 'recorded')}:${String(cancellation.reason ?? '')}`
+          ? o.value.taskCancellation(
+              String(
+                cancellation.actor ??
+                  (locale.value === 'zh' ? '已记录' : 'recorded'),
+              ),
+              String(cancellation.reason ?? ''),
+            )
           : ''
-      return `${task.client_task_id} ${task.state ?? 'unavailable'}${failureLabel}${cancellationLabel}`
+      return `${task.client_task_id} ${token(String(task.state ?? 'unavailable'))}${failureLabel}${cancellationLabel}`
     })
     .join('; ')
 })
 const archiveSummary = computed(() => {
-  if (archiveEvidence.isPending.value) return 'checking'
+  if (archiveEvidence.isPending.value) return o.value.runtime.checking
   if (archiveEvidence.error.value) {
-    return `unavailable: ${archiveEvidence.error.value.message}`
+    return o.value.runtime.unavailable(archiveEvidence.error.value.message)
   }
   const data = archiveEvidence.data.value
-  if (!data) return 'unavailable'
+  if (!data) return token('unavailable')
   const motioncoreMember = (data.members ?? []).find((member) => member.role === 'motioncore')
+  const status = token(String(data.bundle_status ?? 'unavailable'))
   return motioncoreMember
-    ? `${data.bundle_status ?? 'unavailable'} · motioncore member ${motioncoreMember.valid ? 'verified' : 'invalid'}`
-    : `${data.bundle_status ?? 'unavailable'} · no motioncore member`
+    ? o.value.runtime.motioncoreMember(status, Boolean(motioncoreMember.valid))
+    : o.value.runtime.noMotioncoreMember(status)
 })
 const motioncoreItems = computed(() => [
-  { key: 'mode', label: 'Resolved mode', content: runtimeSummary.value },
-  { key: 'endpoint', label: 'Endpoint availability', content: endpointSummary.value },
-  { key: 'recorded-mode', label: 'Recorded signal mode', content: importedMode.value },
-  { key: 'task', label: 'Task status / failure / cancellation', content: taskSummary.value },
-  { key: 'archive', label: 'Production archive state', content: archiveSummary.value },
+  { key: 'mode', label: o.value.items.resolvedMode, content: runtimeSummary.value },
+  { key: 'endpoint', label: o.value.items.endpointAvailability, content: endpointSummary.value },
+  { key: 'recorded-mode', label: o.value.items.recordedSignalMode, content: token(importedModeRaw.value) },
+  { key: 'task', label: o.value.items.taskStatus, content: taskSummary.value },
+  { key: 'archive', label: o.value.items.productionArchiveState, content: archiveSummary.value },
 ])
-const operatorColumns = [
-  { title: 'Operator', dataIndex: 'operator_id', key: 'operator_id' },
-  { title: 'Version', dataIndex: 'version', key: 'version' },
-  { title: 'Active', dataIndex: 'active', key: 'active' },
-  { title: 'Manifest', dataIndex: 'manifest_complete', key: 'manifest_complete' },
-  { title: 'Capabilities', dataIndex: 'capabilities', key: 'capabilities' },
-  { title: 'Action', key: 'action' },
-]
-const signalColumns = [
-  { title: 'Signal', dataIndex: 'name', key: 'name' },
-  { title: 'Type', dataIndex: 'value_type', key: 'value_type' },
-  { title: 'Derivation', dataIndex: 'derivation', key: 'derivation' },
-]
-const lineageColumns = [
-  { title: 'Import evidence', dataIndex: 'label', key: 'label' },
-  { title: 'Value', dataIndex: 'value', key: 'value' },
-]
+const operatorColumns = computed(() => [
+  { title: o.value.columns.operator, dataIndex: 'operator_id', key: 'operator_id' },
+  { title: o.value.columns.version, dataIndex: 'version', key: 'version' },
+  { title: o.value.columns.active, dataIndex: 'active', key: 'active' },
+  { title: o.value.columns.manifest, dataIndex: 'manifest_complete', key: 'manifest_complete' },
+  { title: o.value.columns.capabilities, dataIndex: 'capabilities', key: 'capabilities' },
+  { title: o.value.columns.action, key: 'action' },
+])
+const signalColumns = computed(() => [
+  { title: o.value.columns.signal, dataIndex: 'name', key: 'name' },
+  { title: o.value.columns.type, dataIndex: 'value_type', key: 'value_type' },
+  { title: o.value.columns.derivation, dataIndex: 'derivation', key: 'derivation' },
+])
+const lineageColumns = computed(() => [
+  { title: o.value.columns.importEvidence, dataIndex: 'label', key: 'label' },
+  { title: o.value.columns.value, dataIndex: 'value', key: 'value' },
+])
 
 async function registerOperator() {
   operatorError.value = null
@@ -253,7 +292,7 @@ async function registerOperator() {
   try {
     await registerAnnotationOperator(props.projectId, JSON.parse(manifestJson.value))
     manifestJson.value = ''
-    operatorNotice.value = 'Operator manifest registered.'
+    operatorNotice.value = o.value.manifestRegistered
     await queryClient.invalidateQueries({ queryKey: ['annotation-operators', props.projectId] })
   } catch (error) {
     operatorError.value = error instanceof Error ? error.message : String(error)
@@ -269,7 +308,7 @@ async function confirmOperatorAction() {
   operatorError.value = null
   try {
     await setAnnotationOperatorActive(props.projectId, target.operator_id, target.version, !target.active)
-    operatorNotice.value = `${target.operator_id}@${target.version} updated.`
+    operatorNotice.value = o.value.operatorUpdated(`${target.operator_id}@${target.version}`)
     operatorAction.value = null
     await queryClient.invalidateQueries({ queryKey: ['annotation-operators', props.projectId] })
   } catch (error) {
@@ -288,7 +327,7 @@ async function confirmImport() {
     await importMotionCoreSignals(props.projectId, { ...payload, episode_index: props.episodeIndex })
     importJson.value = ''
     importOpen.value = false
-    importNotice.value = 'MotionCore signals imported.'
+    importNotice.value = o.value.signalsImported
     await queryClient.invalidateQueries({ queryKey: ['motioncore-episode', props.projectId, props.episodeIndex] })
   } catch (error) {
     importError.value = error instanceof Error ? error.message : String(error)

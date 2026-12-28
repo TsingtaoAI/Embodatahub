@@ -440,7 +440,6 @@ class McapDatasetAdapter:
                     if short_schema_name(channel.schema_name) in IMAGE_SCHEMAS
                 ]
         if images:
-            # 只登记话题名, 不做 video_keys: bag 里的图像没有对应的 mp4, 下游解码会失败。
             features["mcap.images"] = {"dtype": "uint8", "topics": images}
         return features
 

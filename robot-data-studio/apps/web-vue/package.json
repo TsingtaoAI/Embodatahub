@@ -11,23 +11,25 @@
     "build": "vue-tsc --noEmit && vite build",
     "predev": "node scripts/copy-rerun-assets.mjs",
     "prebuild": "node scripts/copy-rerun-assets.mjs",
-    "test": "vitest run --globals --environment jsdom"
+    "test": "vitest run --globals --environment jsdom",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@rerun-io/web-viewer": "0.33.1",
     "@tanstack/vue-query": "^5.92.9",
-    "antdv-next": "^1.8.5",
-    "@rerun-io/web-viewer": "0.33.1"
+    "antdv-next": "^1.8.5"
   },
   "peerDependencies": {
     "vue": "^3.5.30"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@vitejs/plugin-vue": "^6.0.0",
+    "jsdom": "^26.1.0",
     "typescript": "~5.8.3",
     "vite": "^7.3.1",
-    "vue-tsc": "^3.2.2",
     "vitest": "^3.2.3",
-    "jsdom": "^26.1.0",
-    "vue": "^3.5.30"
+    "vue": "^3.5.30",
+    "vue-tsc": "^3.2.2"
   }
 }

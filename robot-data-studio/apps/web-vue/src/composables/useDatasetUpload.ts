@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { uploadDataset, uploadFolder } from '../api'
+import { uploadDataset, uploadFolder, type DatasetUploadProvenance } from '../api'
 
 export function useDatasetUpload(onUploaded: (path: string) => void) {
   const uploading = ref(false)
@@ -7,7 +7,11 @@ export function useDatasetUpload(onUploaded: (path: string) => void) {
   const fileName = ref('')
   const error = ref<string | null>(null)
 
-  async function upload(files: FileList, folder: boolean) {
+  async function upload(
+    files: FileList,
+    folder: boolean,
+    provenance: DatasetUploadProvenance,
+  ) {
     if (files.length === 0 || uploading.value) return
     const entries = [...files]
     const name = folder ? entries[0].webkitRelativePath?.split('/')[0] || 'dataset' : entries[0].name
@@ -21,8 +25,8 @@ export function useDatasetUpload(onUploaded: (path: string) => void) {
         progress.value = value
       }
       const result = folder
-        ? await uploadFolder(entries, name, updateProgress)
-        : await uploadDataset(entries[0], updateProgress)
+        ? await uploadFolder(entries, name, provenance, updateProgress)
+        : await uploadDataset(entries[0], provenance, updateProgress)
       progress.value = 100
       onUploaded(result.path)
     } catch (error_) {

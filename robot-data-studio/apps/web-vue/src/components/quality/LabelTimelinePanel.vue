@@ -79,13 +79,13 @@
                 <dd>{{ timeline.producer_identity }}</dd>
                 <dt>{{ copy.labelTimeline.outcome }}</dt>
                 <dd>
-                    <Tag>{{ timeline.outcome.status }}</Tag>
+                    <Tag>{{ timelineStatus(timeline.outcome.status) }}</Tag>
                     {{ copy.labelTimeline.progress }}:
                     {{ formatPercent(timeline.outcome.progress) }} ·
                     {{ copy.labelTimeline.confidence }}:
                     {{ formatConfidence(timeline.outcome.confidence) }} ·
                     {{ copy.labelTimeline.limitation }}:
-                    {{ displayValue(timeline.outcome.limitation) }} ·
+                    {{ timelineLimitation(timeline.outcome.limitation) }} ·
                     {{ formatProducer(timeline.outcome.producer) }} ·
                     {{ formatEvidence(timeline.outcome.evidence) }}
                 </dd>
@@ -95,7 +95,7 @@
                     <template v-if="timeline.execution_score.value !== null">
                         ({{ timeline.execution_score.producer_name }})
                     </template>
-                    · {{ timeline.execution_score.limitation }}
+                    · {{ timelineLimitation(timeline.execution_score.limitation) }}
                 </dd>
                 <dt>{{ copy.labelTimeline.canonicalInputs }}</dt>
                 <dd>
@@ -485,6 +485,23 @@ function displayValue(value: unknown): string {
     return String(value);
 }
 
+function timelineStatus(value: string): string {
+    return props.copy.quality.timelineStatuses[
+        value as keyof typeof props.copy.quality.timelineStatuses
+    ] ?? value;
+}
+
+function timelineLimitation(value: string | null | undefined): string {
+    if (!value) return props.copy.labelTimeline.unavailable;
+    const known: Record<string, keyof typeof props.copy.quality.timelineLimitations> = {
+        'at least one required subgoal is indeterminate': 'subgoal_indeterminate',
+        'no field dictionary reference is configured for annotation production': 'field_dictionary_missing',
+        'no execution score producer: vlm provider is not enabled for this project': 'vlm_disabled',
+    };
+    const key = known[value.toLowerCase()];
+    return key ? props.copy.quality.timelineLimitations[key] : value;
+}
+
 function formatConfidence(value: number | null | undefined): string {
     if (value === null || value === undefined)
         return props.copy.labelTimeline.unavailable;
@@ -570,7 +587,13 @@ function formatProducer(producer: TimelineProducer | null | undefined): string {
         provenance?.taxonomy_version,
     ].filter(Boolean);
     const suffix = versions.length > 0 ? ` · ${versions.join(' / ')}` : '';
-    return `${producer.name} (${producer.kind})${suffix}`;
+    const name = producer.name === 'deterministic-stage'
+        ? props.copy.labelTimeline.deterministicStage
+        : producer.name;
+    const kind = producer.kind === 'deterministic'
+        ? props.copy.labelTimeline.deterministicKind
+        : producer.kind;
+    return `${name} (${kind})${suffix}`;
 }
 
 function toRow(
@@ -620,7 +643,7 @@ const subgoalRows = computed<AnnotationRow[]>(() =>
             'subgoal',
             index,
             {
-                badge: displayValue(subgoal.status),
+                badge: timelineStatus(subgoal.status),
             },
         ),
     ),
@@ -883,6 +906,14 @@ async function exportPackage() {
 }
 .table-wrap {
     overflow-x: auto;
+    min-width: 0;
+}
+.table-wrap :deep(table) { min-width: 1040px; table-layout: fixed; }
+.table-wrap :deep(th),
+.table-wrap :deep(td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: top;
 }
 small {
     display: block;

@@ -4,7 +4,7 @@
       <Segmented
         v-model:value="activeSection"
         :options="sectionOptions"
-        aria-label="Governance section"
+        :aria-label="g.sectionAria"
       />
       <Card
         size="small"
@@ -17,17 +17,17 @@
             v-if="currentStatus === 'error'"
             type="error"
             show-icon
-            :message="`Failed to load ${sectionLabel}: ${currentError}`"
+            :message="g.messages.loadFailed(sectionLabel, currentError ?? '')"
           >
             <template #action>
-              <Button size="small" @click="retrySection">Retry</Button>
+              <Button size="small" @click="retrySection">{{ g.ui.retry }}</Button>
             </template>
           </Alert>
           <Alert
             v-if="currentStatus === 'ready' && isBlocked"
             type="warning"
             show-icon
-            :message="`${sectionLabel}: some values are unavailable or blocked; no default is shown.`"
+            :message="g.messages.blocked(sectionLabel)"
           />
           <Table
             :columns="columns"
@@ -39,7 +39,7 @@
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'status'">
                 <Tag :color="statusColors[String(record.status)] ?? 'default'">
-                  {{ record.status }}
+                  {{ statusLabel(String(record.status)) }}
                 </Tag>
                 <span v-if="record.reason" class="governance-reason">
                   {{ record.reason }}
@@ -49,27 +49,27 @@
           </Table>
           <Empty
             v-if="currentStatus === 'ready' && !hasRecordedData"
-            :description="`${sectionLabel}: no data recorded`"
+            :description="g.messages.noData(sectionLabel)"
           />
           <Alert
             v-if="currentStatus === 'ready' && currentError"
             type="error"
             show-icon
-            :message="`Refresh failed: ${currentError}`"
+            :message="g.messages.refreshFailed(currentError)"
           />
           <template v-if="activeSection === 'golden'">
             <p v-if="goldenMetrics.length === 0" class="governance-hint">
-              No golden metric is recorded; formal metrics stay unavailable.
+              {{ g.ui.goldenNoMetric }}
             </p>
           </template>
           <template v-if="activeSection === 'model'">
-            <Card size="small" title="Gate configuration" class="gate-config-panel">
+            <Card size="small" :title="g.ui.gateConfiguration" class="gate-config-panel">
               <Space direction="vertical" size="small" style="width: 100%">
                 <Alert
                   v-if="gateConfigUnavailable"
                   type="warning"
                   show-icon
-                  :message="`Gate configuration is unavailable: ${gateConfigReason}`"
+                  :message="g.ui.gateConfigUnavailable(gateConfigReason)"
                 />
                 <Descriptions
                   v-if="gateConfigCurrent"
@@ -80,7 +80,7 @@
                 />
                 <Empty
                   v-else
-                  description="No gate configuration version is recorded"
+                  :description="g.ui.noGateConfigVersion"
                 />
                 <Table
                   v-if="gateConfigHistory.length > 0"
@@ -91,18 +91,18 @@
                   row-key="version"
                 />
               </Space>
-              <Card size="small" title="Same-batch model comparison">
+              <Card size="small" :title="g.ui.sameBatchComparison">
                 <Space direction="vertical" size="small" style="width: 100%">
                   <Input
                     v-model:value="comparisonRunIdsText"
-                    aria-label="Comparison run ids"
-                    placeholder="run-id-1, run-id-2"
+                    :aria-label="g.ui.comparisonRunIds"
+                    :placeholder="g.ui.runIdPlaceholder"
                   />
                   <Button size="small" :loading="comparisonLoading" @click="loadComparison">
-                    Load comparison
+                    {{ g.ui.loadComparison }}
                   </Button>
                   <Button size="small" :disabled="busy" @click="runMultiModelAction">
-                    Run models on shared batch
+                    {{ g.ui.runModelsOnSharedBatch }}
                   </Button>
                   <Alert v-if="comparisonError" type="error" :title="comparisonError" />
                   <Descriptions
@@ -126,7 +126,7 @@
                     bordered
                     :column="1"
                     :items="multiModelSummaryItems"
-                    title="Multi-model execution"
+                    :title="g.ui.multiModelExecution"
                   />
                   <Table
                     v-if="multiModelRows.length"
@@ -147,36 +147,36 @@
                   <Alert
                     v-if="comparisonResult && !Array.isArray(comparisonResult.failures)"
                     type="warning"
-                    title="Per-model failure and metric details were not returned by the comparison API"
+                    :title="g.ui.perModelFailureWarning"
                   />
                   <Alert
                     v-if="comparisonResult && !comparisonRows.length"
                     type="warning"
-                    title="Per-model versions or costs were not returned by the comparison API"
+                    :title="g.ui.perModelVersionWarning"
                   />
                 </Space>
               </Card>
             </Card>
-            <Card size="small" title="Model result diff" class="model-diff-panel">
+            <Card size="small" :title="g.ui.modelResultDiff" class="model-diff-panel">
               <Space direction="vertical" size="small" style="width: 100%">
                 <div v-if="modelRuns.length === 0" class="governance-hint">
-                  No recorded model run is available for diff.
+                  {{ g.ui.noModelRunForDiff }}
                 </div>
                 <template v-else>
                   <div class="governance-field diff-from">
-                    <span>From run</span>
+                    <span>{{ g.ui.fromRun }}</span>
                     <RadioGroup
                       v-model:value="diffFrom"
                       :options="modelRunOptions"
-                      aria-label="Diff from run"
+                      :aria-label="g.ui.diffFromRun"
                     />
                   </div>
                   <div class="governance-field diff-to">
-                    <span>To run</span>
+                    <span>{{ g.ui.toRun }}</span>
                     <RadioGroup
                       v-model:value="diffTo"
                       :options="modelRunOptions"
-                      aria-label="Diff to run"
+                      :aria-label="g.ui.diffToRun"
                     />
                   </div>
                   <Button
@@ -185,20 +185,20 @@
                     :disabled="!diffFrom || !diffTo"
                     @click="loadDiff"
                   >
-                    View diff
+                    {{ g.ui.viewDiff }}
                   </Button>
                   <Alert
                     v-if="diffError"
                     type="error"
                     show-icon
-                    :message="`Diff unavailable: ${diffError}`"
+                    :message="g.messages.diffUnavailable(diffError)"
                   />
                   <template v-if="diffResult">
                     <Alert
                       v-if="diffResult.status !== 'recorded'"
                       type="warning"
                       show-icon
-                      :message="`Diff status: ${diffResult.status}${diffResult.reason ? ` — ${diffResult.reason}` : ''}`"
+                      :message="g.messages.diffStatus(diffResult.status, diffResult.reason ? ` — ${diffResult.reason}` : '')"
                     />
                     <Descriptions
                       v-if="diffSourcesItems.length"
@@ -206,28 +206,28 @@
                       bordered
                       :column="1"
                       :items="diffSourcesItems"
-                      title="Version sources"
+                      :title="g.ui.versionSources"
                     />
                     <p>
-                      Added:
+                      {{ g.ui.added }}
                       <Tag v-for="item in diffResult.added" :key="`added-${item}`" color="green">
                         {{ item }}
                       </Tag>
-                      <span v-if="diffResult.added.length === 0">none</span>
+                      <span v-if="diffResult.added.length === 0">{{ g.ui.none }}</span>
                     </p>
                     <p>
-                      Removed:
+                      {{ g.ui.removed }}
                       <Tag v-for="item in diffResult.removed" :key="`removed-${item}`" color="red">
                         {{ item }}
                       </Tag>
-                      <span v-if="diffResult.removed.length === 0">none</span>
+                      <span v-if="diffResult.removed.length === 0">{{ g.ui.none }}</span>
                     </p>
                     <p>
-                      Unchanged:
+                      {{ g.ui.unchanged }}
                       <Tag v-for="item in diffResult.unchanged" :key="`unchanged-${item}`">
                         {{ item }}
                       </Tag>
-                      <span v-if="diffResult.unchanged.length === 0">none</span>
+                      <span v-if="diffResult.unchanged.length === 0">{{ g.ui.none }}</span>
                     </p>
                     <Table
                       v-if="diffResult.changed.length > 0"
@@ -237,7 +237,7 @@
                       :data-source="diffRows"
                       row-key="key"
                     />
-                    <p v-else class="governance-hint">No changed item.</p>
+                    <p v-else class="governance-hint">{{ g.ui.noChangedItem }}</p>
                   </template>
                 </template>
               </Space>
@@ -252,7 +252,7 @@
               :data-source="reviewQueueItems"
               row-key="item_id"
             >
-              <template #title>Review queue items</template>
+              <template #title>{{ g.ui.reviewQueueItems }}</template>
             </Table>
           </template>
           <template v-if="activeSection === 'multimodal'">
@@ -262,7 +262,7 @@
               size="small"
               :column="1"
               :items="multimodalItems"
-              title="Multimodal evidence state"
+              :title="g.ui.multimodalEvidenceState"
             />
           </template>
         </Space>
@@ -276,11 +276,11 @@
       >
         <Space direction="vertical" size="small" style="width: 100%">
           <div class="governance-field">
-            <span>Action reason</span>
+            <span>{{ g.ui.actionReason }}</span>
             <Input
               v-model:value="form.reason"
-              aria-label="Action reason"
-              placeholder="Required reason recorded in the server audit"
+              :aria-label="g.ui.actionReason"
+              :placeholder="g.ui.actionReasonPlaceholder"
             />
           </div>
           <Alert v-if="formError" type="error" show-icon :message="formError" />
@@ -288,167 +288,179 @@
             v-if="failedAction && !pendingConfirmation"
             type="error"
             show-icon
-            :message="`Action failed: ${failedAction}`"
+            :message="g.messages.actionFailed(failedAction)"
           />
 
           <template v-if="activeSection === 'review'">
-            <Card size="small" title="Arbitration">
+            <Card size="small" :title="g.ui.arbitration">
               <Space direction="vertical" size="small" style="width: 100%">
                 <div class="governance-field">
-                  <span>Reviews JSON</span>
+                  <span>{{ g.ui.reviewsJson }}</span>
                   <TextArea
                     v-model:value="form.arbitrationReviews"
-                    aria-label="Arbitration reviews"
+                    :aria-label="g.ui.arbitrationReviews"
                     :rows="3"
                     placeholder='[{"reviewer":"alice","conclusion":"approve","basis_event_ids":[],"at":"2026-01-01T00:00:00Z"}]'
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="openArbitrationAction">
-                  Open arbitration
+                  {{ g.ui.openArbitration }}
                 </Button>
                 <div class="governance-field">
-                  <span>Final conclusion</span>
+                  <span>{{ g.ui.finalConclusion }}</span>
                   <RadioGroup
                     v-model:value="form.finalConclusion"
                     :options="conclusionOptions"
-                    aria-label="Final conclusion"
+                    :aria-label="g.ui.finalConclusion"
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="concludeArbitrationAction">
-                  Conclude arbitration
+                  {{ g.ui.concludeArbitration }}
                 </Button>
               </Space>
             </Card>
-            <Card size="small" title="Manual review queue">
+            <Card size="small" :title="g.ui.manualReviewQueue">
               <Space direction="vertical" size="small" style="width: 100%">
                 <div class="governance-field">
-                  <span>Selection reason</span>
+                  <span>{{ g.ui.selectionReason }}</span>
                   <Input
                     v-model:value="form.queueSelectionReason"
-                    aria-label="Queue selection reason"
+                    :aria-label="g.ui.queueSelectionReason"
                   />
                 </div>
                 <div class="governance-field">
-                  <span>Assignee</span>
-                  <Input v-model:value="form.queueAssignee" aria-label="Queue assignee" />
+                  <span>{{ g.ui.assignee }}</span>
+                  <Input
+                    v-model:value="form.queueAssignee"
+                    :aria-label="g.ui.queueAssignee"
+                  />
                 </div>
                 <div class="governance-field">
-                  <span>Item id (optional)</span>
-                  <Input v-model:value="form.queueItemId" aria-label="Queue item id" />
+                  <span>{{ g.ui.itemIdOptional }}</span>
+                  <Input v-model:value="form.queueItemId" :aria-label="g.ui.queueItemId" />
                 </div>
                 <Button size="small" :disabled="busy" @click="createQueueItemAction">
-                  Create queue item
+                  {{ g.ui.createQueueItem }}
                 </Button>
                 <div class="governance-field">
-                  <span>Transition item id</span>
+                  <span>{{ g.ui.transitionItemId }}</span>
                   <Input
                     v-model:value="form.queueTransitionItemId"
-                    aria-label="Transition item id"
+                    :aria-label="g.ui.transitionItemId"
                   />
                 </div>
                 <div class="governance-field">
-                  <span>Transition status</span>
+                  <span>{{ g.ui.transitionStatus }}</span>
                   <RadioGroup
                     v-model:value="form.queueStatus"
                     :options="queueStatusOptions"
-                    aria-label="Transition status"
+                    :aria-label="g.ui.transitionStatus"
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="transitionQueueAction">
-                  Transition review item
+                  {{ g.ui.transitionReviewItem }}
                 </Button>
               </Space>
             </Card>
-            <Card size="small" title="Review sampling">
+            <Card size="small" :title="g.ui.reviewSampling">
               <Space direction="vertical" size="small" style="width: 100%">
                 <div class="governance-field">
-                  <span>Sampling version</span>
-                  <Input v-model:value="form.samplingVersion" aria-label="Sampling version" />
-                </div>
-                <div class="governance-field">
-                  <span>Sampling ratio</span>
-                  <Input v-model:value="form.samplingRatio" aria-label="Sampling ratio" />
-                </div>
-                <div class="governance-field">
-                  <span>Minimum sample</span>
+                  <span>{{ g.ui.samplingVersion }}</span>
                   <Input
-                    v-model:value="form.samplingMinimumSample"
-                    aria-label="Sampling minimum sample"
+                    v-model:value="form.samplingVersion"
+                    :aria-label="g.ui.samplingVersion"
                   />
                 </div>
                 <div class="governance-field">
-                  <span>Month boundary day</span>
+                  <span>{{ g.ui.samplingRatio }}</span>
+                  <Input
+                    v-model:value="form.samplingRatio"
+                    :aria-label="g.ui.samplingRatio"
+                  />
+                </div>
+                <div class="governance-field">
+                  <span>{{ g.ui.minimumSample }}</span>
+                  <Input
+                    v-model:value="form.samplingMinimumSample"
+                    :aria-label="g.ui.samplingMinimumSample"
+                  />
+                </div>
+                <div class="governance-field">
+                  <span>{{ g.ui.monthBoundaryDay }}</span>
                   <Input
                     v-model:value="form.samplingBoundaryDay"
-                    aria-label="Sampling boundary day"
+                    :aria-label="g.ui.samplingBoundaryDay"
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="saveSamplingVersionAction">
-                  Save sampling version
+                  {{ g.ui.saveSamplingVersion }}
                 </Button>
                 <div class="governance-field">
-                  <span>Rollback sampling version</span>
+                  <span>{{ g.ui.rollbackSamplingVersion }}</span>
                   <Input
                     v-model:value="form.samplingRollbackVersion"
-                    aria-label="Rollback sampling version"
+                    :aria-label="g.ui.rollbackSamplingVersion"
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="rollbackSamplingAction">
-                  Rollback sampling
+                  {{ g.ui.rollbackSampling }}
                 </Button>
               </Space>
             </Card>
           </template>
 
           <template v-if="activeSection === 'model'">
-            <Card size="small" title="Gate configuration changes">
+            <Card size="small" :title="g.ui.gateConfigChanges">
               <Space direction="vertical" size="small" style="width: 100%">
                 <div class="governance-field">
-                  <span>New gate config version</span>
+                  <span>{{ g.ui.newGateConfigVersion }}</span>
                   <Input
                     v-model:value="form.gateConfigVersion"
-                    aria-label="Gate config version"
+                    :aria-label="g.ui.gateConfigVersion"
                   />
                 </div>
                 <div class="governance-field">
-                  <span>Thresholds JSON</span>
+                  <span>{{ g.ui.thresholdsJson }}</span>
                   <TextArea
                     v-model:value="form.gateConfigThresholds"
-                    aria-label="Gate config thresholds"
+                    :aria-label="g.ui.gateConfigThresholds"
                     :rows="2"
                     placeholder='{"subgoal_agreement": 0.9}'
                   />
                 </div>
                 <div class="governance-field">
-                  <span>Review types (comma separated)</span>
+                  <span>{{ g.ui.reviewTypesCommaSeparated }}</span>
                   <Input
                     v-model:value="form.gateConfigReviewTypes"
-                    aria-label="Gate config review types"
+                    :aria-label="g.ui.gateConfigReviewTypes"
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="saveGateConfigAction">
-                  Save gate config
+                  {{ g.ui.saveGateConfig }}
                 </Button>
                 <div class="governance-field">
-                  <span>Rollback gate config version</span>
+                  <span>{{ g.ui.rollbackGateConfigVersion }}</span>
                   <Input
                     v-model:value="form.gateConfigRollbackVersion"
-                    aria-label="Rollback gate config version"
+                    :aria-label="g.ui.rollbackGateConfigVersion"
                   />
                 </div>
                 <Button size="small" :disabled="busy" @click="rollbackGateConfigAction">
-                  Rollback gate config
+                  {{ g.ui.rollbackGateConfig }}
                 </Button>
               </Space>
             </Card>
-            <Card size="small" title="Model lifecycle and gate">
+            <Card size="small" :title="g.ui.modelLifecycleAndGate">
               <Space direction="vertical" size="small" style="width: 100%">
                 <div class="governance-field">
-                  <span>Rerun source run</span>
-                  <Input v-model:value="form.rerunSource" aria-label="Rerun source run" />
+                  <span>{{ g.ui.rerunSourceRun }}</span>
+                  <Input
+                    v-model:value="form.rerunSource"
+                    :aria-label="g.ui.rerunSourceRun"
+                  />
                 </div>
                 <Button size="small" :disabled="busy" @click="rerunModelAction">
-                  Rerun version
+                  {{ g.ui.rerunVersion }}
                 </Button>
                 <Descriptions
                   v-if="rerunResult"
@@ -456,48 +468,57 @@
                   bordered
                   :column="1"
                   :items="rerunResultItems"
-                  title="Recorded rerun response"
+                  :title="g.ui.recordedRerunResponse"
                 />
-                  <Alert
-                    v-if="rerunResult && String(asRecord(rerunResult.run)?.cost_basis ?? '').includes('no execution cost')"
-                    type="warning"
-                    title="Rerun was recorded without a new execution or measured cost"
-                  />
+                <Alert
+                  v-if="rerunResult && String(asRecord(rerunResult.run)?.cost_basis ?? '').includes('no execution cost')"
+                  type="warning"
+                  :title="g.ui.rerunNoCostWarning"
+                />
                 <div class="governance-field">
-                  <span>Register model</span>
-                  <Input v-model:value="form.registerModel" aria-label="Register model" />
+                  <span>{{ g.ui.registerModel }}</span>
+                  <Input v-model:value="form.registerModel" :aria-label="g.ui.registerModel" />
                 </div>
                 <div class="governance-field">
-                  <span>Register version</span>
-                  <Input v-model:value="form.registerVersion" aria-label="Register version" />
+                  <span>{{ g.ui.registerVersion }}</span>
+                  <Input
+                    v-model:value="form.registerVersion"
+                    :aria-label="g.ui.registerVersion"
+                  />
                 </div>
                 <Button size="small" :disabled="busy" @click="registerModelAction">
-                  Register model version
+                  {{ g.ui.registerModelVersion }}
                 </Button>
                 <div class="governance-field">
-                  <span>Deprecate model</span>
-                  <Input v-model:value="form.modelId" aria-label="Model id" />
+                  <span>{{ g.ui.deprecateModel }}</span>
+                  <Input v-model:value="form.modelId" :aria-label="g.ui.modelId" />
                 </div>
                 <div class="governance-field">
-                  <span>Model version</span>
-                  <Input v-model:value="form.modelVersion" aria-label="Model version" />
+                  <span>{{ g.ui.modelVersion }}</span>
+                  <Input v-model:value="form.modelVersion" :aria-label="g.ui.modelVersion" />
                 </div>
                 <Button size="small" :disabled="busy" @click="deprecateModelAction">
-                  Deprecate version
+                  {{ g.ui.deprecateVersion }}
                 </Button>
                 <Button size="small" :disabled="busy" @click="rollbackModelAction">
-                  Rollback model
+                  {{ g.ui.rollbackModel }}
                 </Button>
                 <div class="governance-field">
-                  <span>Baseline run</span>
-                  <Input v-model:value="form.gateBaselineRun" aria-label="Gate baseline run" />
+                  <span>{{ g.ui.baselineRun }}</span>
+                  <Input
+                    v-model:value="form.gateBaselineRun"
+                    :aria-label="g.ui.gateBaselineRun"
+                  />
                 </div>
                 <div class="governance-field">
-                  <span>Candidate run</span>
-                  <Input v-model:value="form.gateCandidateRun" aria-label="Gate candidate run" />
+                  <span>{{ g.ui.candidateRun }}</span>
+                  <Input
+                    v-model:value="form.gateCandidateRun"
+                    :aria-label="g.ui.gateCandidateRun"
+                  />
                 </div>
                 <Button size="small" :disabled="busy" @click="evaluateGateAction">
-                  Evaluate gate
+                  {{ g.ui.evaluateGate }}
                 </Button>
               </Space>
             </Card>
@@ -507,10 +528,10 @@
             <Space direction="vertical" size="small" style="width: 100%">
               <Space>
                 <Button size="small" :loading="batchDetailLoading" @click="loadBatchDetail">
-                  Load batch detail
+                  {{ g.ui.loadBatchDetail }}
                 </Button>
                 <Button size="small" :disabled="!batchDetail" @click="loadBatchDetail">
-                  Refresh progress
+                  {{ g.ui.refreshProgress }}
                 </Button>
               </Space>
               <Alert v-if="batchDetailError" type="error" :title="batchDetailError" />
@@ -529,55 +550,61 @@
               />
             </Space>
             <div class="governance-field">
-              <span>Batch job id</span>
-              <Input v-model:value="form.batchJobId" aria-label="Batch job id" />
+              <span>{{ g.ui.batchJobId }}</span>
+              <Input v-model:value="form.batchJobId" :aria-label="g.ui.batchJobId" />
             </div>
             <div class="governance-field">
-              <span>Episode ids (comma separated)</span>
-              <Input v-model:value="form.batchEpisodeIds" aria-label="Batch episode ids" />
+              <span>{{ g.ui.batchEpisodeIds }}</span>
+              <Input
+                v-model:value="form.batchEpisodeIds"
+                :aria-label="g.ui.batchEpisodeIds"
+              />
             </div>
             <div class="governance-field">
-              <span>Config version</span>
-              <Input v-model:value="form.batchConfigVersion" aria-label="Batch config version" />
+              <span>{{ g.ui.batchConfigVersion }}</span>
+              <Input
+                v-model:value="form.batchConfigVersion"
+                :aria-label="g.ui.batchConfigVersion"
+              />
             </div>
             <div class="governance-field">
-              <span>Accepted estimate</span>
+              <span>{{ g.ui.acceptedEstimate }}</span>
               <Input
                 v-model:value="form.batchAcceptedEstimate"
-                aria-label="Batch accepted estimate"
+                :aria-label="g.ui.batchAcceptedEstimate"
               />
             </div>
             <Space wrap>
               <Button size="small" :disabled="busy" @click="createBatchJobAction">
-                Create batch job
+                {{ g.ui.createBatchJob }}
               </Button>
               <Button size="small" :disabled="busy" @click="resumeBatchJobAction">
-                Resume batch
+                {{ g.ui.resumeBatch }}
               </Button>
               <Button size="small" :disabled="busy" @click="continueBatchJobAction">
-                Continue batch
+                {{ g.ui.continueBatch }}
               </Button>
               <Button size="small" danger :disabled="busy" @click="cancelBatchJobAction">
-                Cancel batch
+                {{ g.ui.cancelBatch }}
               </Button>
             </Space>
           </template>
 
           <template v-if="activeSection === 'delivery'">
             <div class="governance-field">
-              <span>Authorization grade</span>
+              <span>{{ g.ui.authorizationGrade }}</span>
               <RadioGroup
                 v-model:value="form.deliveryGrade"
                 :options="gradeOptions"
-                aria-label="Authorization grade"
+                :aria-label="g.ui.authorizationGrade"
               />
             </div>
             <Space wrap>
               <Button size="small" :disabled="busy" @click="changeAuthorizationAction">
-                Change authorization
+                {{ g.ui.changeAuthorization }}
               </Button>
               <Button size="small" :disabled="busy" @click="assemblePackageAction">
-                Assemble package
+                {{ g.ui.assemblePackage }}
               </Button>
             </Space>
           </template>
@@ -593,15 +620,15 @@
         row-key="auditKey"
         class="governance-audits"
       >
-        <template #title>Server audit</template>
+        <template #title>{{ g.ui.serverAudit }}</template>
       </Table>
     </Space>
 
     <Modal
       :open="pendingConfirmation !== null"
-      :title="`Confirm ${pendingConfirmation?.action ?? 'action'}`"
-      :ok-text="confirmText ?? 'Confirm'"
-      :cancel-text="cancelText ?? 'Cancel'"
+      :title="confirmTitle"
+      :ok-text="confirmText ?? g.ui.confirm"
+      :cancel-text="cancelText ?? g.ui.cancel"
       :confirm-loading="submitting"
       :ok-button-props="{ disabled: submitting || pendingConfirmation === null }"
       :cancel-button-props="{ disabled: submitting }"
@@ -609,24 +636,24 @@
       @cancel="cancelConfirmation"
     >
       <Space v-if="pendingConfirmation" direction="vertical" size="small" style="width: 100%">
-        <p><strong>Action:</strong> {{ pendingConfirmation.action }}</p>
-        <p><strong>Target:</strong> {{ pendingConfirmation.target }}</p>
-        <p><strong>Summary:</strong> {{ pendingConfirmation.summary }}</p>
+        <p><strong>{{ g.ui.modalAction }}</strong> {{ pendingConfirmation.action }}</p>
+        <p><strong>{{ g.ui.modalTarget }}</strong> {{ pendingConfirmation.target }}</p>
+        <p><strong>{{ g.ui.modalSummary }}</strong> {{ pendingConfirmation.summary }}</p>
         <p>
-          <strong>Impact:</strong>
-          {{ pendingConfirmation.impact || DEFAULT_IMPACT }}
+          <strong>{{ g.ui.modalImpact }}</strong>
+          {{ pendingConfirmation.impact || g.ui.defaultImpact }}
         </p>
         <p v-if="pendingConfirmation.acceptedEstimate != null">
-          <strong>Accepted estimate:</strong> {{ pendingConfirmation.acceptedEstimate }}
+          <strong>{{ g.ui.modalAcceptedEstimate }}</strong> {{ pendingConfirmation.acceptedEstimate }}
         </p>
         <p v-if="pendingConfirmation.reason">
-          <strong>Reason:</strong> {{ pendingConfirmation.reason }}
+          <strong>{{ g.ui.modalReason }}</strong> {{ pendingConfirmation.reason }}
         </p>
         <Alert
           v-if="failedAction"
           type="error"
           show-icon
-          :message="`Action failed: ${failedAction}`"
+          :message="g.messages.actionFailed(failedAction)"
         />
       </Space>
     </Modal>
@@ -687,20 +714,22 @@ import {
   type GovernanceSection,
   type PanelRow,
 } from '../../composables/useGovernancePanels'
-
-const DEFAULT_IMPACT =
-  'The server validates the confirmation target, reason and current state before changing recorded governance.'
+import { translations, type Translation } from '../../i18n'
+import { localizeGovernanceToken } from '../../i18n/governance'
 
 const props = defineProps<{
   projectId: string | null
   episodeIndex: number | null
   confirmText?: string
   cancelText?: string
+  copy?: Translation
 }>()
 
+const copy = computed(() => props.copy ?? translations.en)
+const g = computed(() => copy.value.governance)
 const projectRef = computed(() => props.projectId)
 const episodeRef = computed(() => props.episodeIndex)
-const governance = useGovernancePanels(projectRef, episodeRef)
+const governance = useGovernancePanels(projectRef, episodeRef, copy)
 const {
   sections,
   activeSection,
@@ -716,42 +745,14 @@ const {
   confirm,
 } = governance
 
-const SECTION_LABELS: Record<GovernanceSection, string> = {
-  golden: 'Golden & fidelity',
-  model: 'Model lifecycle',
-  batch: 'Batch & GPU',
-  review: 'Review & sampling',
-  delivery: 'Delivery',
-  multimodal: 'Multimodal evidence',
-}
-
-const ACTION_LABELS: Record<string, string> = {
-  resume: 'Resume',
-  cancel: 'Cancel',
-  publish: 'Publish',
-  rollback: 'Rollback',
-  authorization_change: 'Change authorization',
-  package_assembly: 'Assemble package',
-  open_arbitration: 'Open arbitration',
-  conclude_arbitration: 'Conclude arbitration',
-  create_review_queue_item: 'Create review queue item',
-  transition_review_queue_item: 'Transition review queue item',
-  create_sampling_version: 'Create sampling version',
-  rollback_sampling_config: 'Rollback sampling configuration',
-  rerun_model_version: 'Rerun model version',
-  register_model_version: 'Register model version',
-  deprecate_model_version: 'Deprecate model version',
-  rollback_model_version: 'Rollback model version',
-  evaluate_regression_gate: 'Evaluate regression gate',
-  gate_config_update: 'Update gate configuration',
-  gate_config_rollback: 'Rollback gate configuration',
-  create_batch_job: 'Create batch job',
-  resume_batch_job: 'Resume batch job',
-  continue_batch_job: 'Continue batch job',
-  cancel_batch_job: 'Cancel batch job',
-  change_delivery_authorization: 'Change delivery authorization',
-  assemble_delivery_package: 'Assemble delivery package',
-}
+const sectionLabels = computed<Record<GovernanceSection, string>>(() => ({
+  golden: g.value.sections.golden,
+  model: g.value.sections.model,
+  batch: g.value.sections.batch,
+  review: g.value.sections.review,
+  delivery: g.value.sections.delivery,
+  multimodal: g.value.sections.multimodal,
+}))
 
 const statusColors: Record<string, string> = {
   recorded: 'green',
@@ -762,61 +763,97 @@ const statusColors: Record<string, string> = {
   indeterminate: 'orange',
 }
 
-const conclusionOptions = [
-  { label: 'approve', value: 'approve' },
-  { label: 'reject', value: 'reject' },
-]
-const queueStatusOptions = ['pending', 'in_review', 'completed', 'returned'].map((value) => ({
-  label: value,
-  value,
-}))
-const gradeOptions = [
-  { label: 'real_only', value: 'real_only' },
-  { label: 'synthetic_only', value: 'synthetic_only' },
-]
+function statusLabel(status: string): string {
+  return localizeGovernanceToken(g.value, status)
+}
 
-const sectionOptions = GOVERNANCE_SECTIONS.map((key) => ({
-  label: SECTION_LABELS[key],
-  value: key,
-}))
+const conclusionOptions = computed(() => [
+  { label: g.value.ui.concludeApprove, value: 'approve' },
+  { label: g.value.ui.concludeReject, value: 'reject' },
+])
+const queueStatusOptions = computed(() =>
+  ['pending', 'in_review', 'completed', 'returned'].map((value) => ({
+    label: localizeGovernanceToken(g.value, value),
+    value,
+  })),
+)
+const gradeOptions = computed(() => [
+  { label: g.value.ui.gradeRealOnly, value: 'real_only' },
+  { label: g.value.ui.gradeSyntheticOnly, value: 'synthetic_only' },
+])
 
-const columns = [
-  { title: 'Field', dataIndex: 'label', key: 'label' },
-  { title: 'Value', dataIndex: 'value', key: 'value' },
-  { title: 'Status', key: 'status' },
-]
+const sectionOptions = computed(() =>
+  GOVERNANCE_SECTIONS.map((key) => ({
+    label: sectionLabels.value[key],
+    value: key,
+  })),
+)
 
-const auditColumns = [
-  { title: 'Action', dataIndex: 'action', key: 'action' },
-  { title: 'Target', dataIndex: 'target', key: 'target' },
-  { title: 'Actor', dataIndex: 'actor', key: 'actor' },
-  { title: 'At', dataIndex: 'at', key: 'at' },
-  { title: 'Reason', dataIndex: 'reason', key: 'reason' },
-]
+const columns = computed(() => [
+  { title: g.value.columns.field, dataIndex: 'label', key: 'label' },
+  { title: g.value.columns.value, dataIndex: 'value', key: 'value' },
+  { title: g.value.columns.status, key: 'status' },
+])
 
-const queueColumns = [
-  { title: 'Item', dataIndex: 'item_id', key: 'item_id' },
-  { title: 'Status', dataIndex: 'status', key: 'status' },
-  { title: 'Assignee', dataIndex: 'assignee', key: 'assignee' },
-  { title: 'Selection reason', dataIndex: 'selection_reason', key: 'selection_reason' },
-]
+const auditColumns = computed(() => [
+  { title: g.value.columns.action, dataIndex: 'action', key: 'action' },
+  { title: g.value.columns.target, dataIndex: 'target', key: 'target' },
+  { title: g.value.columns.actor, dataIndex: 'actor', key: 'actor' },
+  { title: g.value.columns.at, dataIndex: 'at', key: 'at' },
+  { title: g.value.columns.reason, dataIndex: 'reason', key: 'reason' },
+])
 
-const gateConfigColumns = [
-  { title: 'Version', dataIndex: 'version', key: 'version' },
-  { title: 'Thresholds', dataIndex: 'thresholdsText', key: 'thresholdsText' },
-  { title: 'Review types', dataIndex: 'reviewTypesText', key: 'reviewTypesText' },
-]
+const queueColumns = computed(() => [
+  { title: g.value.columns.item, dataIndex: 'item_id', key: 'item_id' },
+  { title: g.value.columns.status, dataIndex: 'status', key: 'status' },
+  { title: g.value.columns.assignee, dataIndex: 'assignee', key: 'assignee' },
+  {
+    title: g.value.columns.selectionReason,
+    dataIndex: 'selection_reason',
+    key: 'selection_reason',
+  },
+])
 
-const diffColumns = [
-  { title: 'Item', dataIndex: 'item_id', key: 'item_id' },
-  { title: 'Field', dataIndex: 'field', key: 'field' },
-  { title: 'Before', dataIndex: 'beforeText', key: 'beforeText' },
-  { title: 'After', dataIndex: 'afterText', key: 'afterText' },
-  { title: 'Before evidence', dataIndex: 'beforeEvidenceText', key: 'beforeEvidenceText' },
-  { title: 'After evidence', dataIndex: 'afterEvidenceText', key: 'afterEvidenceText' },
-  { title: 'Before binding', dataIndex: 'beforeBindingText', key: 'beforeBindingText' },
-  { title: 'After binding', dataIndex: 'afterBindingText', key: 'afterBindingText' },
-]
+const gateConfigColumns = computed(() => [
+  { title: g.value.columns.version, dataIndex: 'version', key: 'version' },
+  {
+    title: g.value.columns.thresholds,
+    dataIndex: 'thresholdsText',
+    key: 'thresholdsText',
+  },
+  {
+    title: g.value.columns.reviewTypes,
+    dataIndex: 'reviewTypesText',
+    key: 'reviewTypesText',
+  },
+])
+
+const diffColumns = computed(() => [
+  { title: g.value.columns.item, dataIndex: 'item_id', key: 'item_id' },
+  { title: g.value.columns.field, dataIndex: 'field', key: 'field' },
+  { title: g.value.columns.before, dataIndex: 'beforeText', key: 'beforeText' },
+  { title: g.value.columns.after, dataIndex: 'afterText', key: 'afterText' },
+  {
+    title: g.value.columns.beforeEvidence,
+    dataIndex: 'beforeEvidenceText',
+    key: 'beforeEvidenceText',
+  },
+  {
+    title: g.value.columns.afterEvidence,
+    dataIndex: 'afterEvidenceText',
+    key: 'afterEvidenceText',
+  },
+  {
+    title: g.value.columns.beforeBinding,
+    dataIndex: 'beforeBindingText',
+    key: 'beforeBindingText',
+  },
+  {
+    title: g.value.columns.afterBinding,
+    dataIndex: 'afterBindingText',
+    key: 'afterBindingText',
+  },
+])
 
 const form = reactive({
   reason: '',
@@ -896,29 +933,71 @@ const batchProgressText = computed(() => {
   const pending = Array.isArray(batchDetail.value?.pending_episode_ids)
     ? batchDetail.value.pending_episode_ids.length
     : 0
-  return `${completed}/${total} completed · ${pending} pending`
+  return g.value.messages.batchProgress(completed, total, pending)
 })
 const batchDetailItems = computed(() => {
   const job = asRecord(batchDetail.value?.job) ?? {}
   return [
-    { key: 'job', label: 'Job', content: textValue(batchDetail.value?.job_id ?? job.job_id) },
-    { key: 'state', label: 'State', content: textValue(job.status ?? batchDetail.value?.status) },
-    { key: 'mode', label: 'Executor mode', content: textValue(batchDetail.value?.executor_state ?? job.executor_mode) },
-    { key: 'cost', label: 'Cost total', content: pretty(batchDetail.value?.cost_total) },
-    { key: 'executor', label: 'Execution boundary', content: pretty(batchDetail.value?.execution_boundary) },
-    { key: 'budget', label: 'Budget reason', content: pretty(batchDetail.value?.budget_pause) },
-    { key: 'gpu', label: 'GPU admission', content: pretty(batchDetail.value?.gpu_decision) },
+    {
+      key: 'job',
+      label: g.value.batchDetail.job,
+      content: textValue(batchDetail.value?.job_id ?? job.job_id),
+    },
+    {
+      key: 'state',
+      label: g.value.batchDetail.state,
+      content: localizeGovernanceToken(
+        g.value,
+        textValue(job.status ?? batchDetail.value?.status),
+      ),
+    },
+    {
+      key: 'mode',
+      label: g.value.batchDetail.executorMode,
+      content: localizeGovernanceToken(
+        g.value,
+        textValue(batchDetail.value?.executor_state ?? job.executor_mode),
+      ),
+    },
+    {
+      key: 'cost',
+      label: g.value.batchDetail.costTotal,
+      content: pretty(batchDetail.value?.cost_total),
+    },
+    {
+      key: 'executor',
+      label: g.value.batchDetail.executionBoundary,
+      content: pretty(batchDetail.value?.execution_boundary),
+    },
+    {
+      key: 'budget',
+      label: g.value.batchDetail.budgetReason,
+      content: pretty(batchDetail.value?.budget_pause),
+    },
+    {
+      key: 'gpu',
+      label: g.value.batchDetail.gpuAdmission,
+      content: pretty(batchDetail.value?.gpu_decision),
+    },
   ]
 })
-const batchRecordColumns = [
-  { title: 'Episode', dataIndex: 'episode_id', key: 'episode_id' },
-  { title: 'Status', dataIndex: 'status', key: 'status' },
-  { title: 'Mode', dataIndex: 'executor_mode', key: 'executor_mode' },
-  { title: 'Attempts', dataIndex: 'attempt', key: 'attempt' },
-  { title: 'Failure stage', dataIndex: 'failure_stage', key: 'failure_stage' },
-  { title: 'Cost', dataIndex: 'cost', key: 'cost' },
-  { title: 'Error context', dataIndex: 'error', key: 'error' },
-]
+const batchRecordColumns = computed(() => [
+  { title: g.value.columns.episode, dataIndex: 'episode_id', key: 'episode_id' },
+  { title: g.value.columns.status, dataIndex: 'status', key: 'status' },
+  { title: g.value.columns.mode, dataIndex: 'executor_mode', key: 'executor_mode' },
+  { title: g.value.columns.attempts, dataIndex: 'attempt', key: 'attempt' },
+  {
+    title: g.value.columns.failureStage,
+    dataIndex: 'failure_stage',
+    key: 'failure_stage',
+  },
+  { title: g.value.columns.cost, dataIndex: 'cost', key: 'cost' },
+  {
+    title: g.value.columns.errorContext,
+    dataIndex: 'error',
+    key: 'error',
+  },
+])
 const rerunResultItems = computed(() =>
   Object.entries(rerunResult.value ?? {}).map(([key, value]) => ({
     key,
@@ -944,29 +1023,48 @@ const comparisonRows = computed(() => {
   })
 })
 const comparisonSummaryItems = computed(() => [
-  { key: 'status', label: 'Status', content: pretty(comparisonResult.value?.status) },
-  { key: 'agreement', label: 'Agreement', content: pretty(comparisonResult.value?.agreement) },
-  { key: 'compared', label: 'Compared items', content: pretty(comparisonResult.value?.compared_items) },
-  { key: 'differences', label: 'Differences', content: pretty(comparisonResult.value?.difference_count) },
+  {
+    key: 'status',
+    label: g.value.comparisonSummary.status,
+    content: localizeGovernanceToken(
+      g.value,
+      textValue(comparisonResult.value?.status),
+    ),
+  },
+  {
+    key: 'agreement',
+    label: g.value.comparisonSummary.agreement,
+    content: pretty(comparisonResult.value?.agreement),
+  },
+  {
+    key: 'compared',
+    label: g.value.comparisonSummary.comparedItems,
+    content: pretty(comparisonResult.value?.compared_items),
+  },
+  {
+    key: 'differences',
+    label: g.value.comparisonSummary.differences,
+    content: pretty(comparisonResult.value?.difference_count),
+  },
 ])
-const comparisonColumns = [
-  { title: 'Model', dataIndex: 'model', key: 'model' },
-  { title: 'Version', dataIndex: 'version', key: 'version' },
-  { title: 'Result run', dataIndex: 'run_id', key: 'run_id' },
-  { title: 'Cost', dataIndex: 'cost', key: 'cost' },
-]
+const comparisonColumns = computed(() => [
+  { title: g.value.columns.model, dataIndex: 'model', key: 'model' },
+  { title: g.value.columns.version, dataIndex: 'version', key: 'version' },
+  { title: g.value.columns.resultRun, dataIndex: 'run_id', key: 'run_id' },
+  { title: g.value.columns.cost, dataIndex: 'cost', key: 'cost' },
+])
 const comparisonDifferences = computed(() => {
   const differences = comparisonResult.value?.differences
   return Array.isArray(differences)
     ? differences.map((item, index) => ({ ...(asRecord(item) ?? {}), key: `difference-${index}` }))
     : []
 })
-const comparisonDifferenceColumns = [
-  { title: 'Episode / item', dataIndex: 'item_id', key: 'item_id' },
-  { title: 'Field', dataIndex: 'field', key: 'field' },
-  { title: 'Before', dataIndex: 'before', key: 'before' },
-  { title: 'After', dataIndex: 'after', key: 'after' },
-]
+const comparisonDifferenceColumns = computed(() => [
+  { title: g.value.columns.episodeOrItem, dataIndex: 'item_id', key: 'item_id' },
+  { title: g.value.columns.field, dataIndex: 'field', key: 'field' },
+  { title: g.value.columns.before, dataIndex: 'before', key: 'before' },
+  { title: g.value.columns.after, dataIndex: 'after', key: 'after' },
+])
 const multiModelRows = computed(() => {
   const results = multiModelResult.value?.model_results
   return Array.isArray(results)
@@ -976,7 +1074,7 @@ const multiModelRows = computed(() => {
         return {
           ...result,
           key: `${textValue(result.source_run_id)}-${index}`,
-          run_id: textValue(result.run_id, 'not recorded'),
+          run_id: textValue(result.run_id, g.value.generated.notRecordedLower),
           model: textValue(binding.model),
           version: textValue(binding.model_version),
           metrics: pretty(result.metrics),
@@ -988,22 +1086,38 @@ const multiModelRows = computed(() => {
 const multiModelSummaryItems = computed(() => {
   const snapshot = asRecord(multiModelResult.value?.input_snapshot)
   return [
-    { key: 'snapshot', label: 'Shared input snapshot', content: textValue(snapshot?.snapshot_id) },
-    { key: 'episodes', label: 'Episodes', content: pretty(snapshot?.episode_ids) },
-    { key: 'comparison', label: 'Comparison', content: pretty(multiModelResult.value?.comparison) },
+    {
+      key: 'snapshot',
+      label: g.value.multiModelSummary.snapshot,
+      content: textValue(snapshot?.snapshot_id),
+    },
+    {
+      key: 'episodes',
+      label: g.value.multiModelSummary.episodes,
+      content: pretty(snapshot?.episode_ids),
+    },
+    {
+      key: 'comparison',
+      label: g.value.multiModelSummary.comparison,
+      content: pretty(multiModelResult.value?.comparison),
+    },
   ]
 })
-const multiModelColumns = [
-  { title: 'Model', dataIndex: 'model', key: 'model' },
-  { title: 'Version', dataIndex: 'version', key: 'version' },
-  { title: 'Result run', dataIndex: 'run_id', key: 'run_id' },
-  { title: 'Status', dataIndex: 'status', key: 'status' },
-  { title: 'Metrics', dataIndex: 'metrics', key: 'metrics' },
-  { title: 'Cost', dataIndex: 'cost', key: 'cost' },
-  { title: 'Failure details', dataIndex: 'errors', key: 'errors' },
-]
+const multiModelColumns = computed(() => [
+  { title: g.value.columns.model, dataIndex: 'model', key: 'model' },
+  { title: g.value.columns.version, dataIndex: 'version', key: 'version' },
+  { title: g.value.columns.resultRun, dataIndex: 'run_id', key: 'run_id' },
+  { title: g.value.columns.status, dataIndex: 'status', key: 'status' },
+  { title: g.value.columns.metrics, dataIndex: 'metrics', key: 'metrics' },
+  { title: g.value.columns.cost, dataIndex: 'cost', key: 'cost' },
+  {
+    title: g.value.columns.failureDetails,
+    dataIndex: 'errors',
+    key: 'errors',
+  },
+])
 
-const sectionLabel = computed(() => SECTION_LABELS[activeSection.value])
+const sectionLabel = computed(() => sectionLabels.value[activeSection.value])
 const currentState = computed(() => sections[activeSection.value])
 const currentStatus = computed(() => currentState.value.status)
 const currentError = computed(() => currentState.value.error)
@@ -1028,7 +1142,12 @@ const busy = computed(
 const actionSection = computed(() =>
   ['review', 'model', 'batch', 'delivery'].includes(activeSection.value),
 )
-const actionTitle = computed(() => `${sectionLabel.value} actions`)
+const actionTitle = computed(() => g.value.ui.actionsTitle(sectionLabel.value))
+const confirmTitle = computed(() =>
+  g.value.ui.confirmTitle(
+    pendingConfirmation.value?.action ?? g.value.ui.confirmActionFallback,
+  ),
+)
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -1036,8 +1155,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
+function unavailableText(): string {
+  return localizeGovernanceToken(g.value, 'unavailable')
+}
+
 function pretty(value: unknown): string {
-  if (value === null || value === undefined) return 'unavailable'
+  if (value === null || value === undefined) return unavailableText()
   if (typeof value === 'string') return value
   try {
     return JSON.stringify(value)
@@ -1046,8 +1169,10 @@ function pretty(value: unknown): string {
   }
 }
 
-function textValue(value: unknown, fallback = 'unavailable'): string {
-  return typeof value === 'string' && value.trim() ? value : fallback
+function textValue(value: unknown, fallback?: string): string {
+  return typeof value === 'string' && value.trim()
+    ? value
+    : fallback ?? unavailableText()
 }
 
 async function loadComparison() {
@@ -1069,7 +1194,7 @@ async function loadBatchDetail() {
   const projectId = props.projectId
   const jobId = form.batchJobId.trim()
   if (!projectId || !jobId) {
-    batchDetailError.value = 'Enter a batch job id first.'
+    batchDetailError.value = g.value.validation.batchDetailJobIdRequired
     return
   }
   batchDetailLoading.value = true
@@ -1098,8 +1223,8 @@ const modelRuns = computed<Array<Record<string, unknown>>>(() => {
 })
 const modelRunOptions = computed(() =>
   modelRuns.value.map((run) => ({
-    label: textValue(run.run_id, 'unknown'),
-    value: textValue(run.run_id, 'unknown'),
+    label: textValue(run.run_id, g.value.ui.unknown),
+    value: textValue(run.run_id, g.value.ui.unknown),
   })),
 )
 
@@ -1123,7 +1248,7 @@ const gateConfigUnavailable = computed(
   () => gateConfig.value?.status === 'unavailable',
 )
 const gateConfigReason = computed(() =>
-  textValue(gateConfig.value?.reason, 'no reason recorded'),
+  textValue(gateConfig.value?.reason, g.value.generated.noReasonRecorded),
 )
 const gateConfigHistory = computed(() => {
   const history = gateConfig.value?.history
@@ -1142,20 +1267,35 @@ const gateConfigItems = computed<DescriptionsItemType[]>(() => {
   const current = gateConfigCurrent.value
   if (!current) return []
   return [
-    { key: 'status', label: 'Status', content: textValue(gateConfig.value?.status) },
-    { key: 'version', label: 'Current version', content: textValue(current.version) },
-    { key: 'thresholds', label: 'Thresholds', content: pretty(current.thresholds) },
+    {
+      key: 'status',
+      label: g.value.columns.status,
+      content: localizeGovernanceToken(
+        g.value,
+        textValue(gateConfig.value?.status),
+      ),
+    },
+    {
+      key: 'version',
+      label: g.value.ui.currentVersion,
+      content: textValue(current.version),
+    },
+    {
+      key: 'thresholds',
+      label: g.value.columns.thresholds,
+      content: pretty(current.thresholds),
+    },
     {
       key: 'review_types',
-      label: 'Review types',
+      label: g.value.columns.reviewTypes,
       content: Array.isArray(current.review_types)
         ? current.review_types.join(', ')
         : pretty(current.review_types),
     },
     {
       key: 'target',
-      label: 'Confirmation target',
-      content: textValue(gateConfig.value?.confirmation_target, 'unavailable'),
+      label: g.value.ui.confirmationTarget,
+      content: textValue(gateConfig.value?.confirmation_target),
     },
   ]
 })
@@ -1187,7 +1327,7 @@ const diffSourcesItems = computed<DescriptionsItemType[]>(() => {
     if (!source) continue
     items.push({
       key: `${side}-run`,
-      label: `${side === 'from' ? 'From' : 'To'} run`,
+      label: side === 'from' ? g.value.ui.fromRun : g.value.ui.toRun,
       content: `${textValue(source.run_id)} · ${pretty(source.binding)}`,
     })
   }
@@ -1211,32 +1351,42 @@ const multimodalItems = computed<DescriptionsItemType[]>(() => {
   const thresholds = asRecord(evidence.thresholds)
   const alignment = asRecord(evidence.alignment)
   return [
-    { key: 'status', label: 'Overall status', content: textValue(evidence.status) },
+    {
+      key: 'status',
+      label: g.value.ui.overallStatus,
+      content: localizeGovernanceToken(g.value, textValue(evidence.status)),
+    },
     {
       key: 'adapter',
-      label: 'Adapter',
+      label: g.value.rows.adapter,
       content: adapter
-        ? `${textValue(adapter.status)} · ${textValue(adapter.adapter_id)}@${textValue(adapter.version)}`
-        : 'unavailable',
+        ? `${localizeGovernanceToken(g.value, textValue(adapter.status))} · ${textValue(adapter.adapter_id)}@${textValue(adapter.version)}`
+        : unavailableText(),
     },
     {
       key: 'thresholds',
-      label: 'Thresholds',
+      label: g.value.rows.thresholds,
       content: thresholds
-        ? `${textValue(thresholds.status)} · ${textValue(thresholds.version)}`
-        : 'unavailable',
+        ? `${localizeGovernanceToken(g.value, textValue(thresholds.status))} · ${textValue(thresholds.version)}`
+        : unavailableText(),
     },
     {
       key: 'alignment',
-      label: 'Alignment',
+      label: g.value.ui.alignment,
       content: alignment
-        ? `${textValue(alignment.status, textValue(alignment.recorded_status))}`
-        : 'unavailable',
+        ? localizeGovernanceToken(
+            g.value,
+            textValue(alignment.status, textValue(alignment.recorded_status)),
+          )
+        : unavailableText(),
     },
     {
       key: 'decision',
-      label: 'Contact / slip',
-      content: `contact: ${pretty(evidence.contact)} · slip: ${pretty(evidence.slip)}`,
+      label: g.value.ui.contactSlip,
+      content: g.value.messages.contactSlip(
+        pretty(evidence.contact),
+        pretty(evidence.slip),
+      ),
     },
   ]
 })
@@ -1266,7 +1416,7 @@ async function loadDiff(): Promise<void> {
 function requireReason(): string | null {
   const reason = form.reason.trim()
   if (!reason) {
-    formError.value = 'reason is required before confirmation'
+    formError.value = g.value.validation.reasonRequired
     return null
   }
   formError.value = null
@@ -1280,11 +1430,11 @@ function failForm(message: string): void {
 function validNumber(value: string, field: string, integerOnly = false): number | null {
   const parsed = Number(value)
   if (!value.trim() || !Number.isFinite(parsed)) {
-    failForm(`${field} must be a number`)
+    failForm(g.value.validation.numberRequired(field))
     return null
   }
   if (integerOnly && (!Number.isInteger(parsed) || parsed < 0)) {
-    failForm(`${field} must be a non-negative integer`)
+    failForm(g.value.validation.nonNegativeInteger(field))
     return null
   }
   return parsed
@@ -1311,18 +1461,18 @@ function openArbitrationAction(): void {
   try {
     reviews = JSON.parse(form.arbitrationReviews)
   } catch {
-    failForm('Arbitration reviews must be valid JSON')
+    failForm(g.value.validation.arbitrationJson)
     return
   }
   if (!Array.isArray(reviews)) {
-    failForm('Arbitration reviews must be a JSON array')
+    failForm(g.value.validation.arbitrationArray)
     return
   }
   requestAction({
     action: 'open_arbitration',
     target,
-    summary: 'Open arbitration for conflicting reviews',
-    impact: 'The episode review state becomes pending/arbitrating until an explicit conclusion is recorded.',
+    summary: g.value.confirmations.openArbitrationSummary,
+    impact: g.value.confirmations.openArbitrationImpact,
     reason,
     refresh: ['review'],
     execute: () =>
@@ -1347,8 +1497,8 @@ function concludeArbitrationAction(): void {
   requestAction({
     action: 'conclude_arbitration',
     target,
-    summary: `Conclude arbitration with final conclusion ${form.finalConclusion}`,
-    impact: 'The effective review state changes to the final conclusion; the recorded conclusion cannot be replaced.',
+    summary: g.value.confirmations.concludeArbitrationSummary(form.finalConclusion),
+    impact: g.value.confirmations.concludeArbitrationImpact,
     reason,
     refresh: ['review'],
     execute: () =>
@@ -1372,11 +1522,11 @@ function createQueueItemAction(): void {
   const selectionReason = form.queueSelectionReason.trim()
   const assignee = form.queueAssignee.trim()
   if (!selectionReason) {
-    failForm('selection reason is required')
+    failForm(g.value.validation.selectionReasonRequired)
     return
   }
   if (!assignee) {
-    failForm('assignee is required')
+    failForm(g.value.validation.assigneeRequired)
     return
   }
   const target = textValue(
@@ -1392,8 +1542,8 @@ function createQueueItemAction(): void {
   requestAction({
     action: 'create_review_queue_item',
     target,
-    summary: `Add a manual review queue item for episode ${episode}`,
-    impact: 'The queue item is recorded without changing the review gate or episode status.',
+    summary: g.value.confirmations.createQueueItemSummary(episode),
+    impact: g.value.confirmations.createQueueItemImpact,
     reason,
     refresh: ['review'],
     execute: () =>
@@ -1411,15 +1561,15 @@ function transitionQueueAction(): void {
   if (!projectId) return
   const itemId = form.queueTransitionItemId.trim()
   if (!itemId) {
-    failForm('transition item id is required')
+    failForm(g.value.validation.transitionItemRequired)
     return
   }
   const target = `${projectId}/review-queue/${itemId}`
   requestAction({
     action: 'transition_review_queue_item',
     target,
-    summary: `Transition review item ${itemId} to ${form.queueStatus}`,
-    impact: 'The queue item changes state with an actor/time/reason transition history entry; the review gate is unchanged.',
+    summary: g.value.confirmations.transitionQueueSummary(itemId, form.queueStatus),
+    impact: g.value.confirmations.transitionQueueImpact,
     reason,
     refresh: ['review'],
     execute: () =>
@@ -1440,14 +1590,14 @@ function saveSamplingVersionAction(): void {
   const projectId = props.projectId
   if (!projectId) return
   if (!form.samplingVersion.trim()) {
-    failForm('sampling version is required')
+    failForm(g.value.validation.samplingVersionRequired)
     return
   }
-  const ratio = validNumber(form.samplingRatio, 'sampling ratio')
+  const ratio = validNumber(form.samplingRatio, g.value.validation.fieldSamplingRatio)
   if (ratio === null) return
-  const minimumSample = validNumber(form.samplingMinimumSample, 'minimum sample', true)
+  const minimumSample = validNumber(form.samplingMinimumSample, g.value.validation.fieldMinimumSample, true)
   if (minimumSample === null) return
-  const boundaryDay = validNumber(form.samplingBoundaryDay, 'month boundary day', true)
+  const boundaryDay = validNumber(form.samplingBoundaryDay, g.value.validation.fieldMonthBoundaryDay, true)
   if (boundaryDay === null) return
   const target = textValue(
     asRecord(reviewData.value.sampling)?.confirmation_target,
@@ -1456,8 +1606,8 @@ function saveSamplingVersionAction(): void {
   requestAction({
     action: 'create_sampling_version',
     target,
-    summary: `Append sampling configuration version ${form.samplingVersion.trim()}`,
-    impact: 'A new sampling version becomes current; historical versions and audits remain recorded.',
+    summary: g.value.confirmations.saveSamplingSummary(form.samplingVersion.trim()),
+    impact: g.value.confirmations.saveSamplingImpact,
     reason,
     refresh: ['review'],
     execute: () =>
@@ -1483,7 +1633,7 @@ function rollbackSamplingAction(): void {
   if (!projectId) return
   const version = form.samplingRollbackVersion.trim()
   if (!version) {
-    failForm('rollback sampling version is required')
+    failForm(g.value.validation.rollbackSamplingRequired)
     return
   }
   const target = textValue(
@@ -1493,8 +1643,8 @@ function rollbackSamplingAction(): void {
   requestAction({
     action: 'rollback_sampling_config',
     target,
-    summary: `Roll back sampling configuration to version ${version}`,
-    impact: 'The current sampling configuration returns to the selected historical version; history is preserved.',
+    summary: g.value.confirmations.rollbackSamplingSummary(version),
+    impact: g.value.confirmations.rollbackSamplingImpact,
     reason,
     refresh: ['review'],
     execute: () =>
@@ -1515,15 +1665,15 @@ function rerunModelAction(): void {
   if (!projectId) return
   const source = form.rerunSource.trim()
   if (!source) {
-    failForm('rerun source run is required')
+    failForm(g.value.validation.rerunSourceRequired)
     return
   }
   const target = `${projectId}/model-governance/reruns`
   requestAction({
     action: 'rerun_model_version',
     target,
-    summary: `Create a recorded-version rerun from ${source}`,
-    impact: 'A new run is recorded using the recorded source run version; prior runs remain unchanged.',
+    summary: g.value.confirmations.rerunModelSummary(source),
+    impact: g.value.confirmations.rerunModelImpact,
     reason,
     refresh: ['model'],
     execute: async () => {
@@ -1550,15 +1700,15 @@ function runMultiModelAction(): void {
     .map((value) => value.trim())
     .filter(Boolean)
   if (sourceRunIds.length < 2) {
-    failForm('at least two source run ids are required')
+    failForm(g.value.validation.multiModelRunsRequired)
     return
   }
   const target = `${projectId}/model-governance/multi-model-runs`
   requestAction({
     action: 'run_multi_model_batch',
     target,
-    summary: `Run ${sourceRunIds.length} model versions on one shared episode batch`,
-    impact: 'Creates new result runs for the selected recorded versions and records each model failure independently.',
+    summary: g.value.confirmations.runMultiModelSummary(sourceRunIds.length),
+    impact: g.value.confirmations.runMultiModelImpact,
     reason,
     refresh: ['model'],
     execute: async () => {
@@ -1583,15 +1733,15 @@ function registerModelAction(): void {
   const model = form.registerModel.trim()
   const version = form.registerVersion.trim()
   if (!model || !version) {
-    failForm('model and version are required')
+    failForm(g.value.validation.modelVersionRequired)
     return
   }
   const target = `${projectId}/model-governance/models`
   requestAction({
     action: 'register_model_version',
     target,
-    summary: `Register model version ${model}@${version}`,
-    impact: 'The model lifecycle records the new version and keeps every earlier version and audit.',
+    summary: g.value.confirmations.registerModelSummary(model, version),
+    impact: g.value.confirmations.registerModelImpact,
     reason,
     refresh: ['model'],
     execute: () =>
@@ -1613,15 +1763,15 @@ function deprecateModelAction(): void {
   const model = form.modelId.trim()
   const version = form.modelVersion.trim()
   if (!model || !version) {
-    failForm('model and version are required')
+    failForm(g.value.validation.modelVersionRequired)
     return
   }
   const target = `${projectId}/model-governance/models/${model}/versions/${version}`
   requestAction({
     action: 'deprecate_model_version',
     target,
-    summary: `Deprecate ${model}@${version}`,
-    impact: 'The version becomes non-retained for new reruns/gates but remains in lifecycle history.',
+    summary: g.value.confirmations.deprecateModelSummary(model, version),
+    impact: g.value.confirmations.deprecateModelImpact,
     reason,
     refresh: ['model'],
     execute: () =>
@@ -1642,15 +1792,15 @@ function rollbackModelAction(): void {
   const model = form.modelId.trim()
   const version = form.modelVersion.trim()
   if (!model || !version) {
-    failForm('model and version are required')
+    failForm(g.value.validation.modelVersionRequired)
     return
   }
   const target = `${projectId}/model-governance/models/${model}`
   requestAction({
     action: 'rollback_model_version',
     target,
-    summary: `Roll back ${model} to retained version ${version}`,
-    impact: 'The active model version changes to the selected retained version; earlier lifecycle audit entries stay recorded.',
+    summary: g.value.confirmations.rollbackModelSummary(model, version),
+    impact: g.value.confirmations.rollbackModelImpact,
     reason,
     refresh: ['model'],
     execute: () =>
@@ -1673,15 +1823,15 @@ function evaluateGateAction(): void {
   const baseline = form.gateBaselineRun.trim()
   const candidate = form.gateCandidateRun.trim()
   if (!baseline || !candidate) {
-    failForm('baseline and candidate runs are required')
+    failForm(g.value.validation.baselineCandidateRequired)
     return
   }
   const target = `${projectId}/model-governance/gate`
   requestAction({
     action: 'evaluate_regression_gate',
     target,
-    summary: `Evaluate regression gate for baseline ${baseline} and candidate ${candidate}`,
-    impact: 'A gate result is recorded with the current gate configuration version; blocked or unavailable gates produce no release permission.',
+    summary: g.value.confirmations.evaluateGateSummary(baseline, candidate),
+    impact: g.value.confirmations.evaluateGateImpact,
     reason,
     refresh: ['model'],
     execute: () =>
@@ -1702,18 +1852,18 @@ function saveGateConfigAction(): void {
   if (!projectId) return
   const version = form.gateConfigVersion.trim()
   if (!version) {
-    failForm('gate config version is required')
+    failForm(g.value.validation.gateConfigVersionRequired)
     return
   }
   let thresholds: unknown
   try {
     thresholds = JSON.parse(form.gateConfigThresholds)
   } catch {
-    failForm('thresholds must be valid JSON')
+    failForm(g.value.validation.thresholdsJson)
     return
   }
   if (!asRecord(thresholds) || Object.keys(asRecord(thresholds) ?? {}).length === 0) {
-    failForm('thresholds must be a non-empty JSON object')
+    failForm(g.value.validation.thresholdsObject)
     return
   }
   const reviewTypes = form.gateConfigReviewTypes
@@ -1721,19 +1871,22 @@ function saveGateConfigAction(): void {
     .map((item) => item.trim())
     .filter(Boolean)
   if (reviewTypes.length === 0) {
-    failForm('review types must declare at least one type')
+    failForm(g.value.validation.reviewTypesRequired)
     return
   }
   const target = textValue(
     gateConfig.value?.confirmation_target,
     `${projectId}/model-governance/gate-config`,
   )
-  const currentVersion = textValue(gateConfigCurrent.value?.version, 'not_recorded')
+  const currentVersion = textValue(
+    gateConfigCurrent.value?.version,
+    localizeGovernanceToken(g.value, 'not_recorded'),
+  )
   requestAction({
     action: 'gate_config_update',
     target,
-    summary: `Record gate configuration version ${version}`,
-    impact: `Current gate configuration ${currentVersion} is replaced by version ${version}; historical gate results keep their recorded config version.`,
+    summary: g.value.confirmations.saveGateConfigSummary(version),
+    impact: g.value.confirmations.saveGateConfigImpact(currentVersion, version),
     reason,
     refresh: ['model'],
     execute: () =>
@@ -1753,7 +1906,7 @@ function rollbackGateConfigAction(): void {
   if (!projectId) return
   const version = form.gateConfigRollbackVersion.trim()
   if (!version) {
-    failForm('rollback gate config version is required')
+    failForm(g.value.validation.rollbackGateConfigRequired)
     return
   }
   const target = textValue(
@@ -1763,8 +1916,8 @@ function rollbackGateConfigAction(): void {
   requestAction({
     action: 'gate_config_rollback',
     target,
-    summary: `Roll back gate configuration to version ${version}`,
-    impact: 'The current gate configuration returns to the selected historical version; history and recorded gate results are not rewritten.',
+    summary: g.value.confirmations.rollbackGateConfigSummary(version),
+    impact: g.value.confirmations.rollbackGateConfigImpact,
     reason,
     refresh: ['model'],
     execute: () =>
@@ -1795,12 +1948,12 @@ function createBatchJobAction(): void {
     .map((item) => item.trim())
     .filter(Boolean)
   if (episodeIds.length === 0) {
-    failForm('episode ids are required')
+    failForm(g.value.validation.episodeIdsRequired)
     return
   }
   const configVersion = form.batchConfigVersion.trim()
   if (!configVersion) {
-    failForm('batch config version is required')
+    failForm(g.value.validation.batchConfigVersionRequired)
     return
   }
   const target = batchCollectionTarget()
@@ -1812,8 +1965,8 @@ function createBatchJobAction(): void {
   requestAction({
     action: 'create_batch_job',
     target,
-    summary: `Create batch job for ${episodeIds.length} episode(s)`,
-    impact: 'The batch job is queued or paused according to recorded budget and GPU admission; no executor result is fabricated.',
+    summary: g.value.confirmations.createBatchJobSummary(episodeIds.length),
+    impact: g.value.confirmations.createBatchJobImpact,
     reason,
     refresh: ['batch'],
     execute: () =>
@@ -1827,7 +1980,7 @@ function createBatchJobAction(): void {
 function batchJobTarget(action: string): string | null {
   const jobId = form.batchJobId.trim()
   if (!jobId) {
-    failForm('batch job id is required')
+    failForm(g.value.validation.batchJobIdRequired)
     return null
   }
   return `${props.projectId}/batch-jobs/${jobId}`
@@ -1843,8 +1996,8 @@ function resumeBatchJobAction(): void {
   requestAction({
     action: 'resume_batch_job',
     target,
-    summary: `Resume batch job ${form.batchJobId.trim()}`,
-    impact: 'Unfinished episodes resume while completed items are skipped; duplicate billing is prevented.',
+    summary: g.value.confirmations.resumeBatchSummary(form.batchJobId.trim()),
+    impact: g.value.confirmations.resumeBatchImpact,
     reason,
     refresh: ['batch'],
     execute: () =>
@@ -1865,18 +2018,18 @@ function continueBatchJobAction(): void {
   if (!target) return
   let estimate: number | null = null
   if (form.batchAcceptedEstimate.trim()) {
-    estimate = validNumber(form.batchAcceptedEstimate, 'accepted estimate')
+    estimate = validNumber(form.batchAcceptedEstimate, g.value.validation.fieldAcceptedEstimate)
     if (estimate === null) return
   }
   if (estimate === null) {
-    failForm('accepted estimate is required before continuing a paused batch')
+    failForm(g.value.validation.acceptedEstimateRequired)
     return
   }
   requestAction({
     action: 'continue_batch_job',
     target,
-    summary: `Continue paused batch job ${form.batchJobId.trim()} with accepted estimate ${estimate}`,
-    impact: 'The explicit accepted estimate is recorded in the audit and checked before remaining episodes continue.',
+    summary: g.value.confirmations.continueBatchSummary(form.batchJobId.trim(), estimate),
+    impact: g.value.confirmations.continueBatchImpact,
     reason,
     acceptedEstimate: estimate,
     refresh: ['batch'],
@@ -1902,8 +2055,8 @@ function cancelBatchJobAction(): void {
   requestAction({
     action: 'cancel_batch_job',
     target,
-    summary: `Cancel batch job ${form.batchJobId.trim()}`,
-    impact: 'The batch job reaches a cancelled terminal state and in-flight recorded results are retained.',
+    summary: g.value.confirmations.cancelBatchSummary(form.batchJobId.trim()),
+    impact: g.value.confirmations.cancelBatchImpact,
     reason,
     refresh: ['batch'],
     execute: () =>
@@ -1928,8 +2081,8 @@ function changeAuthorizationAction(): void {
   requestAction({
     action: 'change_delivery_authorization',
     target,
-    summary: `Set graded delivery authorization to ${form.deliveryGrade}`,
-    impact: 'Only administrators can change the grade; the previous and new grade are recorded in the server audit and graded access applies immediately.',
+    summary: g.value.confirmations.changeAuthorizationSummary(form.deliveryGrade),
+    impact: g.value.confirmations.changeAuthorizationImpact,
     reason,
     refresh: ['delivery'],
     execute: () =>
@@ -1956,8 +2109,8 @@ function assemblePackageAction(): void {
   requestAction({
     action: 'assemble_delivery_package',
     target,
-    summary: 'Assemble the delivery package from recorded required members',
-    impact: 'Missing required members keep the package blocked with HTTP 409; a complete package records its manifest digest and server audit.',
+    summary: g.value.confirmations.assemblePackageSummary,
+    impact: g.value.confirmations.assemblePackageImpact,
     reason,
     refresh: ['delivery'],
     execute: () =>

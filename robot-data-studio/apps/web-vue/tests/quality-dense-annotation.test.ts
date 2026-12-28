@@ -1,5 +1,6 @@
 import { createApp, nextTick, reactive } from 'vue'
 import DenseAnnotationPanel from '../src/components/quality/DenseAnnotationPanel.vue'
+import { translations } from '../src/i18n'
 
 if (!window.matchMedia) {
   Object.defineProperty(window, 'matchMedia', {
@@ -326,6 +327,70 @@ test('clears previous episode data when switching episode without writing state'
   await nextTick()
   expect(host.textContent).not.toContain('cup-1')
   expect(fetchMock.mock.calls.every(([, init]) => !init || !init.method || init.method === 'GET')).toBe(true)
+  app.unmount()
+  host.remove()
+  vi.unstubAllGlobals()
+})
+
+test('renders Chinese labels and localized reasons when given the Chinese copy', async () => {
+  const fetchMock = vi.fn().mockImplementation((input: string) => {
+    const url = String(input)
+    if (url.includes('/label-timeline')) {
+      return Promise.resolve(
+        response({
+          view: 'v1',
+          dense_fields: {
+            status: 'recorded',
+            statuses: {
+              object_states: 'recorded',
+              target_frames: 'not_recorded',
+              multimodal_evidence: 'not_recorded',
+            },
+            objects: [],
+          },
+        }),
+      )
+    }
+    if (url.includes('/label-windows')) {
+      return Promise.resolve(
+        response({
+          status: 'unavailable',
+          reason: 'dataset frame rate is unavailable',
+        }),
+      )
+    }
+    if (url.includes('/subgoal-report')) {
+      return Promise.resolve(
+        response({
+          status: 'unavailable',
+          reason:
+            "no label timeline is recorded for this episode: 'no label timeline for project project-a episode 0'",
+        }),
+      )
+    }
+    return Promise.resolve(response({ detail: 'not found' }, 404))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const app = createApp(DenseAnnotationPanel, {
+    projectId: 'project-a',
+    episodeIndex: 0,
+    copy: translations.zh,
+  })
+  app.mount(host)
+  await waitForUpdates()
+  const text = host.textContent ?? ''
+  expect(text).toContain('密集标注与长 episode')
+  expect(text).toContain('长 episode 窗口规划与处理状态')
+  expect(text).toContain('子目标报告')
+  expect(text).toContain('窗口规划不可用：数据集帧率不可用')
+  expect(text).toContain('子目标报告不可用：当前 episode 尚未记录标注时间线：项目 project-a 的 episode 0 没有标注时间线')
+  expect(text).toContain('物体状态: 已记录')
+  expect(text).toContain('目标帧: 未记录')
+  expect(text).not.toContain('Window plan unavailable')
+  expect(text).not.toContain('Subgoal report unavailable')
+  expect(text).not.toContain('object_states')
   app.unmount()
   host.remove()
   vi.unstubAllGlobals()

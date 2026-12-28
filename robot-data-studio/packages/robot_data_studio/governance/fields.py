@@ -18,7 +18,7 @@ from robot_data_studio.quality.field_dictionary import (
     FieldDictionaryStore,
 )
 
-from .storage import ProjectBindingResolver, read_json_artifact
+from .storage import GovernanceJsonStore, ProjectBindingResolver, read_json_artifact
 
 OBSERVATIONS_PATH = "governance/field-consistency/observations.json"
 OBSERVATIONS_DIR = "governance/field-consistency/observations"
@@ -42,6 +42,52 @@ class FieldGovernanceService:
 
     def _store_root(self, project_id: str) -> Path:
         return self._project_dir(project_id) / "field-dictionaries"
+
+    def register_dictionary(self, project_id: str, document: object) -> FieldDictionary:
+        """Register an immutable dictionary version and bind it as current."""
+        self.projects.project(project_id)
+        project_dir = self._project_dir(project_id)
+        current = ProjectBindingResolver(project_dir, self._artifact_root()).resolve(
+            "field_dictionary"
+        )
+        if current.status == "unavailable":
+            raise ValueError(
+                "field dictionary binding is unavailable and will not be overwritten: "
+                f"{current.reason}"
+            )
+        dictionary = self._dictionary_store(project_id).register(document)
+        binding = {
+            "dictionary_id": dictionary.dictionary_id,
+            "version": dictionary.version,
+            "dictionary_digest": dictionary.content_digest(),
+        }
+        if current.status == "recorded" and current.path:
+            source_path = Path(current.path).resolve()
+            try:
+                relative_path = source_path.relative_to(project_dir.resolve()).as_posix()
+            except ValueError as error:
+                raise ValueError("field dictionary binding is outside the project") from error
+            if relative_path == "governance/bindings.json":
+                store = GovernanceJsonStore(project_dir, relative_path)
+
+                def update(existing: dict[str, Any] | None):
+                    value = existing or {}
+                    value["field_dictionary"] = binding
+                    return value, None
+
+                store.mutate(update)
+            elif relative_path in {
+                "governance/field_dictionary_binding.json",
+                "governance/field-dictionary-binding.json",
+            }:
+                GovernanceJsonStore(project_dir, relative_path).write(binding)
+            else:
+                raise ValueError("field dictionary binding uses an unsupported location")
+        else:
+            GovernanceJsonStore(
+                project_dir, "governance/field_dictionary_binding.json"
+            ).write(binding)
+        return dictionary
 
     # ── candidates and binding ─────────────────────────────────────────
     def _registered_candidates(self, project_id: str) -> list[dict[str, str]]:

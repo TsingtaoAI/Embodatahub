@@ -14,6 +14,45 @@
         />
         <Button :loading="loading" @click="loadDictionary">Load dictionary version</Button>
       </Space>
+      <Card size="small" title="Register and activate a field dictionary version">
+        <Space direction="vertical" size="small" style="width: 100%">
+          <Alert
+            type="info"
+            show-icon
+            message="Each version is immutable. Registering a new version makes it the current project binding."
+          />
+          <Space wrap>
+            <Input v-model:value="draftId" aria-label="New dictionary id" placeholder="Dictionary id" />
+            <Input v-model:value="draftVersion" aria-label="New dictionary version" placeholder="Version, e.g. 1.0.0" />
+          </Space>
+          <Card v-for="(field, index) in draftFields" :key="index" size="small" :title="`Field ${index + 1}`">
+            <Space direction="vertical" size="small" style="width: 100%">
+              <Space wrap>
+                <Input v-model:value="field.path" :aria-label="`Field ${index + 1} path`" placeholder="Path, e.g. observation.state" />
+                <Input v-model:value="field.semantics" :aria-label="`Field ${index + 1} semantics`" placeholder="Semantics" />
+                <Input v-model:value="field.unit" :aria-label="`Field ${index + 1} unit`" placeholder="Unit" />
+                <Input v-model:value="field.axis" :aria-label="`Field ${index + 1} axis`" placeholder="Axis" />
+              </Space>
+              <Space wrap>
+                <InputNumber v-model:value="field.sampling_rate_hz" :min="0.000001" aria-label="Sampling rate in Hz" placeholder="Sampling Hz" />
+                <InputNumber v-model:value="field.range_min" aria-label="Minimum field value" placeholder="Range minimum" />
+                <InputNumber v-model:value="field.range_max" aria-label="Maximum field value" placeholder="Range maximum" />
+                <Switch v-model:checked="field.action_target" aria-label="Action target field" />
+                <span>Action target</span>
+                <Button v-if="draftFields.length > 1" danger size="small" @click="removeDraftField(index)">Remove field</Button>
+              </Space>
+            </Space>
+          </Card>
+          <Space wrap>
+            <Button @click="addDraftField">Add field</Button>
+            <Button type="primary" :loading="saving" :disabled="!props.projectId" @click="saveDictionary">
+              Register and activate version
+            </Button>
+          </Space>
+          <Alert v-if="saveError" type="error" show-icon :message="saveError" />
+          <Alert v-if="saveNotice" type="success" show-icon :message="saveNotice" />
+        </Space>
+      </Card>
       <Spin v-if="loading" />
       <Alert
         v-else-if="error"
@@ -66,13 +105,20 @@ import {
   Descriptions,
   Empty,
   Input,
+  InputNumber,
   Space,
   Spin,
+  Switch,
   Table,
 } from 'antdv-next'
 import type { DescriptionsItemType } from 'antdv-next'
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { getFieldDictionary, type FieldDictionaryResponse } from '../../api/governance'
+import {
+  getFieldDictionary,
+  registerFieldDictionary,
+  type FieldDictionaryDocument,
+  type FieldDictionaryResponse,
+} from '../../api/governance'
 
 const props = defineProps<{ projectId: string | null }>()
 const dictionaryId = ref('')
@@ -80,6 +126,25 @@ const version = ref('')
 const loading = ref(false)
 const error = ref<string | null>(null)
 const data = ref<FieldDictionaryResponse | null>(null)
+const draftId = ref('rds-fields')
+const draftVersion = ref('1.0.0')
+const draftFields = ref([newDraftField()])
+const saving = ref(false)
+const saveError = ref<string | null>(null)
+const saveNotice = ref<string | null>(null)
+
+function newDraftField() {
+  return {
+    path: '',
+    semantics: '',
+    unit: '',
+    axis: '',
+    sampling_rate_hz: 30,
+    range_min: -1,
+    range_max: 1,
+    action_target: false,
+  }
+}
 
 let sequence = 0
 let controller: AbortController | null = null
@@ -215,6 +280,47 @@ async function loadDictionary(): Promise<void> {
     error.value = failureMessage(caught)
   } finally {
     if (current === sequence) loading.value = false
+  }
+}
+
+function addDraftField(): void {
+  draftFields.value.push(newDraftField())
+}
+
+function removeDraftField(index: number): void {
+  draftFields.value.splice(index, 1)
+}
+
+async function saveDictionary(): Promise<void> {
+  const projectId = props.projectId
+  if (!projectId || saving.value) return
+  saveError.value = null
+  saveNotice.value = null
+  const document: FieldDictionaryDocument = {
+    schema_version: '1.0',
+    dictionary_id: draftId.value.trim(),
+    version: draftVersion.value.trim(),
+    fields: draftFields.value.map((field) => ({
+      path: field.path.trim(),
+      semantics: field.semantics.trim(),
+      unit: field.unit.trim(),
+      axis: field.axis.trim(),
+      sampling_rate_hz: Number(field.sampling_rate_hz),
+      range: { min: Number(field.range_min), max: Number(field.range_max) },
+      action_target: field.action_target,
+    })),
+  }
+  saving.value = true
+  try {
+    const registered = await registerFieldDictionary(projectId, document)
+    dictionaryId.value = registered.dictionary_id
+    version.value = registered.version
+    saveNotice.value = `Activated ${registered.dictionary_id}@${registered.version} (${registered.field_count} fields)`
+    await loadDictionary()
+  } catch (caught) {
+    saveError.value = failureMessage(caught)
+  } finally {
+    saving.value = false
   }
 }
 

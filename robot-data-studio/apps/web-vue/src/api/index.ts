@@ -74,13 +74,29 @@ export interface DatasetUploadResult {
   format_hint: string | null;
 }
 
+export interface DatasetUploadProvenance {
+  origin: 'real' | 'synthetic' | 'mixed'
+  provenanceJson?: string
+  signalsJson?: string
+}
+
 export async function uploadDataset(
   file: File,
+  provenance: DatasetUploadProvenance,
   onProgress?: (pct: number) => void,
 ): Promise<DatasetUploadResult> {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("origin", provenance.origin);
+    const provenanceJson = provenance.provenanceJson?.trim();
+    if (provenanceJson) {
+      const document = JSON.parse(provenanceJson) as Record<string, unknown>;
+      document.asset_id = file.name;
+      formData.append("provenance_json", JSON.stringify(document));
+    }
+    const signalsJson = provenance.signalsJson?.trim();
+    if (signalsJson) formData.append("signals_json", signalsJson);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", apiUrl("/api/datasets/upload"));
     xhr.upload.addEventListener("progress", (event) => {
@@ -116,6 +132,7 @@ export interface FolderUploadResult {
 export async function uploadFolder(
   files: File[],
   folderName: string,
+  provenance: DatasetUploadProvenance,
   onProgress?: (pct: number) => void,
 ): Promise<FolderUploadResult> {
   return new Promise((resolve, reject) => {
@@ -125,6 +142,15 @@ export async function uploadFolder(
       const relPath = file.webkitRelativePath || `${folderName}/${file.name}`;
       formData.append("files", file, relPath);
     }
+    formData.append("origin", provenance.origin);
+    const provenanceJson = provenance.provenanceJson?.trim();
+    if (provenanceJson) {
+      const document = JSON.parse(provenanceJson) as Record<string, unknown>;
+      document.asset_id = folderName;
+      formData.append("provenance_json", JSON.stringify(document));
+    }
+    const signalsJson = provenance.signalsJson?.trim();
+    if (signalsJson) formData.append("signals_json", signalsJson);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", apiUrl("/api/datasets/upload-folder"));
     xhr.upload.addEventListener("progress", (event) => {

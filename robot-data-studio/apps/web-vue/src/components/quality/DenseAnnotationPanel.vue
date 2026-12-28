@@ -1,24 +1,24 @@
 <template>
-  <Card size="small" class="dense-annotation-panel" title="Dense annotation & long episodes">
+  <Card size="small" class="dense-annotation-panel" :title="q.dense.title">
     <Space direction="vertical" size="middle" style="width: 100%">
-      <Card size="small" title="Object states and target frames">
+      <Card size="small" :title="q.dense.objectStatesTitle">
         <Spin v-if="timelineLoading" />
         <Alert
           v-else-if="timelineError"
           type="error"
           show-icon
-          :message="`Failed to load dense annotation: ${timelineError}`"
+          :message="q.dense.denseLoadFailed(timelineError)"
         >
           <template #action>
-            <Button size="small" @click="loadAll">Retry</Button>
+            <Button size="small" @click="loadAll">{{ q.dense.retry }}</Button>
           </template>
         </Alert>
         <template v-else-if="dense">
           <Space wrap>
-            <Tag :color="statusColor(dense.status)">{{ dense.status }}</Tag>
-            <Tag>object_states: {{ dense.statuses?.object_states ?? 'unavailable' }}</Tag>
-            <Tag>target_frames: {{ dense.statuses?.target_frames ?? 'unavailable' }}</Tag>
-            <Tag>multimodal_evidence: {{ dense.statuses?.multimodal_evidence ?? 'unavailable' }}</Tag>
+            <Tag :color="statusColor(dense.status)">{{ token(dense.status) }}</Tag>
+            <Tag>{{ q.dense.statusLabels.object_states }}: {{ token(dense.statuses?.object_states) }}</Tag>
+            <Tag>{{ q.dense.statusLabels.target_frames }}: {{ token(dense.statuses?.target_frames) }}</Tag>
+            <Tag>{{ q.dense.statusLabels.multimodal_evidence }}: {{ token(dense.statuses?.multimodal_evidence) }}</Tag>
           </Space>
           <Table
             v-if="objectRows.length > 0"
@@ -28,21 +28,21 @@
             :data-source="objectRows"
             row-key="object_id"
           />
-          <Empty v-else description="No dense object state is recorded" />
+          <Empty v-else :description="q.dense.noDenseObject" />
         </template>
-        <Empty v-else description="No label timeline is recorded" />
+        <Empty v-else :description="q.dense.noTimeline" />
       </Card>
 
-      <Card size="small" title="Long episode window plan and processing state">
+      <Card size="small" :title="q.dense.windowsTitle">
         <Spin v-if="windowsLoading" />
         <Alert
           v-else-if="windowsError"
           type="error"
           show-icon
-          :message="`Failed to load label windows: ${windowsError}`"
+          :message="q.dense.windowsLoadFailed(windowsError)"
         >
           <template #action>
-            <Button size="small" @click="loadAll">Retry</Button>
+            <Button size="small" @click="loadAll">{{ q.dense.retry }}</Button>
           </template>
         </Alert>
         <template v-else-if="windows">
@@ -50,7 +50,7 @@
             v-if="windows.status === 'unavailable'"
             type="warning"
             show-icon
-            :message="`Window plan unavailable: ${windows.reason ?? 'no reason recorded'}`"
+            :message="q.dense.windowPlanUnavailable(reasonText(windows.reason ?? q.dense.noReasonRecorded))"
           />
           <Descriptions
             bordered
@@ -69,7 +69,7 @@
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'status'">
                 <Tag :color="statusColor(String(record.status))">
-                  {{ record.status }}
+                  {{ token(String(record.status)) }}
                 </Tag>
                 <span v-if="record.processingReason" class="dense-reason">
                   {{ record.processingReason }}
@@ -77,21 +77,21 @@
               </template>
             </template>
           </Table>
-          <Empty v-else description="No window plan is recorded" />
+          <Empty v-else :description="q.dense.noWindowPlan" />
         </template>
-        <Empty v-else description="No window plan is recorded" />
+        <Empty v-else :description="q.dense.noWindowPlan" />
       </Card>
 
-      <Card size="small" title="Subgoal report">
+      <Card size="small" :title="q.dense.subgoalTitle">
         <Spin v-if="subgoalsLoading" />
         <Alert
           v-else-if="subgoalsError"
           type="error"
           show-icon
-          :message="`Failed to load subgoal report: ${subgoalsError}`"
+          :message="q.dense.subgoalLoadFailed(subgoalsError)"
         >
           <template #action>
-            <Button size="small" @click="loadAll">Retry</Button>
+            <Button size="small" @click="loadAll">{{ q.dense.retry }}</Button>
           </template>
         </Alert>
         <template v-else-if="subgoals">
@@ -99,7 +99,7 @@
             v-if="subgoals.status === 'unavailable'"
             type="warning"
             show-icon
-            :message="`Subgoal report unavailable: ${subgoals.reason ?? 'no reason recorded'}`"
+            :message="q.dense.subgoalUnavailable(reasonText(subgoals.reason ?? q.dense.noReasonRecorded))"
           />
           <Descriptions
             bordered
@@ -118,19 +118,19 @@
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'completion_status'">
                 <Tag :color="statusColor(String(record.completion_status))">
-                  {{ record.completion_status }}
+                  {{ token(String(record.completion_status)) }}
                 </Tag>
               </template>
               <template v-if="column.key === 'evaluation_status'">
                 <Tag :color="statusColor(String(record.evaluation_status))">
-                  {{ record.evaluation_status }}
+                  {{ token(String(record.evaluation_status)) }}
                 </Tag>
               </template>
             </template>
           </Table>
-          <Empty v-else description="No subgoal is recorded" />
+          <Empty v-else :description="q.dense.noSubgoal" />
         </template>
-        <Empty v-else description="No subgoal report is recorded" />
+        <Empty v-else :description="q.dense.noSubgoalReport" />
       </Card>
     </Space>
   </Card>
@@ -149,7 +149,7 @@ import {
   Tag,
 } from 'antdv-next'
 import type { DescriptionsItemType } from 'antdv-next'
-import { computed, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   getLabelWindows,
   getSubgoalReport,
@@ -157,11 +157,28 @@ import {
   type SubgoalReportResponse,
 } from '../../api/governance'
 import { getLabelTimeline } from '../../api/labelTimeline'
+import { translations, type Translation } from '../../i18n'
+import { localizeQualityReason, localizeQualityToken } from '../../i18n/quality'
 
 const props = defineProps<{
   projectId: string | null
   episodeIndex: number | null
+  copy?: Translation
 }>()
+
+const copy = computed(() => props.copy ?? translations.en)
+const q = computed(() => copy.value.qualityPanels)
+const locale = computed<'en' | 'zh'>(() =>
+  copy.value.locale === 'zh' ? 'zh' : 'en',
+)
+
+function token(value: string | null | undefined): string {
+  return localizeQualityToken(locale.value, value)
+}
+
+function reasonText(value: string | null | undefined): string {
+  return localizeQualityReason(locale.value, value)
+}
 
 interface DenseObject {
   object_id: string
@@ -217,8 +234,9 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function pretty(value: unknown, fallback = 'unavailable'): string {
-  if (value === null || value === undefined || value === '') return fallback
+function pretty(value: unknown, fallback?: string): string {
+  if (value === null || value === undefined || value === '')
+    return fallback ?? token('unavailable')
   if (typeof value === 'string') return value
   try {
     return JSON.stringify(value)
@@ -229,81 +247,112 @@ function pretty(value: unknown, fallback = 'unavailable'): string {
 
 function formatFrame(frame: unknown): string {
   const item = asRecord(frame)
-  if (!item) return 'unavailable'
-  const status = pretty(item.status)
+  if (!item) return token('unavailable')
+  const status = token(pretty(item.status))
   const value = item.frame
   const reason =
     typeof item.reason === 'string' && item.reason
-      ? item.reason
+      ? reasonText(item.reason)
       : typeof item.limitation === 'string' && item.limitation
-        ? item.limitation
+        ? reasonText(item.limitation)
         : null
-  const frameText = value === null || value === undefined ? 'frame unavailable' : `frame ${value}`
+  const frameText =
+    value === null || value === undefined
+      ? q.value.dense.frameUnavailable
+      : q.value.dense.frame(value)
   return `${status} · ${frameText}${reason ? ` · ${reason}` : ''}`
 }
 
 function transitionText(transitions: Array<Record<string, unknown>>): string {
-  if (transitions.length === 0) return 'not_recorded'
+  if (transitions.length === 0) return token('not_recorded')
   return transitions
     .map((item) => {
-      const status = pretty(item.status)
-      const from = typeof item.from_state === 'string' ? item.from_state : 'unavailable'
-      const to = typeof item.to_state === 'string' ? item.to_state : 'unavailable'
+      const status = token(pretty(item.status))
+      const from =
+        typeof item.from_state === 'string'
+          ? item.from_state
+          : token('unavailable')
+      const to =
+        typeof item.to_state === 'string' ? item.to_state : token('unavailable')
       const reason =
-        typeof item.indeterminate_reason === 'string' && item.indeterminate_reason
-          ? ` (${item.indeterminate_reason})`
-          : typeof item.limitation === 'string' && item.limitation && status === 'indeterminate'
-            ? ` (${item.limitation})`
+        typeof item.indeterminate_reason === 'string' &&
+        item.indeterminate_reason
+          ? ` (${reasonText(item.indeterminate_reason)})`
+          : typeof item.limitation === 'string' &&
+              item.limitation &&
+              item.status === 'indeterminate'
+            ? ` (${reasonText(item.limitation)})`
             : ''
       return `${status}: ${from} -> ${to}${reason}`
     })
     .join('; ')
 }
 
-const objectColumns = [
-  { title: 'Object', dataIndex: 'object_id', key: 'object_id' },
-  { title: 'Category', dataIndex: 'category', key: 'category' },
-  { title: 'Transitions', dataIndex: 'transitionsText', key: 'transitionsText' },
-  { title: 'First target frame', dataIndex: 'firstFrameText', key: 'firstFrameText' },
-  { title: 'Final result frame', dataIndex: 'finalFrameText', key: 'finalFrameText' },
-]
+const objectColumns = computed(() => [
+  { title: q.value.dense.columns.object, dataIndex: 'object_id', key: 'object_id' },
+  { title: q.value.dense.columns.category, dataIndex: 'category', key: 'category' },
+  {
+    title: q.value.dense.columns.transitions,
+    dataIndex: 'transitionsText',
+    key: 'transitionsText',
+  },
+  {
+    title: q.value.dense.columns.firstTargetFrame,
+    dataIndex: 'firstFrameText',
+    key: 'firstFrameText',
+  },
+  {
+    title: q.value.dense.columns.finalResultFrame,
+    dataIndex: 'finalFrameText',
+    key: 'finalFrameText',
+  },
+])
 
 const objectRows = computed(() =>
   (dense.value?.objects ?? []).map((item) => ({
     object_id: item.object_id,
-    category: pretty(item.category, 'unavailable'),
+    category: pretty(item.category, token('unavailable')),
     transitionsText: transitionText(item.transitions ?? []),
     firstFrameText: formatFrame(item.first_target_frame),
     finalFrameText: formatFrame(item.final_result_frame),
   })),
 )
 
-const windowColumns = [
-  { title: 'Window', dataIndex: 'window_id', key: 'window_id' },
-  { title: 'Frames', dataIndex: 'framesText', key: 'framesText' },
-  { title: 'Processing', key: 'status' },
-  { title: 'Attempt', dataIndex: 'attemptText', key: 'attemptText' },
-  { title: 'Cost', dataIndex: 'costText', key: 'costText' },
-  { title: 'Cost status', dataIndex: 'costStatus', key: 'costStatus' },
-]
+const windowColumns = computed(() => [
+  { title: q.value.dense.columns.window, dataIndex: 'window_id', key: 'window_id' },
+  { title: q.value.dense.columns.frames, dataIndex: 'framesText', key: 'framesText' },
+  { title: q.value.dense.columns.processing, key: 'status' },
+  { title: q.value.dense.columns.attempt, dataIndex: 'attemptText', key: 'attemptText' },
+  { title: q.value.dense.columns.cost, dataIndex: 'costText', key: 'costText' },
+  {
+    title: q.value.dense.columns.costStatus,
+    dataIndex: 'costStatus',
+    key: 'costStatus',
+  },
+])
 
 const windowRows = computed(() =>
   (windows.value?.windows ?? []).map((item) => {
     const processing = asRecord(item.processing) ?? {}
     return {
       window_id: pretty(item.window_id),
-      framesText: `${pretty(item.start_frame)}-${pretty(item.end_frame)} (${pretty(item.frame_count, 'unavailable')})`,
+      framesText: `${pretty(item.start_frame)}-${pretty(item.end_frame)} (${pretty(item.frame_count, token('unavailable'))})`,
       status: pretty(processing.status),
-      processingReason: pretty(processing.reason ?? processing.failure_reason, ''),
+      processingReason: reasonText(
+        pretty(
+          processing.reason ?? processing.failure_reason,
+          '',
+        ),
+      ),
       attemptText:
         processing.attempt === null || processing.attempt === undefined
-          ? 'unavailable'
+          ? token('unavailable')
           : String(processing.attempt),
       costText:
         processing.cost === null || processing.cost === undefined
-          ? 'unavailable'
+          ? token('unavailable')
           : String(processing.cost),
-      costStatus: pretty(processing.cost_status),
+      costStatus: token(pretty(processing.cost_status)),
     }
   }),
 )
@@ -311,59 +360,98 @@ const windowRows = computed(() =>
 const windowSummaryItems = computed<DescriptionsItemType[]>(() => {
   const value = windows.value
   if (!value) return []
+  const summary = q.value.dense.windowSummary
   const stitching = asRecord(value.stitching) ?? {}
   const cost = asRecord(value.cost_records) ?? {}
   return [
-    { key: 'status', label: 'Plan status', content: pretty(value.status) },
-    ...(value.reason ? [{ key: 'reason', label: 'Reason', content: String(value.reason) }] : []),
-    { key: 'planned', label: 'Planned windows', content: pretty(value.planned_windows) },
-    { key: 'frame_count', label: 'Episode frames', content: pretty(value.frame_count) },
-    { key: 'fps', label: 'FPS', content: pretty(value.fps) },
+    {
+      key: 'status',
+      label: summary.planStatus,
+      content: token(pretty(value.status)),
+    },
+    ...(value.reason
+      ? [
+          {
+            key: 'reason',
+            label: summary.reason,
+            content: reasonText(String(value.reason)),
+          },
+        ]
+      : []),
+    {
+      key: 'planned',
+      label: summary.plannedWindows,
+      content: pretty(value.planned_windows),
+    },
+    {
+      key: 'frame_count',
+      label: summary.episodeFrames,
+      content: pretty(value.frame_count),
+    },
+    { key: 'fps', label: summary.fps, content: pretty(value.fps) },
     {
       key: 'settings',
-      label: 'Window / overlap (s)',
+      label: summary.windowOverlap,
       content: `${pretty(value.window_seconds)} / ${pretty(value.overlap_seconds)}`,
     },
     {
       key: 'stitching',
-      label: 'Stitching',
-      content: `${pretty(stitching.status)} · contiguous: ${pretty(stitching.contiguous)} · gaps: ${pretty(stitching.gaps)} · overlaps: ${pretty(stitching.overlaps)}`,
+      label: summary.stitching,
+      content: `${token(pretty(stitching.status))} · ${summary.contiguous}: ${token(pretty(stitching.contiguous))} · ${summary.gaps}: ${token(pretty(stitching.gaps))} · ${summary.overlaps}: ${token(pretty(stitching.overlaps))}`,
     },
     {
       key: 'cost',
-      label: 'Recorded window cost',
-      content: `${pretty(cost.status)} · total: ${pretty(cost.total)}`,
+      label: summary.recordedWindowCost,
+      content: `${token(pretty(cost.status))} · ${summary.total}: ${pretty(cost.total)}`,
     },
   ]
 })
 
-const subgoalColumns = [
-  { title: 'Subgoal', dataIndex: 'name', key: 'name' },
-  { title: 'Completion', key: 'completion_status' },
-  { title: 'Evaluation', key: 'evaluation_status' },
-  { title: 'Execution quality', dataIndex: 'qualityText', key: 'qualityText' },
-  { title: 'Completion score', dataIndex: 'completionText', key: 'completionText' },
-  { title: 'Limitation', dataIndex: 'limitation', key: 'limitation' },
-]
+const subgoalColumns = computed(() => [
+  { title: q.value.dense.columns.subgoal, dataIndex: 'name', key: 'name' },
+  { title: q.value.dense.columns.completion, key: 'completion_status' },
+  { title: q.value.dense.columns.evaluation, key: 'evaluation_status' },
+  {
+    title: q.value.dense.columns.executionQuality,
+    dataIndex: 'qualityText',
+    key: 'qualityText',
+  },
+  {
+    title: q.value.dense.columns.completionScore,
+    dataIndex: 'completionText',
+    key: 'completionText',
+  },
+  {
+    title: q.value.dense.columns.limitation,
+    dataIndex: 'limitation',
+    key: 'limitation',
+  },
+])
 
 const subgoalRows = computed(() =>
   (subgoals.value?.subgoals ?? []).map((item) => {
     const record = asRecord(item) ?? {}
+    const notEvaluated = token('not_evaluated')
     return {
       name: pretty(record.name),
       completion_status: pretty(record.completion_status),
-      evaluation_status: pretty(record.execution_quality_status ?? 'not_evaluated'),
+      evaluation_status: pretty(
+        record.execution_quality_status ?? 'not_evaluated',
+      ),
       qualityText:
-        record.execution_quality === null || record.execution_quality === undefined
-          ? 'not_evaluated'
+        record.execution_quality === null ||
+        record.execution_quality === undefined
+          ? notEvaluated
           : String(record.execution_quality),
       completionText:
         record.completion === null || record.completion === undefined
-          ? 'not_evaluated'
+          ? notEvaluated
           : String(record.completion),
-      limitation: pretty(
-        record.evaluation_limitation ?? record.limitation,
-        'unavailable',
+      limitation: reasonText(
+        pretty(
+          record.evaluation_limitation ?? record.limitation,
+          token('unavailable'),
+        ),
       ),
     }
   }),
@@ -372,38 +460,59 @@ const subgoalRows = computed(() =>
 const subgoalSummaryItems = computed<DescriptionsItemType[]>(() => {
   const value = subgoals.value
   if (!value) return []
+  const summary = q.value.dense.subgoalSummary
   return [
-    { key: 'status', label: 'Report status', content: pretty(value.status) },
-    ...(value.reason ? [{ key: 'reason', label: 'Reason', content: String(value.reason) }] : []),
-    { key: 'total', label: 'Total subgoals', content: pretty(value.total_subgoals) },
-    { key: 'evaluated', label: 'Evaluated subgoals', content: pretty(value.evaluated_subgoals) },
+    {
+      key: 'status',
+      label: summary.reportStatus,
+      content: token(pretty(value.status)),
+    },
+    ...(value.reason
+      ? [
+          {
+            key: 'reason',
+            label: summary.reason,
+            content: reasonText(String(value.reason)),
+          },
+        ]
+      : []),
+    {
+      key: 'total',
+      label: summary.totalSubgoals,
+      content: pretty(value.total_subgoals),
+    },
+    {
+      key: 'evaluated',
+      label: summary.evaluatedSubgoals,
+      content: pretty(value.evaluated_subgoals),
+    },
     {
       key: 'unevaluated',
-      label: 'Unevaluated subgoals',
+      label: summary.unevaluatedSubgoals,
       content:
         value.unevaluated_subgoals && value.unevaluated_subgoals.length > 0
           ? value.unevaluated_subgoals.join(', ')
-          : 'none',
+          : q.value.dense.none,
     },
     {
       key: 'counts',
-      label: 'Completion status counts',
+      label: summary.completionStatusCounts,
       content: pretty(value.completion_status_counts),
     },
     {
       key: 'quality',
-      label: 'Aggregate execution quality',
-      content: `${pretty(value.aggregate_execution_quality)}${value.aggregate_execution_quality_limitation ? ` · ${value.aggregate_execution_quality_limitation}` : ''}`,
+      label: summary.aggregateExecutionQuality,
+      content: `${token(pretty(value.aggregate_execution_quality))}${value.aggregate_execution_quality_limitation ? ` · ${reasonText(value.aggregate_execution_quality_limitation)}` : ''}`,
     },
     {
       key: 'completion',
-      label: 'Aggregate completion',
-      content: `${pretty(value.aggregate_completion)}${value.aggregate_completion_limitation ? ` · ${value.aggregate_completion_limitation}` : ''}`,
+      label: summary.aggregateCompletion,
+      content: `${token(pretty(value.aggregate_completion))}${value.aggregate_completion_limitation ? ` · ${reasonText(value.aggregate_completion_limitation)}` : ''}`,
     },
     {
       key: 'results',
-      label: 'Subgoal results artifact',
-      content: `${pretty(value.results_status)}${value.results_reason ? ` · ${value.results_reason}` : ''}`,
+      label: summary.resultsArtifact,
+      content: `${token(pretty(value.results_status))}${value.results_reason ? ` · ${reasonText(value.results_reason)}` : ''}`,
     },
   ]
 })

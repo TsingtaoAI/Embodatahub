@@ -1,7 +1,7 @@
 <template>
   <section class="filter-detail">
     <h3>{{ detail.title }}</h3>
-    <p>{{ detail.status }} <span v-if="detail.skipped_reason">· {{ detail.skipped_reason }}</span></p>
+    <p>{{ statusText }} <span v-if="detail.skipped_reason">· {{ skippedReasonText }}</span></p>
     <VisualQuality
       v-if="detail.visual_quality"
       :copy="copy"
@@ -11,7 +11,7 @@
     />
     <MetadataInspection v-else-if="detail.stage_id === 'metadata_completeness'" :copy="copy" :detail="detail" />
     <template v-else>
-      <div v-if="detail.stage_id === 'orientation_alignment'" class="axis-scene" aria-label="Orientation axes">
+      <div v-if="detail.stage_id === 'orientation_alignment'" class="axis-scene" :aria-label="copy.filterDetail.orientationAxes">
         <span>x</span><span>y</span><span>z</span>
       </div>
       <SignalChart :detail="detail" :highlight="highlight ?? null" />
@@ -25,21 +25,23 @@
       </table>
     </template>
     <ul>
-      <li v-for="finding in detail.findings" :key="`${finding.code}-${finding.message}`">{{ finding.message }}</li>
+      <li v-for="finding in detail.findings" :key="`${finding.code}-${finding.message}`">{{ findingText(finding.message) }}</li>
     </ul>
   </section>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { FilterDetail } from '../../api'
 import type { Translation } from '../../i18n'
+import { localizeQualityReason, localizeQualityToken } from '../../i18n/quality'
 import type { EvidenceSelection } from './evidenceSelection'
 import MetadataInspection from './MetadataInspection.vue'
 import VisualQuality from './visual/VisualQuality.vue'
 import SignalChart from './SignalChart.vue'
 import type { SignalHighlightBand } from './signalInterval'
 
-defineProps<{
+const props = defineProps<{
   copy: Translation
   projectId: string
   detail: FilterDetail
@@ -47,6 +49,20 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ select: [selection: EvidenceSelection] }>()
+
+const locale = computed<'en' | 'zh'>(() =>
+  props.copy.locale === 'zh' ? 'zh' : 'en',
+)
+const statusText = computed(() =>
+  localizeQualityToken(locale.value, props.detail.status),
+)
+const skippedReasonText = computed(() =>
+  localizeQualityReason(locale.value, props.detail.skipped_reason),
+)
+
+function findingText(message: string): string {
+  return localizeQualityReason(locale.value, message)
+}
 
 </script>
 
