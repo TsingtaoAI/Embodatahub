@@ -62,24 +62,15 @@
             />
         </div>
 
-        <div
-            v-else
-            class="text-italic text-grey q-pa-md text-center cursor-pointer"
-            @click="loadRequired"
-        >
-            <q-btn
-                label="Load Messages"
-                icon="sym_o_download"
-                flat
-                dense
-                color="primary"
-            />
+        <div v-else class="text-italic text-grey q-pa-md text-center">
+            {{ t('fileTopic.noMessages') }}
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 import {
     detectPreviewType,
     getViewerComponent,
@@ -97,7 +88,8 @@ const properties = defineProps<{
     topicSize?: number;
 }>();
 
-const emit = defineEmits(['load-more', 'load-required', 'pause-preview']);
+const emit = defineEmits(['load-more', 'pause-preview']);
+const { t } = useI18n();
 
 const hasData = computed(
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -114,10 +106,6 @@ const currentPreviewType = computed(() => {
 const activeComponent = computed(() => {
     return getViewerComponent(currentPreviewType.value);
 });
-
-const loadRequired = (): void => {
-    emit('load-required');
-};
 
 const loadMore = (): void => {
     emit('load-more');

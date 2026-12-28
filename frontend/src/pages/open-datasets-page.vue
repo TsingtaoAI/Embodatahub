@@ -3,17 +3,17 @@
         <div class="od-wrap">
             <div class="row items-center q-gutter-sm">
                 <div class="text-h4">{{ t('openDatasets.title') }}</div>
-                <q-badge outline color="primary" :label="t('openDatasets.badge')" />
+                <q-badge
+                    outline
+                    color="primary"
+                    :label="t('openDatasets.badge')"
+                />
             </div>
             <div class="text-subtitle1 text-grey-7 q-mt-sm od-intro">
                 {{ t('openDatasets.intro') }}
             </div>
 
-            <q-banner
-                v-if="error"
-                class="bg-red-1 text-red-9 q-mt-md"
-                rounded
-            >
+            <q-banner v-if="error" class="bg-red-1 text-red-9 q-mt-md" rounded>
                 {{ error }}
                 <template #action>
                     <q-btn
@@ -87,14 +87,21 @@
                                     size="sm"
                                     :label="t('openDatasets.download')"
                                     :loading="busyRepo === item.repo_id"
-                                    :disable="starting || hasActive(item.repo_id)"
+                                    :disable="
+                                        starting || hasActive(item.repo_id)
+                                    "
                                     @click="() => startJob(item.repo_id)"
                                 />
                                 <span
                                     v-if="activeFor(item.repo_id)"
                                     class="text-caption text-grey-7"
                                 >
-                                    {{ statusLabel(activeFor(item.repo_id)?.status ?? '') }}
+                                    {{
+                                        statusLabel(
+                                            activeFor(item.repo_id)?.status ??
+                                                '',
+                                        )
+                                    }}
                                 </span>
                             </div>
                         </q-card-section>
@@ -104,7 +111,9 @@
 
             <q-card flat bordered class="q-mt-lg">
                 <q-card-section>
-                    <div class="text-subtitle1">{{ t('openDatasets.custom') }}</div>
+                    <div class="text-subtitle1">
+                        {{ t('openDatasets.custom') }}
+                    </div>
                     <div class="row q-col-gutter-sm items-start q-mt-sm">
                         <q-input
                             v-model="repoId"
@@ -178,13 +187,18 @@
                         · {{ bytesText(job) }}
                     </div>
                     <q-linear-progress
-                        v-if="job.status === 'queued' || job.status === 'running'"
+                        v-if="
+                            job.status === 'queued' || job.status === 'running'
+                        "
                         :value="progress(job)"
                         color="primary"
                         track-color="grey-3"
                         class="q-mt-sm"
                     />
-                    <div v-if="job.error" class="text-caption text-red-7 q-mt-xs">
+                    <div
+                        v-if="job.error"
+                        class="text-caption text-red-7 q-mt-xs"
+                    >
                         {{ job.error }}
                     </div>
                     <div class="row q-gutter-sm q-mt-md">
@@ -214,10 +228,10 @@
 
 <script setup lang="ts">
 import axios from 'axios';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
-import { useI18n } from 'vue-i18n';
 import axiosInstance from 'src/api/axios';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { useRouter } from 'vue-router';
 
 interface CatalogItem {
     repo_id: string;
@@ -241,8 +255,10 @@ interface DownloadJob {
     project_id: string | null;
 }
 
-// nginx 把 /rds-app/api/ 剥前缀转发到 RDS(:8005) 的 /api/。
-const RDS_API = '/rds-app/api/open-datasets';
+// Dev server proxies /rds-api to RDS; production nginx serves /rds-app/api.
+const RDS_API = import.meta.env.DEV
+    ? '/rds-api/api/open-datasets'
+    : '/rds-app/api/open-datasets';
 const POLL_INTERVAL_MS = 2000;
 
 const { t, locale } = useI18n();
@@ -295,8 +311,10 @@ function statusColor(status: string): string {
 }
 
 function progress(job: DownloadJob): number {
-    if (job.total_bytes > 0) return Math.min(job.done_bytes / job.total_bytes, 1);
-    if (job.total_files > 0) return Math.min(job.done_files / job.total_files, 1);
+    if (job.total_bytes > 0)
+        return Math.min(job.done_bytes / job.total_bytes, 1);
+    if (job.total_files > 0)
+        return Math.min(job.done_files / job.total_files, 1);
     return 0;
 }
 
@@ -334,7 +352,12 @@ function errorDetail(cause: unknown): string {
 
 async function loadCatalog(): Promise<void> {
     try {
-        const response = await axiosInstance.get<CatalogItem[]>(`${RDS_API}/catalog`);
+        const response = await axiosInstance.get<CatalogItem[]>(
+            `${RDS_API}/catalog`,
+        );
+        if (!Array.isArray(response.data)) {
+            throw new TypeError(t('openDatasets.invalidResponse'));
+        }
         catalog.value = response.data;
     } catch (error_) {
         error.value = errorDetail(error_);
@@ -343,7 +366,12 @@ async function loadCatalog(): Promise<void> {
 
 async function refreshJobs(): Promise<void> {
     try {
-        const response = await axiosInstance.get<DownloadJob[]>(`${RDS_API}/jobs`);
+        const response = await axiosInstance.get<DownloadJob[]>(
+            `${RDS_API}/jobs`,
+        );
+        if (!Array.isArray(response.data)) {
+            throw new TypeError(t('openDatasets.invalidResponse'));
+        }
         jobs.value = response.data;
     } catch (error_) {
         error.value = errorDetail(error_);

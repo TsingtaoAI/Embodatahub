@@ -110,6 +110,10 @@ export default defineConfig((/* ctx */) => {
                 // =========================================
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
                 viteConfig.optimizeDeps = viteConfig.optimizeDeps ?? {};
+                // Rebuild the optimizer cache on dev startup. The frontend shares a
+                // persistent node_modules volume with bind-mounted workspace packages,
+                // so its cached package paths can outlive the installed package version.
+                viteConfig.optimizeDeps.force = true;
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access
                 viteConfig.optimizeDeps.include =
                     // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access

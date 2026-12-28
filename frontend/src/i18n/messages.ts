@@ -197,6 +197,10 @@ export const MESSAGES: Record<string, MessagePair> = {
     'openDatasets.importQc': ['导入质检', 'Import to quality checks'],
     'openDatasets.openProject': ['打开质检项目', 'Open quality project'],
     'openDatasets.dismiss': ['关闭', 'Dismiss'],
+    'openDatasets.invalidResponse': [
+        '数据集接口返回了无效响应，请检查 API 代理配置',
+        'The dataset API returned an invalid response. Check the API proxy configuration.',
+    ],
     'openDatasets.status.queued': ['排队中', 'Queued'],
     'openDatasets.status.running': ['下载中', 'Downloading'],
     'openDatasets.status.succeeded': ['已完成', 'Completed'],
@@ -1185,6 +1189,19 @@ export const MESSAGES: Record<string, MessagePair> = {
     'fileTopic.topic': ['主题', 'Topic'],
     'fileTopic.dataType': ['数据类型', 'Data type'],
     'fileTopic.messageCount': ['消息数', 'Messages'],
+    'fileTopic.openMessages': ['查看 {count} 条消息', 'View {count} messages'],
+    'fileTopic.noMessages': [
+        '当前没有可显示的消息',
+        'No preview messages are available.',
+    ],
+    'fileTopic.previewLoading': [
+        '正在准备消息预览...',
+        'Preparing message preview...',
+    ],
+    'fileTopic.previewUnavailable': [
+        '无法读取此文件的消息：{reason}',
+        'Cannot read messages from this file: {reason}',
+    ],
     'fileTopic.frequency': ['频率 (Hz)', 'Frequency (Hz)'],
     'metadata.dateFormatDmy': ['日.月.年', 'DD.MM.YYYY'],
     'metadata.inputPlaceholder': ['输入内容...', 'Enter content...'],

@@ -105,7 +105,7 @@ export const downloadFile = async (
     // eslint-disable-next-line @typescript-eslint/naming-convention
     preview_only = false,
 ): Promise<string> => {
-    const response = await axios.get<DownloadResponseDto>('files/download', {
+    const response = await axios.get<DownloadResponseDto>('/files/download', {
         params: {
             uuid,
 

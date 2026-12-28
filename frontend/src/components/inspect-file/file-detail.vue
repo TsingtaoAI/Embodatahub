@@ -67,6 +67,8 @@
                 :previews="preview.topicPreviews"
                 :loading-state="preview.topicLoadingState"
                 :topic-errors="preview.topicErrors"
+                :reader-ready="preview.isReaderReady.value"
+                :reader-error="preview.readerError.value ?? previewLoadError"
                 @load-preview="preview.fetchTopicMessages"
                 @pause-preview="preview.cancelTopic"
                 @resume-preview="handleResumePreview"
@@ -117,10 +119,11 @@
         <FileHistory v-if="events !== undefined" :events="events" />
 
         <div
-            v-if="preview.readerError.value"
+            v-if="preview.readerError.value || previewLoadError"
             class="q-my-md text-negative text-center"
         >
-            <q-icon name="sym_o_warning" /> {{ preview.readerError.value }}
+            <q-icon name="sym_o_warning" />
+            {{ preview.readerError.value ?? previewLoadError }}
         </div>
     </div>
 
@@ -159,6 +162,7 @@ const preview = useRosmsgPreview();
 const yamlContent = ref<string | undefined>(undefined);
 const tumContent = ref<string | undefined>(undefined);
 const svo2Url = ref<string | undefined>(undefined);
+const previewLoadError = ref<string | null>(null);
 
 const fileExtension = computed(
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -196,8 +200,14 @@ const displayTopics = computed(
 watch(
     () => file.value,
     async (currentFile) => {
-        if (currentFile?.state !== FileState.OK || preview.isReaderReady.value)
+        if (
+            currentFile?.state !== FileState.OK ||
+            preview.isReaderReady.value
+        ) {
             return;
+        }
+
+        previewLoadError.value = null;
 
         try {
             const url = await downloadFile(currentFile.uuid, false, true);
@@ -225,6 +235,10 @@ watch(
             }
         } catch (error_) {
             console.error(error_);
+            if (file.value?.uuid === currentFile.uuid) {
+                previewLoadError.value =
+                    error_ instanceof Error ? error_.message : String(error_);
+            }
         }
     },
     { immediate: true },

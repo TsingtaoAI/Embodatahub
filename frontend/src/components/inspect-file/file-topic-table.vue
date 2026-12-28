@@ -32,28 +32,26 @@
             :pagination="{ rowsPerPage: 15 }"
         >
             <template #body="props">
-                <q-tr
-                    :props="props"
-                    class="cursor-pointer hover:bg-grey-1"
-                    @click="() => toggleExpand(props)"
-                >
+                <q-tr :props="props" class="hover:bg-grey-1">
                     <q-td
                         v-for="col in props.cols"
                         :key="col.name"
                         :props="props"
-                        :auto-width="col.name === 'expand'"
                     >
-                        <template v-if="col.name === 'expand'">
+                        <template v-if="col.name === 'count'">
                             <q-btn
-                                round
                                 flat
                                 dense
-                                :icon="
-                                    props.expand
-                                        ? 'sym_o_expand_less'
-                                        : 'sym_o_expand_more'
+                                no-caps
+                                color="primary"
+                                :label="String(col.value)"
+                                :aria-label="
+                                    t('fileTopic.openMessages', {
+                                        count: props.row.nrMessages,
+                                    })
                                 "
-                                @click.stop="() => toggleExpand(props)"
+                                :disable="props.row.nrMessages <= 0"
+                                @click.stop="openMessages(props.row)"
                             />
                         </template>
 
@@ -62,40 +60,84 @@
                         </template>
                     </q-td>
                 </q-tr>
-
-                <q-tr v-if="props.expand" :props="props">
-                    <q-td colspan="100%" class="q-pa-none">
-                        <div class="q-pa-md">
-                            <MessageViewer
-                                :topic-name="props.row.name"
-                                :message-type="props.row.type"
-                                :total-count="props.row.nrMessages"
-                                :messages="previews[props.row.name] || []"
-                                :is-loading="
-                                    loadingState[props.row.name] || false
-                                "
-                                :error="topicErrors[props.row.name] || null"
-                                :topic-size="props.row.size"
-                                :protocol="props.row.protocol"
-                                @load-required="() => loadSmart(props.row)"
-                                @load-more="() => loadMore(props.row.name)"
-                                @pause-preview="
-                                    () => emit('pause-preview', props.row.name)
-                                "
-                            />
-                        </div>
-                    </q-td>
-                </q-tr>
             </template>
         </q-table>
+
+        <q-dialog
+            v-model="messagesDrawerOpen"
+            position="right"
+            full-height
+            @hide="pauseActiveTopic"
+        >
+            <q-card v-if="activeTopic" class="message-drawer column no-wrap">
+                <q-card-section
+                    class="row items-center justify-between q-pb-sm"
+                >
+                    <div class="message-drawer__heading">
+                        <div class="text-h6">{{ activeTopic.name }}</div>
+                        <div class="text-caption text-grey-7">
+                            {{ activeTopic.type }} ·
+                            {{
+                                t('fileTopic.openMessages', {
+                                    count: activeTopic.nrMessages,
+                                })
+                            }}
+                        </div>
+                    </div>
+                    <q-btn
+                        v-close-popup
+                        flat
+                        round
+                        dense
+                        icon="sym_o_close"
+                        :aria-label="t('common.close')"
+                    />
+                </q-card-section>
+                <q-separator />
+                <q-card-section class="col scroll q-pa-md">
+                    <MessageViewer
+                        v-if="readerReady"
+                        :topic-name="activeTopic.name"
+                        :message-type="activeTopic.type"
+                        :total-count="activeTopic.nrMessages"
+                        :messages="previews[activeTopic.name] || []"
+                        :is-loading="loadingState[activeTopic.name] || false"
+                        :error="topicErrors[activeTopic.name] || null"
+                        :topic-size="activeTopic.size"
+                        :protocol="activeTopic.protocol"
+                        @load-more="() => loadMore(activeTopic!.name)"
+                        @pause-preview="
+                            () => emit('pause-preview', activeTopic!.name)
+                        "
+                    />
+                    <div
+                        v-else-if="readerError"
+                        role="alert"
+                        class="text-negative bg-red-1 rounded-borders q-pa-md"
+                    >
+                        {{
+                            t('fileTopic.previewUnavailable', {
+                                reason: readerError,
+                            })
+                        }}
+                    </div>
+                    <div v-else class="column items-center q-pa-lg text-grey-7">
+                        <q-spinner-dots size="2em" color="primary" />
+                        <span class="q-mt-sm">{{
+                            t('fileTopic.previewLoading')
+                        }}</span>
+                    </div>
+                </q-card-section>
+            </q-card>
+        </q-dialog>
     </div>
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n';
 import AppSearchBar from 'components/common/app-search-bar.vue';
 import type { QTableColumn } from 'quasar';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { detectPreviewType, PreviewType } from '../../services/message-factory';
 import MessageViewer from './message-viewer.vue';
 
@@ -107,7 +149,6 @@ export interface TopicRow {
     nrMessages: number;
     size?: number;
     protocol?: string;
-    expand?: boolean;
 }
 
 const properties = defineProps<{
@@ -117,10 +158,14 @@ const properties = defineProps<{
     loadingState: Record<string, boolean>;
     topicErrors: Record<string, string | null>;
     isLoading: boolean;
+    readerReady: boolean;
+    readerError: string | null;
 }>();
 
 const emit = defineEmits(['load-preview', 'pause-preview', 'resume-preview']);
 const search = ref('');
+const activeTopic = ref<TopicRow | null>(null);
+const messagesDrawerOpen = ref(false);
 
 const filteredTopics = computed(() => {
     if (!search.value) return properties.topics;
@@ -133,13 +178,6 @@ const filteredTopics = computed(() => {
 });
 
 const columns = computed<QTableColumn[]>(() => [
-    {
-        name: 'expand',
-        label: '',
-        field: '',
-        align: 'center',
-        sortable: false,
-    },
     {
         name: 'name',
         label: t('fileTopic.topic'),
@@ -215,26 +253,50 @@ const getSmartLimit = (row: TopicRow): number => {
     return 5;
 };
 
-const toggleExpand = (props: { row: TopicRow; expand: boolean }): void => {
-    props.expand = !props.expand;
-    if (props.expand) {
-        const type = detectPreviewType(props.row.type);
-        const hasData =
-            properties.previews[props.row.name] &&
-            (properties.previews[props.row.name]?.length ?? 0) > 0;
+const openMessages = (row: TopicRow): void => {
+    if (activeTopic.value?.name !== row.name && activeTopic.value) {
+        emit('pause-preview', activeTopic.value.name);
+    }
 
-        // Only resume fetching for video/image topics (buffering)
-        // For others, only fetch if no data exists (initial load)
-        if (type === PreviewType.IMAGE) {
-            emit('resume-preview', props.row.name, 50);
-            if (!hasData) loadSmart(props.row);
-        } else if (!hasData) {
-            loadSmart(props.row);
-        }
-    } else {
-        emit('pause-preview', props.row.name);
+    activeTopic.value = row;
+    messagesDrawerOpen.value = true;
+    requestTopicPreview(row);
+};
+
+const pauseActiveTopic = (): void => {
+    if (activeTopic.value) emit('pause-preview', activeTopic.value.name);
+    activeTopic.value = null;
+};
+
+const requestTopicPreview = (row: TopicRow): void => {
+    if (!properties.readerReady) return;
+
+    const type = detectPreviewType(row.type);
+    const hasData = (properties.previews[row.name]?.length ?? 0) > 0;
+    if (type === PreviewType.IMAGE) {
+        emit('resume-preview', row.name, 50);
+    }
+    if (!hasData && !properties.loadingState[row.name]) {
+        loadSmart(row);
     }
 };
+
+watch(
+    () => properties.readerReady,
+    (readerReady) => {
+        const row = activeTopic.value;
+        if (
+            !readerReady ||
+            !messagesDrawerOpen.value ||
+            !row ||
+            properties.previews[row.name]?.length ||
+            properties.loadingState[row.name]
+        ) {
+            return;
+        }
+        requestTopicPreview(row);
+    },
+);
 
 // Directly load specific count (Base function)
 const loadData = (topic: string, count: number, append = false): void => {
@@ -257,3 +319,16 @@ const loadMore = (topicName: string): void => {
     loadData(topicName, limit, true);
 };
 </script>
+
+<style scoped>
+.message-drawer {
+    width: min(860px, 82vw);
+    max-width: 100vw;
+    height: 100vh;
+}
+
+.message-drawer__heading {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+</style>
