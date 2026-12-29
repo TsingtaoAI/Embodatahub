@@ -5,6 +5,8 @@
                 :is="RobotDataStudio"
                 :initial-page="rdsPage"
                 :dataset="queryString('dataset')"
+                :dataset-id="queryString('datasetId')"
+                :task-id="queryString('taskId')"
                 :project-uuid="queryString('projectUuid')"
                 :project-name="queryString('projectName')"
                 :language="rdsLanguage"

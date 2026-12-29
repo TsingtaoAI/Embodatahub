@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    "./embedded": "./src/embedded.ts"
+    "./embedded": "./src/embedded.ts",
+    "./rerun-viewer": "./src/components/RerunViewer.vue"
   },
   "scripts": {
     "dev": "vite",

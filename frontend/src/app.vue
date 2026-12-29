@@ -1,10 +1,20 @@
 <template>
-    <router-view />
+    <ConfigProvider :theme="antdTheme">
+        <router-view />
+    </ConfigProvider>
 </template>
 
 <script setup lang="ts">
 import type { FileUploadDto } from '@rslstudio/api-dto/types/upload.dto';
+import { ConfigProvider, type ThemeConfig } from 'antdv-next';
 import { provide, Ref, ref } from 'vue';
+
+const antdTheme: ThemeConfig = {
+    token: {
+        colorPrimary: '#0F62FE',
+        borderRadius: 8,
+    },
+};
 
 const uploads: Ref<Ref<FileUploadDto>[]> = ref([]);
 // Provide the globalState object

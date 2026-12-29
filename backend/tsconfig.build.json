@@ -4,7 +4,9 @@
     "include": [
         "src/**/*",
         "../packages/**/*",
+        "../packages/backend-common/src/entities/collection-task/**/*",
         "../packages/backend-common/src/entities/rds/**/*",
+        "../packages/api-dto/src/types/collection-task.dto.ts",
         "../packages/api-dto/src/types/rds/**/*",
         "src/access_config.json"
     ],

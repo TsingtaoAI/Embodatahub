@@ -64,7 +64,7 @@ const mainMenu = computed<MainMenu[]>(() => {
         {
             title: t('header.dataCollection'),
             icon: 'sym_o_videocam',
-            to: ROUTES.DATA_COLLECTION_EGODATA_VIDEO.path,
+            to: ROUTES.DATA_COLLECTION_TASKS.path,
             subpageNames: [
                 ROUTES.DATA_COLLECTION_EGODATA_VIDEO.name,
                 ROUTES.DATA_COLLECTION_TELEOP.name,
@@ -72,8 +72,15 @@ const mainMenu = computed<MainMenu[]>(() => {
                 ROUTES.DATA_COLLECTION_MOCAP.name,
                 ROUTES.DATA_COLLECTION_SIMULATION.name,
                 ROUTES.DATA_COLLECTION_OPEN_DATASETS.name,
+                ROUTES.DATA_COLLECTION_ALIGNMENT.name,
+                ROUTES.COLLECTION_TASK_WIZARD.name,
+                ROUTES.DATA_COLLECTION_TASKS.name,
             ],
             children: [
+                {
+                    title: t('mission.createMission'),
+                    to: ROUTES.COLLECTION_TASK_WIZARD.path,
+                },
                 {
                     title: t('header.videoProcessing'),
                     to: ROUTES.DATA_COLLECTION_EGODATA_VIDEO.path,
@@ -98,6 +105,10 @@ const mainMenu = computed<MainMenu[]>(() => {
                     title: t('header.openDatasets'),
                     to: ROUTES.DATA_COLLECTION_OPEN_DATASETS.path,
                 },
+                {
+                    title: t('header.alignment'),
+                    to: ROUTES.DATA_COLLECTION_ALIGNMENT.path,
+                },
             ],
         },
         {
@@ -108,6 +119,8 @@ const mainMenu = computed<MainMenu[]>(() => {
                 ROUTES.ROBOT_DATA_STUDIO.name,
                 ROUTES.ROBOT_DATA_STUDIO_REACT.name,
                 ROUTES.ROBOT_DATA_STUDIO_VUE.name,
+                ROUTES.ROBOT_DATA_STUDIO_VLM.name,
+                ROUTES.ROBOT_DATA_STUDIO_IMPORT.name,
             ],
             children: [
                 ...(import.meta.env.DEV
@@ -123,22 +136,18 @@ const mainMenu = computed<MainMenu[]>(() => {
                     to: ROUTES.ROBOT_DATA_STUDIO_VUE.path,
                 },
                 {
+                    title: t('header.vlmSettings'),
+                    to: ROUTES.ROBOT_DATA_STUDIO_VLM.path,
+                },
+                {
+                    title: t('header.importDataset'),
+                    to: ROUTES.ROBOT_DATA_STUDIO_IMPORT.path,
+                },
+                {
                     title: t('header.streamMonitor'),
                     to: ROUTES.STREAM_MONITOR.path,
                 },
             ],
-        },
-        {
-            title: t('header.alignment'),
-            icon: 'sym_o_compare_arrows',
-            to: ROUTES.DATA_COLLECTION_ALIGNMENT.path,
-            subpageNames: [ROUTES.DATA_COLLECTION_ALIGNMENT.name],
-        },
-        {
-            title: t('header.vlmSettings'),
-            icon: 'sym_o_model_training',
-            to: ROUTES.ROBOT_DATA_STUDIO_VLM.path,
-            subpageNames: [ROUTES.ROBOT_DATA_STUDIO_VLM.name],
         },
         {
             title: t('header.dataTable'),

@@ -46,6 +46,7 @@ export class StorageAuthService {
                     Effect: 'Allow',
                     Action: [
                         's3:PutObject',
+                        's3:GetObject',
                         // Required for multipart uploads (files >8MB via boto3/aws sdk)
                         // SeaweedFS enforces each of these as distinct actions
                         's3:CreateMultipartUpload',

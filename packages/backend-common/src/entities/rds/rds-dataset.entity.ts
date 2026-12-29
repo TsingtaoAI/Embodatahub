@@ -24,15 +24,15 @@ export class RdsDatasetEntity extends BaseEntity {
     name!: string;
 
     /** 数据集在文件系统上的路径 */
-    @Column({ nullable: true })
+    @Column({ type: 'text', nullable: true })
     path!: string | null;
 
     /** 数据格式标识 (lerobot_v2_1, act_hdf5, robomimic_hdf5, umi_zarr 等) */
-    @Column({ nullable: true })
+    @Column({ type: 'character varying', nullable: true })
     format!: string | null;
 
     /** 格式版本号 */
-    @Column({ nullable: true })
+    @Column({ type: 'character varying', nullable: true })
     version!: string | null;
 
     /** Episode 总数 */

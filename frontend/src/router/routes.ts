@@ -14,14 +14,14 @@ const ROUTES = {
     DASHBOARD: routeWithLayout({
         name: 'DashboardPage',
         path: '/dashboard',
-        component: () => import('pages/dashboard-page.vue'),
+        component: () => import('pages/dashboard/dashboard-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
     LOGIN: routeWithLayout({
         name: 'LoginPage',
         path: '/login',
-        component: () => import('pages/login-page.vue'),
+        component: () => import('pages/account/login-page.vue'),
         layout: () => import('layouts/no-top-nav-layout.vue'),
     }),
 
@@ -29,7 +29,7 @@ const ROUTES = {
         name: 'DataTablePage',
         path: '/datatable',
         breadcrumbs: [{ displayName: 'breadcrumb.allData', to: undefined }],
-        component: () => import('pages/data-table-page.vue'),
+        component: () => import('pages/data/data-table-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -37,7 +37,7 @@ const ROUTES = {
         name: 'UploadPage',
         path: '/upload',
         breadcrumbs: [{ displayName: 'breadcrumb.allUploads', to: undefined }],
-        component: () => import('pages/upload-page.vue'),
+        component: () => import('pages/data/upload-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -67,24 +67,24 @@ const ROUTES = {
             {
                 name: 'ActionPageTabsChild',
                 path: ':tab?',
-                component: () => import('pages/action-page.vue'),
+                component: () => import('pages/actions/action-page.vue'),
             },
             {
                 name: 'ActionTemplateEdit',
                 path: 'template/:templateId/edit',
-                component: () => import('pages/action-page.vue'),
+                component: () => import('pages/actions/action-page.vue'),
                 meta: { drawerAction: ActionDrawerMode.ACTION_EDIT },
             },
             {
                 name: 'ActionTemplateHistory',
                 path: 'template/:templateId/history',
-                component: () => import('pages/action-page.vue'),
+                component: () => import('pages/actions/action-page.vue'),
                 meta: { drawerAction: ActionDrawerMode.ACTION_HISTORY },
             },
             {
                 name: 'ActionTemplateLaunch',
                 path: 'template/:templateId/launch',
-                component: () => import('pages/action-page.vue'),
+                component: () => import('pages/actions/action-page.vue'),
                 meta: { drawerAction: ActionDrawerMode.ACTION_LAUNCH },
             },
         ],
@@ -98,14 +98,14 @@ const ROUTES = {
             { displayName: 'breadcrumb.executions', to: '/actions/runs' },
             { displayName: 'breadcrumb.execDetails', to: undefined },
         ],
-        component: () => import('pages/action-details-page.vue'),
+        component: () => import('pages/actions/action-details-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
     LANDING: routeWithLayout({
         name: 'LandingPage',
         path: '/landing',
-        component: () => import('pages/landing-page.vue'),
+        component: () => import('pages/entry/landing-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -115,7 +115,7 @@ const ROUTES = {
         breadcrumbs: [
             { displayName: 'breadcrumb.allProjects', to: '/projects' },
         ],
-        component: () => import('pages/projects-explorer-page.vue'),
+        component: () => import('pages/projects/projects-explorer-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -130,7 +130,7 @@ const ROUTES = {
             { displayName: 'breadcrumb.datasetQuality', to: undefined },
         ],
         path: '/project/:projectUuid/datasets',
-        component: () => import('pages/project-datasets-page.vue'),
+        component: () => import('pages/projects/project-datasets-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -140,11 +140,23 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: '新建采集任务', to: undefined },
         ],
-        component: () => import('pages/collection-task-wizard-page.vue'),
+        component: () =>
+            import('pages/collection/collection-task-wizard-page.vue'),
+        layout: () => import('layouts/main-layout/main-layout.vue'),
+    }),
+
+    DATA_COLLECTION_TASKS: routeWithLayout({
+        name: 'DataCollectionTasksPage',
+        path: '/data-collection/tasks',
+        breadcrumbs: [
+            { displayName: 'breadcrumb.dataCollection', to: undefined },
+            { displayName: '采集任务', to: undefined },
+        ],
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -155,7 +167,7 @@ const ROUTES = {
             { displayName: ':project_name', to: undefined },
         ],
         path: '/project/:projectUuid/missions',
-        component: () => import('pages/missions-explorer-page.vue'),
+        component: () => import('pages/projects/missions-explorer-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -170,7 +182,7 @@ const ROUTES = {
             { displayName: ':mission_name', to: undefined },
         ],
         path: '/project/:projectUuid/mission/:missionUuid/:tab(files|actions)?',
-        component: () => import('pages/files-explorer-page.vue'),
+        component: () => import('pages/projects/files-explorer-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -189,21 +201,21 @@ const ROUTES = {
             { displayName: ':file_name', to: undefined },
         ],
         path: '/project/:projectUuid/mission/:missionUuid/file/:file_uuid',
-        component: () => import('pages/file-info-page.vue'),
+        component: () => import('pages/projects/file-info-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
     ERROR_404: routeWithLayout({
         name: 'Error404Page',
         path: '/:catchAll(.*)',
-        component: () => import('pages/error-404-page.vue'),
+        component: () => import('pages/system/error-404-page.vue'),
         layout: () => import('layouts/no-top-nav-layout.vue'),
     }),
 
     ERROR_403: routeWithLayout({
         name: 'Error403Page',
         path: '/error-403',
-        component: () => import('pages/error-403-page.vue'),
+        component: () => import('pages/system/error-403-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -211,7 +223,7 @@ const ROUTES = {
         name: 'UserProfilePage',
         path: '/user-profile',
         breadcrumbs: [{ displayName: 'breadcrumb.profile', to: undefined }],
-        component: () => import('pages/user-profile-page.vue'),
+        component: () => import('pages/account/user-profile-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -222,7 +234,7 @@ const ROUTES = {
         ],
         name: 'AccessGroupsPage',
         path: '/access-groups',
-        component: () => import('pages/access-groups-page.vue'),
+        component: () => import('pages/access/access-groups-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -237,7 +249,7 @@ const ROUTES = {
         ],
         name: 'AccessGroupDetailPage',
         path: '/access-group/:uuid',
-        component: () => import('pages/access-group-details-page.vue'),
+        component: () => import('pages/access/access-group-details-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -247,7 +259,7 @@ const ROUTES = {
         breadcrumbs: [
             { displayName: 'breadcrumb.adminSettings', to: undefined },
         ],
-        component: () => import('pages/admin-settings-page.vue'),
+        component: () => import('pages/admin/admin-settings-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -261,7 +273,7 @@ const ROUTES = {
             },
             { displayName: 'breadcrumb.egodata', to: undefined },
         ],
-        component: () => import('pages/egodata-studio-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -271,15 +283,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
-            },
-            {
-                displayName: 'breadcrumb.egodata',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.videoProcessing', to: undefined },
         ],
-        component: () => import('pages/egodata-studio-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -290,11 +298,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.teleop', to: undefined },
         ],
-        component: () => import('pages/data-collection-placeholder-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -304,11 +312,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.umi', to: undefined },
         ],
-        component: () => import('pages/data-collection-placeholder-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -318,11 +326,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.mocap', to: undefined },
         ],
-        component: () => import('pages/data-collection-placeholder-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -332,11 +340,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.simulation', to: undefined },
         ],
-        component: () => import('pages/data-collection-placeholder-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -346,11 +354,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.openDatasets', to: undefined },
         ],
-        component: () => import('pages/open-datasets-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -360,11 +368,11 @@ const ROUTES = {
         breadcrumbs: [
             {
                 displayName: 'breadcrumb.dataCollection',
-                to: '/data-collection/egodata',
+                to: '/data-collection/tasks',
             },
             { displayName: 'breadcrumb.alignment', to: undefined },
         ],
-        component: () => import('pages/robot-data-studio-page.vue'),
+        component: () => import('pages/collection/collection-tasks-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -377,7 +385,7 @@ const ROUTES = {
                 to: '/robot-data-studio',
             },
         ],
-        component: () => import('pages/robot-data-studio-page.vue'),
+        component: () => import('pages/quality/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -390,7 +398,7 @@ const ROUTES = {
                 to: '/robot-data-studio',
             },
         ],
-        component: () => import('pages/robot-data-studio-page.vue'),
+        component: () => import('pages/quality/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -403,7 +411,7 @@ const ROUTES = {
                 to: '/robot-data-studio',
             },
         ],
-        component: () => import('pages/robot-data-studio-page.vue'),
+        component: () => import('pages/quality/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -417,7 +425,7 @@ const ROUTES = {
             },
             { displayName: 'breadcrumb.vlmSettings', to: undefined },
         ],
-        component: () => import('pages/robot-data-studio-page.vue'),
+        component: () => import('pages/quality/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -431,7 +439,7 @@ const ROUTES = {
             },
             { displayName: 'breadcrumb.importDataset', to: undefined },
         ],
-        component: () => import('pages/robot-data-studio-page.vue'),
+        component: () => import('pages/quality/robot-data-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -441,7 +449,7 @@ const ROUTES = {
         breadcrumbs: [
             { displayName: 'breadcrumb.sceneVisualization', to: undefined },
         ],
-        component: () => import('pages/spark-studio-page.vue'),
+        component: () => import('pages/studios/spark-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -452,7 +460,7 @@ const ROUTES = {
         breadcrumbs: [
             { displayName: 'breadcrumb.classroomStudio', to: undefined },
         ],
-        component: () => import('pages/classroom-studio-page.vue'),
+        component: () => import('pages/studios/classroom-studio-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -462,7 +470,7 @@ const ROUTES = {
         breadcrumbs: [
             { displayName: 'breadcrumb.modelTraining', to: undefined },
         ],
-        component: () => import('pages/world-model-page.vue'),
+        component: () => import('pages/studios/world-model-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -472,7 +480,7 @@ const ROUTES = {
         breadcrumbs: [
             { displayName: 'breadcrumb.streamMonitor', to: '/stream-monitor' },
         ],
-        component: () => import('pages/stream-monitor-page.vue'),
+        component: () => import('pages/monitoring/stream-monitor-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
@@ -480,14 +488,14 @@ const ROUTES = {
         name: 'AboutPage',
         path: '/about',
         breadcrumbs: [{ displayName: 'breadcrumb.about', to: undefined }],
-        component: () => import('pages/about-page.vue'),
+        component: () => import('pages/system/about-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 
     HOME: routeWithLayout({
         name: 'HomePage',
         path: '/',
-        component: () => import('pages/index-page.vue'),
+        component: () => import('pages/entry/index-page.vue'),
         layout: () => import('layouts/main-layout/main-layout.vue'),
     }),
 };

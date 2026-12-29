@@ -22,6 +22,7 @@ export interface CollectionTaskSummary {
     progress: number;
     datasetUuid: string;
     datasetStatus: string;
+    error?: string | null;
 }
 
 export const getCollectionTasksByProject = async (

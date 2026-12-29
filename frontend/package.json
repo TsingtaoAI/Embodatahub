@@ -13,6 +13,7 @@
         "build": "sh ./create_build_info.sh && node ./scripts/copy-rds-assets.mjs && quasar build"
     },
     "dependencies": {
+        "@antdv-vue/pro-layout": "^2.1.2",
         "@aws-sdk/client-s3": "3.1005.0",
         "@foxglove/rosbag": "^0.4.1",
         "@foxglove/rosmsg": "^5.0.5",
@@ -28,6 +29,7 @@
         "@types/js-yaml": "^4.0.9",
         "@types/lz4js": "^0.2.2",
         "axios": "^1.13.6",
+        "antdv-next": "^1.8.5",
         "buffer": "^6.0.3",
         "class-transformer": "^0.5.1",
         "date-fns": "^4.1.0",

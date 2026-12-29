@@ -280,9 +280,18 @@ const vlm = useVlmSettings(project, vlmActive);
 const promptTemplates = usePromptTemplates(project, vlmActive);
 const navigation = computed(() => [
     { key: 'quality', label: copy.value.topbar.qualityInspection },
+    { key: 'vlm', label: copy.value.topbar.vlmSettings },
+    { key: 'alignment', label: copy.value.topbar.alignment },
+    {
+        key: 'import',
+        label: copy.value.topbar.importDataset,
+        disabled: isCleaning.value,
+    },
     { key: 'scan', label: copy.value.topbar.scan },
     { key: 'fieldmap', label: copy.value.topbar.fieldMap },
     { key: 'benefit', label: copy.value.topbar.benefit },
+    { key: 'training', label: copy.value.topbar.training },
+    { key: 'video', label: copy.value.topbar.videoInspection },
 ]);
 
 function changePage(value: string) {

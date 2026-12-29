@@ -1,6 +1,6 @@
 ---
 name: antdv-next
-description: Antdv Next Vue 3 component library. Use when locating component API docs, props/events/slots, playground demos, or theme token definitions.
+description: Antdv Next Vue 3 component library and this repository's frontend conventions. Use when locating component API docs, props/events/slots, playground demos, theme token definitions, or implementing/refactoring pages and components in frontend/ and robot-data-studio/apps/web-vue/.
 metadata:
   author: Antdv Next team
   version: "2026-12-06"
@@ -14,6 +14,10 @@ metadata:
 Language: en-US
 
 Docs and demos are copied into `references/` for offline use.
+
+## Project Frontend Standards
+
+For any work in `frontend/` or `robot-data-studio/apps/web-vue/`, read [FRONTEND.md](FRONTEND.md) first: target stack (antdv-next + `@antdv-vue/pro-layout`), global `ConfigProvider` location, feature-based page directories, module layering, and Docker dev-server notes.
 
 ## Vue Docs
 

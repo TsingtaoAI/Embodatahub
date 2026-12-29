@@ -1,4 +1,4 @@
-import { ApiOkResponse } from '@/decorators';
+import { ApiOkResponse, OutputDto } from '@/decorators';
 import { AuthenticatedRequest } from '@/endpoints/auth/auth.types';
 import { AdminOnly, LoggedIn } from '@/endpoints/auth/roles.decorator';
 import { ProjectGuardService } from '@/services/project-guard.service';
@@ -18,7 +18,11 @@ import {
 } from '@nestjs/common';
 import {
     CollectionTaskInitializationResponseDto,
+    CollectionTaskArchiveMissionResponseDto,
+    CollectionTaskContextResponseDto,
+    CollectionTaskSummaryDto,
     CollectionUploadProgressDto,
+    CollectionUploadProgressResponseDto,
     CollectionUploadSessionResponseDto,
     CreateRdsDatasetDto,
     CreateRdsFilterResultDto,
@@ -96,6 +100,10 @@ export class RdsController {
 
     @Patch('collection-tasks/:taskUuid/upload-progress')
     @LoggedIn()
+    @ApiOkResponse({
+        description: '记录上传文件的分块进度',
+        type: CollectionUploadProgressResponseDto,
+    })
     async recordCollectionUploadProgress(
         @Param('taskUuid') taskUuid: string,
         @Body() dto: CollectionUploadProgressDto,
@@ -111,6 +119,7 @@ export class RdsController {
 
     @Post('collection-tasks/:taskUuid/pause-upload')
     @LoggedIn()
+    @OutputDto(null)
     async pauseCollectionUpload(
         @Param('taskUuid') taskUuid: string,
         @Req() request: AuthenticatedRequest,
@@ -125,6 +134,10 @@ export class RdsController {
 
     @Post('collection-tasks/:taskUuid/resume-upload')
     @LoggedIn()
+    @ApiOkResponse({
+        description: '恢复上传并返回可续传会话',
+        type: CollectionUploadSessionResponseDto,
+    })
     async resumeCollectionUpload(
         @Param('taskUuid') taskUuid: string,
         @Req() request: AuthenticatedRequest,
@@ -138,6 +151,7 @@ export class RdsController {
 
     @Post('collection-tasks/:taskUuid/cancel-upload')
     @LoggedIn()
+    @OutputDto(null)
     async cancelCollectionUpload(
         @Param('taskUuid') taskUuid: string,
         @Req() request: AuthenticatedRequest,
@@ -172,10 +186,14 @@ export class RdsController {
 
     @Get('collection-tasks/:taskUuid')
     @LoggedIn()
+    @ApiOkResponse({
+        description: '读取采集任务及其 Dataset 上下文',
+        type: CollectionTaskContextResponseDto,
+    })
     async getCollectionTaskContext(
         @Param('taskUuid') taskUuid: string,
         @Req() request: AuthenticatedRequest,
-    ): Promise<Record<string, unknown>> {
+    ): Promise<CollectionTaskContextResponseDto> {
         const projectUuid =
             await this.rdsService.getCollectionTaskProjectUuid(taskUuid);
         if (
@@ -193,11 +211,15 @@ export class RdsController {
 
     @Post('collection-tasks/:taskUuid/archive-mission')
     @LoggedIn()
+    @ApiOkResponse({
+        description: '返回采集任务关联的归档 Mission',
+        type: CollectionTaskArchiveMissionResponseDto,
+    })
     async ensureCollectionArchiveMission(
         @Param('taskUuid') taskUuid: string,
         @Body() dto: EnsureCollectionArchiveMissionDto,
         @Req() request: AuthenticatedRequest,
-    ): Promise<{ missionUuid: string }> {
+    ): Promise<CollectionTaskArchiveMissionResponseDto> {
         await this.assertCollectionTaskWriteAccess(taskUuid, request);
         return this.rdsService.ensureCollectionArchiveMission(
             taskUuid,
@@ -272,6 +294,10 @@ export class RdsController {
 
     @Get('projects/:projectUuid/collection-tasks')
     @LoggedIn()
+    @ApiOkResponse({
+        description: '获取项目下的采集任务',
+        type: [CollectionTaskSummaryDto],
+    })
     async getCollectionTasksByProject(
         @Param('projectUuid') projectUuid: string,
         @Req() request: AuthenticatedRequest,
@@ -288,6 +314,7 @@ export class RdsController {
 
     @Get('projects/:projectUuid/archive-bundles')
     @LoggedIn()
+    @OutputDto(null)
     async listArchiveBundles(
         @Param('projectUuid') projectUuid: string,
         @Req() request: AuthenticatedRequest,
@@ -309,6 +336,7 @@ export class RdsController {
 
     @Get('projects/:projectUuid/costs')
     @LoggedIn()
+    @OutputDto(null)
     async getProjectCosts(
         @Param('projectUuid') projectUuid: string,
         @Req() request: AuthenticatedRequest,
@@ -330,6 +358,7 @@ export class RdsController {
 
     @Get('archive-bundles/:bundleId/download')
     @LoggedIn()
+    @OutputDto(null)
     async downloadArchiveBundle(
         @Param('bundleId') bundleId: string,
         @Req() request: AuthenticatedRequest,
@@ -370,6 +399,7 @@ export class RdsController {
 
     @Post('projects/:projectUuid/authorization-grade')
     @AdminOnly()
+    @OutputDto(null)
     async setProjectAuthorizationGrade(
         @Param('projectUuid') projectUuid: string,
         @Body() dto: SetRdsAuthorizationGradeDto,
@@ -406,7 +436,7 @@ export class RdsController {
 
     @Get('datasets/:uuid/provenance')
     @LoggedIn()
-    @ApiOkResponse({ description: '读取数据集逐集信号来源和保真度' })
+    @OutputDto(null)
     async getDatasetProvenance(
         @Param('uuid') uuid: string,
         @Query('source') source: string | undefined,
@@ -439,9 +469,7 @@ export class RdsController {
     }
 
     @Delete('datasets/:uuid')
-    @ApiOkResponse({
-        description: '删除数据集',
-    })
+    @OutputDto(null)
     async deleteDataset(@Param('uuid') uuid: string): Promise<void> {
         return this.rdsService.deleteDataset(uuid);
     }

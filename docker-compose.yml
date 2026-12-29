@@ -28,13 +28,13 @@ services:
 
         develop:
             watch:
-                - action: sync
+                - action: sync+restart
                   path: ./packages
                   target: /app/packages
                   ignore:
                       - node_modules/
                       - dist/
-                - action: sync
+                - action: sync+restart
                   path: ./backend
                   target: /app/backend
                   ignore:

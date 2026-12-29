@@ -217,7 +217,7 @@
 <script setup lang="ts">
 import type { ProjectDto } from '@rslstudio/api-dto/types/project/base-project.dto';
 import axios from 'src/api/axios';
-import ENV from 'src/environment';
+import ROUTES from 'src/router/routes';
 import { buildCollectionManifest } from 'src/services/collection-manifest';
 import {
     finalizeCollectionTask,
@@ -229,9 +229,10 @@ import {
 } from 'src/services/collection-task-service';
 import { filteredProjects } from 'src/services/queries/project';
 import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 const route = useRoute();
+const router = useRouter();
 const folderInput = ref<HTMLInputElement>();
 const files = ref<CollectionFile[]>([]);
 const sourceType = ref<'upload' | 'server_path' | 'open_dataset'>('upload');
@@ -530,9 +531,10 @@ async function cancelUpload() {
 
 function openQuality() {
     if (!task.value) return;
-    const url = new URL(ENV.RDS_FRONTEND_URL);
-    url.searchParams.set('taskId', task.value.taskUuid);
-    window.location.assign(url.toString());
+    void router.push({
+        path: ROUTES.ROBOT_DATA_STUDIO_VUE.path,
+        query: { taskId: task.value.taskUuid },
+    });
 }
 
 function formatBytes(value: number): string {

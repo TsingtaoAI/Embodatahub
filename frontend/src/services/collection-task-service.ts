@@ -102,6 +102,8 @@ export async function uploadCollectionFolder(
             endpoint: session.endpoint,
             region: session.region,
             forcePathStyle: true,
+            // Workaround for https://github.com/aws/aws-sdk-js-v3/issues/6834
+            requestChecksumCalculation: 'WHEN_REQUIRED',
             credentials: {
                 accessKeyId: sessionFile.accessCredentials.accessKey,
                 secretAccessKey: sessionFile.accessCredentials.secretKey,

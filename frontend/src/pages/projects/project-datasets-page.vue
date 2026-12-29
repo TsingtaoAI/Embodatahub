@@ -386,8 +386,8 @@
 import type { ProjectWithRequiredTagsDto } from '@rslstudio/api-dto/types/project/project-with-required-tags.dto';
 import type { RdsDatasetSummaryDto } from '@rslstudio/api-dto/types/rds/rds-dataset.dto';
 import ProjectDatasetEvidenceDialog from 'src/components/project-dataset-evidence-dialog.vue';
-import ENV from 'src/environment';
 import { useProjectUUID } from 'src/hooks/router-hooks';
+import ROUTES from 'src/router/routes';
 import { getProject } from 'src/services/queries/project';
 import {
     getArchiveBundles,
@@ -732,9 +732,10 @@ function navigateToRdsImport() {
 }
 
 function openTaskQuality(taskUuid: string) {
-    const url = new URL(ENV.RDS_FRONTEND_URL);
-    url.searchParams.set('taskId', taskUuid);
-    window.location.assign(url.toString());
+    void $router.push({
+        path: ROUTES.ROBOT_DATA_STUDIO_VUE.path,
+        query: { taskId: taskUuid },
+    });
 }
 
 onMounted(() => {

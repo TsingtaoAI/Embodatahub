@@ -114,6 +114,87 @@ export class CollectionTaskInitializationResponseDto {
     datasetStatus!: 'draft' | 'ready';
 }
 
+export class CollectionTaskSummaryDto {
+    @IsUUID()
+    taskUuid!: string;
+
+    @IsString()
+    name!: string;
+
+    @IsString()
+    sourceType!: string;
+
+    @IsString()
+    status!: string;
+
+    @IsNumber()
+    progress!: number;
+
+    @IsUUID()
+    datasetUuid!: string;
+
+    @IsString()
+    datasetStatus!: string;
+
+    @IsOptional()
+    @IsString()
+    error!: string | null;
+}
+
+export class CollectionTaskContextDatasetDto {
+    @IsOptional()
+    @IsString()
+    path!: string | null;
+
+    @IsOptional()
+    @IsString()
+    format!: string | null;
+
+    @IsOptional()
+    @IsString()
+    version!: string | null;
+
+    @IsString()
+    status!: string;
+}
+
+export class CollectionTaskContextResponseDto {
+    @IsUUID()
+    taskUuid!: string;
+
+    @IsUUID()
+    projectUuid!: string;
+
+    @IsOptional()
+    @IsUUID()
+    missionUuid!: string | null;
+
+    @IsUUID()
+    datasetUuid!: string;
+
+    @IsString()
+    status!: string;
+
+    @IsString()
+    datasetStatus!: string;
+
+    @IsString()
+    sourceType!: string;
+
+    @IsOptional()
+    @IsObject()
+    sourceRef!: Record<string, unknown> | null;
+
+    @ValidateNested()
+    @Type(() => CollectionTaskContextDatasetDto)
+    dataset!: CollectionTaskContextDatasetDto;
+}
+
+export class CollectionTaskArchiveMissionResponseDto {
+    @IsUUID()
+    missionUuid!: string;
+}
+
 export class CollectionUploadSessionDto {
     @IsUUID()
     taskUuid!: string;
@@ -194,6 +275,15 @@ export class CollectionUploadProgressDto {
     @IsOptional()
     @IsBoolean()
     uploaded!: boolean;
+}
+
+export class CollectionUploadProgressResponseDto {
+    @IsInt()
+    @Min(0)
+    progress!: number;
+
+    @IsString()
+    status!: string;
 }
 
 export class CollectionUploadPartDto {

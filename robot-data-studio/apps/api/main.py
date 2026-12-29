@@ -1258,9 +1258,11 @@ def create_app(
             raise HTTPException(status_code=400, detail="Upload storage location is incomplete")
         destination = service.artifact_root / "collection-tasks" / task_uuid
         try:
+            from robot_data_studio.archive_client import resolve_s3_endpoint
+
             prepared = collection_adapters["upload"].materialize(
                 files,
-                endpoint=endpoint,
+                endpoint=resolve_s3_endpoint(),
                 bucket=bucket,
                 region=region,
                 destination=destination,

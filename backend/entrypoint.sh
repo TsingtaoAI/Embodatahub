@@ -4,7 +4,10 @@ if [ "$DEVBUILD" = "true" ]; then
   npm run gen:docs /app/docs/development/api/generated &
   # start:dev is intentionally blocked in package.json on the release host.
   # The dev container must invoke Nest directly so the API actually listens.
-  pnpm exec nest start --watch &
+  # Compose restarts this service after syncing API sources. Nest's internal
+  # watcher tries to kill child processes with `ps`, which is not installed in
+  # the slim dev image and leaves the API dead after a rebuild.
+  pnpm exec nest start &
   sleep 10
 
   # Only try to access packages/seed in development where the volume is mounted

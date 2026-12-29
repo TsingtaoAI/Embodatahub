@@ -25,6 +25,9 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
     CollectionTaskInitializationResponseDto,
+    CollectionTaskArchiveMissionResponseDto,
+    CollectionTaskContextResponseDto,
+    CollectionTaskSummaryDto,
     CollectionUploadFileCredentialDto,
     CollectionUploadProgressDto,
     CollectionUploadSessionResponseDto,
@@ -854,7 +857,6 @@ export class RdsService {
                         relativePath,
                         objectKey: entry.objectKey as string,
                         size: entry.size,
-                        accessCredentials: null,
                         uploaded: true,
                         multipartUploadId: entry.multipartUploadId as
                             | string
@@ -1009,7 +1011,7 @@ export class RdsService {
 
     async getCollectionTaskContext(
         taskUuid: string,
-    ): Promise<Record<string, unknown>> {
+    ): Promise<CollectionTaskContextResponseDto> {
         const task = await this.dataSource
             .getRepository(CollectionTaskEntity)
             .findOne({
@@ -1047,7 +1049,7 @@ export class RdsService {
         taskUuid: string,
         user: UserEntity,
         legacyMissionUuid?: string,
-    ): Promise<{ missionUuid: string }> {
+    ): Promise<CollectionTaskArchiveMissionResponseDto> {
         return this.dataSource.transaction(async (manager) => {
             const task = await manager.findOne(CollectionTaskEntity, {
                 where: { uuid: taskUuid },
@@ -1903,15 +1905,9 @@ export class RdsService {
             .then((entity) => datasetEntityToDto(entity));
     }
 
-    async getCollectionTasksByProject(projectUuid: string): Promise<Array<{
-        taskUuid: string;
-        name: string;
-        sourceType: string;
-        status: string;
-        progress: number;
-        datasetUuid: string;
-        datasetStatus: string;
-    }>> {
+    async getCollectionTasksByProject(
+        projectUuid: string,
+    ): Promise<CollectionTaskSummaryDto[]> {
         const tasks = await this.dataSource.getRepository(CollectionTaskEntity).find({
             where: { project: { uuid: projectUuid } },
             relations: { dataset: true },
@@ -1925,6 +1921,7 @@ export class RdsService {
             progress: task.progress,
             datasetUuid: task.dataset.uuid,
             datasetStatus: task.dataset.status,
+            error: task.error,
         }] : []);
     }
 

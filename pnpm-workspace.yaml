@@ -21,6 +21,16 @@ allowBuilds:
   unrs-resolver: true
   vue-demi: true
 
+minimumReleaseAgeExclude:
+  - '@antdv-vue/pro-card@3.1.1'
+  - '@antdv-vue/pro-field@2.1.1'
+  - '@antdv-vue/pro-form@2.2.1'
+  - '@antdv-vue/pro-layout@2.1.2'
+  - '@antdv-vue/pro-listy@2.1.1'
+  - '@antdv-vue/pro-provider@2.1.1'
+  - '@antdv-vue/pro-table@2.1.1'
+  - '@antdv-vue/pro-utils@2.2.1'
+
 overrides:
   '@nestjs/common@<10.4.16': '>=10.4.16'
   esbuild@<=0.24.2: '>=0.25.0'
