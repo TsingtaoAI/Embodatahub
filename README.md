@@ -23,10 +23,7 @@ EmbodataHub 是一款面向具身智能与机器人研发场景的数据工程�
 
 ### 宣传视频
 
-<video controls preload="metadata" width="100%" poster="./assets/embodatahub/embodatahub-cover-landscape.png">
-  <source src="https://github.com/TsingtaoAI/Embodatahub/releases/download/embodatahub-promo-media-v1/embodatahub-promo.mp4" type="video/mp4">
-  你的浏览器不支持直接播放 MP4，请使用下面的链接打开视频。
-</video>
+https://github.com/user-attachments/assets/56cfc9ef-437b-4134-8d42-ab3845327c79
 
 [直接播放或下载 EmbodataHub 宣传视频](https://github.com/TsingtaoAI/Embodatahub/releases/download/embodatahub-promo-media-v1/embodatahub-promo.mp4)
 
