@@ -11,6 +11,32 @@ Developed by **Ningbo TsingtaoAI Intelligent Technology Co., Ltd.** — *Forge R
 
 ---
 
+## EmbodataHub 产品简介与宣传片
+
+EmbodataHub 是一款面向具身智能与机器人研发场景的数据工程与治理平台，致力于解决机器人规模化训练中的数据瓶颈。平台支持多路视频与轨迹的同步回放分析，提供包含七大质量维度的自动化数据质检，精准识别异常脏数据，并支持 LeRobot、HDF5、Zarr 等主流格式的双向转换与转换报告生成。
+
+平台通过标准化、可复现的流水线，将原本依赖人工经验的数据清洗、对齐与标注过程工程化，帮助研发团队快速构建可信、可训练的数据集，让数据质量从依赖经验走向可量化、可追溯，并助力真实数据与仿真数据形成完整闭环。
+
+<p align="center">
+  <img src="./assets/embodatahub/embodatahub-cover-landscape.png" alt="EmbodataHub 具身数据治理平台横版封面" width="92%">
+</p>
+
+### 宣传视频
+
+<video controls preload="metadata" width="100%" poster="./assets/embodatahub/embodatahub-cover-landscape.png">
+  <source src="https://github.com/TsingtaoAI/Embodatahub/releases/download/embodatahub-promo-media-v1/embodatahub-promo.mp4" type="video/mp4">
+  你的浏览器不支持直接播放 MP4，请使用下面的链接打开视频。
+</video>
+
+[直接播放或下载 EmbodataHub 宣传视频](https://github.com/TsingtaoAI/Embodatahub/releases/download/embodatahub-promo-media-v1/embodatahub-promo.mp4)
+
+<p align="center">
+  <img src="./assets/embodatahub/embodatahub-cover-portrait.png" alt="EmbodataHub 具身数据治理平台竖版封面" width="42%">
+</p>
+
+平台入口：[pub.embodatahub.tsingtaoai.com](https://pub.embodatahub.tsingtaoai.com)。简介原文：[EmbodataHub 数据治理简介](./assets/embodatahub/embodatahub-intro.pdf)。
+
+---
 ## The Problem: Your Robot Data Is Slowing Down Your Models
 
 Your algorithm team burns weekends tuning hyperparameters. Your data team burns weekends scrubbing episodes.
